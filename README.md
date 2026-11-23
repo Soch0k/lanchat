@@ -64,6 +64,7 @@
 | [docs/09-research-oss-and-stack.md](docs/09-research-oss-and-stack.md) | Обзор OSS и обоснование стека |
 | [docs/10-open-questions.md](docs/10-open-questions.md) | Вопросы, на которые нужны ответы до старта кода |
 | [docs/11-v2-changes.md](docs/11-v2-changes.md) | Ревизия v2: RDP, Win7 legacy, QR, квоты, закрепление |
+| [docs/12-implementation-status.md](docs/12-implementation-status.md) | Что уже реализовано и что дальше |
 | [docs/decisions.md](docs/decisions.md) | Журнал принятых решений |
 | [protocol/README.md](protocol/README.md) | Черновик REST/WebSocket-контракта |
 
