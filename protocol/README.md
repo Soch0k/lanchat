@@ -1,0 +1,354 @@
+# Protocol v0 (DRAFT)
+
+**Статус:** черновик для планирования, не контракт. Владелец — поток W1. Любое изменение API/схемы/события — через review W2/W7/W8 и интегратора.
+
+## 1. База
+
+- База: `https://<host>:8443/api/v1`
+- WebSocket: `wss://<host>:8443/api/v1/ws`
+- Формат: JSON UTF-8, `Content-Type: application/json`.
+- Время: UTC ISO-8601 (`2026-11-23T12:00:00Z`); даты заданий — `YYYY-MM-DD` в часовом поясе компании.
+- ID: UUIDv7/UUIDv4 строки; серверный `seq` — целое.
+- Версия API в пути; заголовки `X-Client-Version`, `X-Protocol-Version`.
+- TLS 1.2+; клиент pin'ит CA/fingerprint, полученный при пейринге (QR/ручной ввод).
+- Никаких внешних вызовов, CDN, телеметрии.
+
+## 2. Аутентификация
+
+### 2.1 Вход
+
+`POST /auth/login`
+
+```json
+{
+  "username": "ivanov",
+  "password": "…",
+  "device_name": "Win7-PC-01",
+  "platform": "windows",
+  "app_version": "0.1.0"
+}
+```
+
+Ответ:
+
+```json
+{
+  "user": { "id": "...", "username": "ivanov", "full_name": "Иванов Иван", "role": "employee" },
+  "access_token": "...",
+  "refresh_token": "...",
+  "access_expires_in": 900,
+  "refresh_expires_in": 2592000,
+  "must_change_password": false,
+  "server": { "name": "Office", "version": "0.1.0", "protocol": 1, "epoch": "4f2c…", "fingerprint": "..." }
+}
+```
+
+- Access-токен — Bearer, короткий (15 мин).
+- Refresh-токен — 30 дней, хранится в защищённом хранилище ОС, ротируется.
+- `POST /auth/refresh` — новый access; `POST /auth/logout` — отзыв.
+- WS: `Authorization: Bearer <access_token>` в заголовке (не в query, чтобы не логировать).
+- Пароль временный → `must_change_password=true`, все остальные endpoints, кроме смены пароля/логаута, возвращают `403 PASSWORD_CHANGE_REQUIRED`.
+
+### 2.2 Bootstrap
+
+`POST /setup/bootstrap` с одноразовым токеном из консоли сервера:
+
+```json
+{ "token": "...", "username": "admin", "password": "...", "full_name": "..." }
+```
+
+Создаёт первого `admin`; токен инвалидируется. Повтор — `409`.
+
+## 3. Ошибки
+
+```json
+{
+  "code": "QUOTA_EXCEEDED",
+  "message": "Недостаточно места в хранилище",
+  "details": { "used": 10737418240, "quota": 10737418240 },
+  "request_id": "..."
+}
+```
+
+Коды: `AUTH_INVALID`, `AUTH_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION`, `CONFLICT`, `QUOTA_EXCEEDED`, `DISK_FULL`, `UPLOAD_INCOMPLETE`, `CLEANUP_IN_PROGRESS`, `SNAPSHOT_REQUIRED`, `RATE_LIMITED`, `VERSION_UNSUPPORTED`, `PASSWORD_CHANGE_REQUIRED`, `INTERNAL`.
+
+HTTP: 200/201/204, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503, 507, 500. `410` — объект удалён/больше недоступен (tombstone); `503` — временно (очистка/перегрузка); `426` — версия клиента.
+
+## 4. Идемпотентность и лимиты
+
+- `client_msg_id` (UUID) уникален в рамках отправителя; повтор `POST /messages` возвращает существующее сообщение, не создаёт дубль.
+- `Idempotency-Key` для критичных операций: создание пользователя, смена квоты, создание задания, начало/завершение upload. Повтор с тем же ключом возвращает тот же результат.
+- `PUT /uploads/{id}` идемпотентен по offset; повтор чанка — `204`; запись за `declared_size` отклоняется.
+- Лимиты: логин 5/мин/IP; сообщения 30/мин/пользователь; загрузки 3 одновременно; админ-операции 60/мин. Превышение — `429` + `Retry-After`.
+- Пагинация: `?before=<message_id>&limit=50` (max 100); sync `?since_seq=&limit=500`.
+- Размер JSON — до 1 МБ; файлы — чанками.
+
+## 5. Синхронизация
+
+`GET /sync?since_seq=123&limit=500`
+
+```json
+{
+  "events": [
+    { "seq": 124, "type": "message.created", "ts": "...", "data": { ... } }
+  ],
+  "next_seq": 124,
+  "has_more": false,
+  "server_epoch": "4f2c…",
+  "snapshot_seq": 110,
+  "server_time": "..."
+}
+```
+
+- `seq` монотонный, глобальный; клиент хранит `last_seq`.
+- События фильтруются по правам: только чаты пользователя; задания — creator/assignee/admin или участник чата карточки.
+- `next_seq` — максимальный **просмотренный** seq, даже если доступных событий не было. Клиент сдвигает курсор; иначе он застрянет на «пустых» страницах.
+- Если `since_seq` слишком старый/события вычищены, `since_seq > current_seq` или `server_epoch` не совпал — `409 SNAPSHOT_REQUIRED`; клиент делает полную синхронизацию на границе `snapshot_seq`.
+- `server_epoch` в `/server/info`, `/sync` и `hello`: при restore/пересоздании сервера epoch меняется; клиент с другим epoch сбрасывает кэш и делает snapshot.
+- WS после подключения присылает `hello` с текущим `seq`/epoch; клиент может догнать через `/sync`, затем слушать WS.
+- Событие и изменение в БД — в одной транзакции. Клиент применяет идемпотентно (по `seq`/ID).
+
+Снапшот: `GET /snapshot?since_seq=` (или `/snapshot` без параметра) возвращает `snapshot_seq`, `server_epoch`, чаты/задания и страницы истории на этой границе. Клиент сохраняет `snapshot_seq` и догоняет `/sync?since_seq=snapshot_seq`. Это единственный корректный путь после `SNAPSHOT_REQUIRED`, restore или смены epoch.
+
+### 5.1 Типы событий
+
+| Тип | Данные |
+|---|---|
+| `message.created` | message |
+| `message.updated` | message (edit) |
+| `message.deleted` | message_id, chat_id |
+| `file.deleted` / `attachment.deleted` | attachment_id, message_id, reason |
+| `chat.created` | chat, members |
+| `chat.member_added/removed` | chat_id, user_id |
+| `read.updated` | chat_id, user_id, last_read_seq |
+| `task.created` | task, message |
+| `task.updated` | task |
+| `task.status_changed` | task_id, status, actor_id |
+| `task.cancelled` | task_id, actor_id |
+| `presence.changed` | user_id, online, last_seen (ephemeral, не в БД) |
+| `typing` | chat_id, user_id (ephemeral, не в БД) |
+
+Ephemeral-события не попадают в `/sync`; после reconnect presence/typing восстанавливаются.
+
+## 6. Пользователи и админка
+
+| Метод | Путь | Кто |
+|---|---|---|
+| GET | `/me` | все |
+| PATCH | `/me` | свой профиль (ограниченные поля) |
+| POST | `/me/password` | смена пароля |
+| GET | `/users?query=` | справочник (краткие поля) |
+| GET | `/users/{id}` | профиль (краткий) |
+| GET | `/admin/users?query=&status=` | admin |
+| POST | `/admin/users` | admin |
+| PATCH | `/admin/users/{id}` | admin |
+| POST | `/admin/users/{id}/reset-password` | admin |
+| POST | `/admin/users/{id}/revoke-sessions` | admin |
+| POST | `/admin/users/{id}/disable` | admin |
+| GET/PUT | `/admin/storage` | admin |
+| GET | `/admin/storage/usage` | admin |
+| POST | `/admin/storage/cleanup` | admin |
+| GET | `/admin/audit` | admin |
+| GET | `/admin/status` | admin |
+| POST | `/admin/protected/{attachment_id}/remove` | admin; снять защиту/удалить protected, тело: `{reason}`; аудит + уведомление владельца |
+
+Создание пользователя:
+
+```json
+{
+  "username": "petrov",
+  "full_name": "Петров Пётр",
+  "position": "Инженер",
+  "workplace_id": "...",
+  "department_id": "...",
+  "role": "employee",
+  "manager_id": "...",
+  "temporary_password": "..." // или server_generated=true
+}
+```
+
+Пароль показывается один раз; `must_change_password=true`. Сервер не хранит plaintext.
+
+## 7. Чаты и сообщения
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| GET | `/chats` | список чатов, last message, unread |
+| POST | `/chats` | создать direct/group |
+| GET | `/chats/{id}` | детали, участники |
+| PATCH | `/chats/{id}` | название/участники (владелец) |
+| GET | `/chats/{id}/messages?before=&limit=` | история |
+| GET | `/chats/{id}/search?q=` | поиск по чату (v1) |
+| POST | `/chats/{id}/messages` | отправить |
+| PATCH | `/messages/{id}` | редактировать |
+| DELETE | `/messages/{id}` | удалить (tombstone) |
+| POST | `/messages/{id}/read` | отметка прочтения |
+| POST | `/messages/{id}/forward` | переслать |
+
+Отправка:
+
+```json
+{
+  "client_msg_id": "018f...",
+  "text": "Привет",
+  "reply_to_id": null,
+  "attachment_ids": ["..."]
+}
+```
+
+Ограничения: текст ≤ 10 000; вложения ≤ 10; проверка членства; нельзя отправлять в `saved` другого пользователя. Каждый `attachment_id` должен быть: загружен этим пользователем, в статусе complete, ещё не привязан к другому сообщению; иначе `403/409`. После привязки резерв квоты переходит в `used`, `attachment.linked_at` заполняется. Редактирование — только автор; удаление — автор или владелец группового чата (модерация). **Admin не редактирует/удаляет чужие сообщения через API** — только через эксплуатационный доступ к серверу, вне UI. Для `save`/`forward` проверяется доступ к исходному сообщению и целевому чату; сохранять можно только то, что пользователь видит. `forward` принимает `client_msg_id`/`Idempotency-Key`, чтобы retry не создавал дубль.
+
+## 8. Файлы
+
+| Метод | Путь | Назначение |
+|---|---|---|
+| POST | `/uploads` | начать, резерв квоты |
+| PUT | `/uploads/{id}` | чанк (Content-Range) |
+| HEAD | `/uploads/{id}` | прогресс/докачка |
+| POST | `/uploads/{id}/complete` | SHA-256, завершить |
+| DELETE | `/uploads/{id}` | отменить |
+| GET | `/files/{id}` | скачать (Range) |
+| GET | `/files/{id}/thumbnail` | превью |
+| GET | `/saved` | список «Избранного» (сообщения и файлы) |
+| POST | `/messages/{id}/save` | в «Избранное» (идемпотентно; текст и/или вложение) |
+| DELETE | `/saved/{id}` | убрать из «Избранного» (снять защиту) |
+
+Начало:
+
+```json
+{
+  "filename": "report.pdf",
+  "size": 104857600,
+  "sha256": "…",
+  "mime": "application/pdf"
+}
+```
+
+Ответ:
+
+```json
+{
+  "upload_id": "...",
+  "chunk_size": 4194304,
+  "expires_at": "...",
+  "reserved_bytes": 104857600
+}
+```
+
+`507` — `QUOTA_EXCEEDED`/`DISK_FULL`; `413` — слишком большой; `422` — неверный hash/MIME; `503 CLEANUP_IN_PROGRESS` + `Retry-After` — идёт аварийная очистка. Запись за `declared_size` отклоняется; filename санитизируется для `Content-Disposition` (CR/LF/кавычки/Unicode).
+
+Скачивание: `Range`, `ETag` (sha256), `Content-Disposition` с RFC 5987; `410` для tombstone. **ID файла — `attachment_id`; `blob_id`/путь не публикуются.** ACL — объединение активных `attachment_refs`: пользователь имеет доступ, если состоит в чате сообщения, владеет `saved`-ссылкой или участвует в задании (`task`/`task_source`). ACL проверяется на attachment, не на blob; один blob может иметь несколько refs с разными правами. `save`/`forward` не расширяют права: нельзя сохранить/переслать то, чего не видишь.
+
+## 9. Задания
+
+| Метод | Путь | Кто |
+|---|---|---|
+| GET | `/tasks?role=assignee\|creator\|all&status=&priority=&overdue=` | доступные; `all` — только admin |
+| POST | `/tasks` | manager/admin |
+| GET | `/tasks/{id}` | участник/исполнитель/admin |
+| PATCH | `/tasks/{id}` | creator/admin |
+| POST | `/tasks/{id}/status` | assignee/creator/admin |
+| POST | `/tasks/{id}/cancel` | creator/admin |
+| POST | `/tasks/{id}/reopen` | creator/admin |
+
+Создание:
+
+```json
+{
+  "chat_id": "...",
+  "source_message_id": "...",
+  "assignee_id": "...",
+  "title": "Подготовить отчёт",
+  "description": "...",
+  "priority": "deadline",
+  "due_date": "2026-11-30",
+  "attachment_ids": []
+}
+```
+
+`chat_id` обязателен: карточка задания должна где-то жить. При создании из профиля/кнопки «+» клиент сначала открывает/создаёт direct-чат с исполнителем (идемпотентно), затем отправляет задание. Сервер проверяет, что creator — участник `chat_id`.
+
+Валидация:
+
+- `priority=normal` → `due_date=null`;
+- `deadline` → дата обязательна, не в прошлом;
+- `urgent` → `due_date=null`;
+- assignee активен; создатель manager/admin;
+- title не пуст.
+
+Ответ: `{ task, message, seq }`. Ошибки: `403`, `422`, `409`.
+
+## 10. WebSocket
+
+`GET /api/v1/ws` (Upgrade), заголовок `Authorization: Bearer ...`.
+
+Server → client:
+
+```json
+{ "type": "hello", "seq": 12345, "server_epoch": "4f2c…", "server_time": "...", "protocol": 1 }
+{ "type": "event", "seq": 12346, "event_type": "message.created", "data": { ... } }
+{ "type": "pong", "ts": "..." }
+```
+
+Client → server:
+
+```json
+{ "type": "ping", "ts": "..." }
+{ "type": "subscribe", "since_seq": 12345 }
+```
+
+- Heartbeat 30 с; нет pong 90 с — reconnect с backoff (1, 2, 5, 10, 30 с).
+- После reconnect — `/sync` с `last_seq`, затем WS.
+- Один пользователь — несколько устройств; события во все; read state общий.
+- Backpressure: если клиент не читает, сервер закрывает соединение; клиент догоняет через sync.
+- При истечении access-токена сервер закрывает WS с `4401`; клиент обновляет токен и переподключается.
+- При `revoke-sessions`/disable/смене пароля все WS пользователя закрываются (`4403`), refresh-токены отзываются. Отозванный токен не должен получать события «до истечения».
+
+## 11. Права
+
+Проверка на сервере для каждого запроса:
+
+- пользователь активен, сессия не отозвана;
+- чат: членство; `saved`: только владелец;
+- сообщение/файл: доступ через чат или «Избранное»;
+- задание: creator/assignee/admin или участник чата, где опубликована карточка (v1);
+- админ-эндпоинты: `role=admin`;
+- создание задания: `manager|admin`;
+- изменение чужого задания: `admin` или creator;
+- смена статуса: assignee/creator/admin; manager — только если он creator/assignee;
+- админское снятие защиты/удаление protected-файла — отдельный endpoint, только admin, с аудитом и уведомлением владельца;
+- admin видит задание целиком, но цитата/вложения исходного сообщения из чужого чата не раскрываются: только task-вложения и метаданные; иначе admin обходит запрет на чтение чужих чатов.
+
+Никаких «UI скрыл — значит нельзя». Тесты на IDOR обязательны.
+
+## 12. Discovery и TLS
+
+- mDNS: `_lanchat._tcp.local`, TXT: `v=1`, `name`, `port`, `fp=<sha256>`, `path=/api/v1`.
+- Ручной: `host:port` + fingerprint (показывается на сервере/админе).
+- QR: `lanchat://host:port?fp=<fingerprint>&v=1`.
+- Сертификат: RSA-2048/SHA-256, SAN: DNS-имя, все IP, mDNS-имя; TLS 1.2+.
+- Пейринг: клиент сохраняет **fingerprint CA** и проверяет цепочку leaf; pin leaf ломается при ротации, pin CA — при компрометации CA. Для mDNS fingerprint нужно подтвердить вручную/QR, иначе TOFU-MITM.
+- Ротация сертификата: перекрытие, новый fingerprint в QR; старые клиенты — re-pair. При компрометации CA — новый CA и re-pair всех.
+- Bootstrap-токен: TTL 15–30 мин, одноразовый, привязан к первому успешному запросу; после создания админа инвалидируется. Пароль — минимум 10–12 символов, rate limit, lockout; MFA — вне v1.
+
+## 13. Совместимость
+
+- `protocol` integer; сервер поддерживает N и N-1 минорные версии.
+- Старый клиент при несовместимости получает `426 VERSION_UNSUPPORTED` с ссылкой на обновление.
+- Новые поля — аддитивно; клиент игнорирует неизвестные.
+- Ломающие изменения — только с новой версией пути/заголовком и миграцией.
+- `GET /snapshot?since_seq=` (или `/chats` + `/tasks` с `snapshot_seq`) — граница полной синхронизации; события после неё догоняются через `/sync`.
+- Тестовые векторы/фикстуры — в `tests/fixtures/`, общие для desktop/Android/server.
+
+## 14. Открытые вопросы контракта
+
+- Формат текста: plain text или ограниченный Markdown? (рекомендуется plain + ссылки, без HTML)
+- Реакции/треды — вне v1.
+- Presence: кто видит (все/контакты/чаты)?
+- История группы для нового участника: видна или с момента входа?
+- Несколько исполнителей задания — v2.
+- Ответ на сообщение: цитата или отдельный thread? (v1 — цитата)
+- Пагинация по `seq` или `created_at`? (рекомендуется `seq` для sync, `before_id` для истории)
+- Формат ошибок валидации: список полей.
+
+Всё выше — предмет review W1 до реализации.
