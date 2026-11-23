@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Приложение работает только по HTTPS/WSS с собственным CA.
+    Доверие к конкретному сертификату реализовано pinning'ом в коде
+    (TlsPin.kt), а не через системный store.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

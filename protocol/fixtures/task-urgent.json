@@ -1,0 +1,40 @@
+{
+  "task": {
+    "id": "018f4e2a-7c31-7000-8000-000000000302",
+    "chat_id": "018f4e2a-7c31-7000-8000-000000000103",
+    "source_message_id": null,
+    "creator_id": "018f4e2a-7c31-7000-8000-000000000002",
+    "assignee_id": "018f4e2a-7c31-7000-8000-000000000004",
+    "title": "Выдать доступ к папке отчётов",
+    "description": "Нужен доступ сегодня, без переноса на завтра.",
+    "priority": "urgent",
+    "due_date": null,
+    "status": "new",
+    "created_at": "2026-11-23T09:25:00Z",
+    "updated_at": "2026-11-23T09:25:00Z",
+    "completed_at": null,
+    "cancelled_at": null,
+    "overdue": false,
+    "task_card_message_id": "018f4e2a-7c31-7000-8000-000000000203",
+    "attachments": [],
+    "last_event_seq": 184011
+  },
+  "message": {
+    "id": "018f4e2a-7c31-7000-8000-000000000203",
+    "chat_id": "018f4e2a-7c31-7000-8000-000000000103",
+    "seq": 184011,
+    "sender_id": "018f4e2a-7c31-7000-8000-000000000002",
+    "type": "task",
+    "text": null,
+    "reply_to_id": null,
+    "attachments": [],
+    "task_id": "018f4e2a-7c31-7000-8000-000000000302",
+    "client_msg_id": "018f4e2a-7c31-7000-8000-000000000912",
+    "created_at": "2026-11-23T09:25:00Z",
+    "edited_at": null,
+    "deleted_at": null,
+    "deleted_by": null,
+    "forwarded_from_message_id": null
+  },
+  "seq": 184011
+}

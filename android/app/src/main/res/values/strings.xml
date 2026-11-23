@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LanChat</string>
+
+    <!-- Общие -->
+    <string name="loading">Загрузка…</string>
+
+    <!-- Экраны -->
+    <string name="pairing_title">Подключение телефона</string>
+    <string name="pairing_subtitle">QR-код создаётся в desktop-клиенте после входа сотрудника.</string>
+    <string name="pairing_steps_title">Порядок действий</string>
+    <string name="pairing_step_1">Войдите в desktop-клиент LanChat на компьютере.</string>
+    <string name="pairing_step_2">Откройте «Подключить Android».</string>
+    <string name="pairing_step_3">Наведите камеру на QR-код. Wi-Fi на этом шаге не нужен.</string>
+    <string name="pairing_scan">Сканировать QR-код</string>
+    <string name="pairing_scan_again">Сканировать другой QR-код</string>
+    <string name="pairing_retry_redeem">Повторить подключение</string>
+    <string name="pairing_login_fallback">Войти по логину и паролю</string>
+    <string name="pairing_saved_title">QR-код сохранён</string>
+    <string name="pairing_waiting_wifi">Подключитесь к Wi-Fi</string>
+    <string name="pairing_wifi_hint">Сервер доступен только в локальной сети. Мобильный интернет не используется. Если телефон не видит сервер, проверьте, что Wi-Fi не изолирует клиентов (AP isolation).</string>
+    <string name="pairing_token_ttl">QR-код действует около 10 минут. Если срок истёк, создайте новый QR-код в desktop-клиенте.</string>
+    <string name="pairing_network_available">Wi-Fi/LAN подключён</string>
+    <string name="pairing_network_unavailable">Нет Wi-Fi/LAN</string>
+    <string name="server_label">Сервер: %1$s:%2$d</string>
+    <string name="fingerprint_label">Отпечаток CA: %1$s</string>
+    <string name="scan_prompt">Наведите камеру на QR-код из desktop-клиента</string>
+    <string name="camera_denied">Без доступа к камере QR-код отсканировать нельзя. Разрешите камеру в настройках приложения или используйте вход по логину и паролю.</string>
+
+    <string name="login_title">Вход по логину и паролю</string>
+    <string name="login_subtitle">Резервный способ. Основной — QR-код из desktop-клиента.</string>
+    <string name="login_server_label">Адрес сервера</string>
+    <string name="login_server_hint">Например, 192.168.1.10:8443</string>
+    <string name="login_fingerprint_label">Отпечаток CA (SHA-256)</string>
+    <string name="login_fingerprint_hint">64 шестнадцатеричных символа</string>
+    <string name="login_username_label">Логин</string>
+    <string name="login_password_label">Пароль</string>
+    <string name="login_button">Войти</string>
+    <string name="login_back">Назад к QR-коду</string>
+    <string name="login_password_note">Пароль не сохраняется на устройстве.</string>
+
+    <string name="chats_title">Чаты</string>
+    <string name="chats_empty_title">Пока нет чатов</string>
+    <string name="chats_empty_text">После первой синхронизации здесь появится список чатов. Синхронизация и кэш Room будут добавлены на следующем этапе.</string>
+    <string name="chats_offline">Нет Wi-Fi/LAN. Синхронизация остановлена. Локальный кэш сообщений появится на следующем этапе.</string>
+    <string name="chats_logged_in_as">Вы вошли как %1$s</string>
+    <string name="chats_server">Сервер: %1$s:%2$d</string>
+    <string name="chats_logout">Выйти</string>
+    <string name="password_change_required_title">Требуется смена пароля</string>
+    <string name="password_change_required_text">Сервер требует сменить временный пароль. Смена пароля в Android-клиенте пока не реализована: смените пароль в desktop-клиенте и войдите заново.</string>
+    <string name="notifications_disabled_title">Уведомления отключены</string>
+    <string name="notifications_disabled_text">Сообщения и задания не будут показываться в шторке. Включите уведомления в настройках Android.</string>
+    <string name="notifications_open_settings">Открыть настройки</string>
+
+    <!-- Уведомления -->
+    <string name="channel_service">Сервис</string>
+    <string name="channel_service_desc">Постоянное подключение к серверу LanChat</string>
+    <string name="channel_messages">Сообщения</string>
+    <string name="channel_messages_desc">Новые сообщения в чатах</string>
+    <string name="channel_tasks">Задания</string>
+    <string name="channel_tasks_desc">Новые и просроченные задания</string>
+    <string name="service_notification_title">LanChat</string>
+    <string name="service_connecting">Подключение к серверу…</string>
+    <string name="service_connected">Мессенджер подключён</string>
+    <string name="service_waiting_wifi">Ожидание Wi-Fi/LAN</string>
+    <string name="service_reconnecting">Переподключение…</string>
+    <string name="service_session_expired">Сессия истекла</string>
+    <string name="service_action_stop">Остановить</string>
+    <string name="new_message_title">Новое сообщение</string>
+    <string name="new_message_text">Откройте LanChat, чтобы прочитать</string>
+    <string name="new_task_title">Новое задание</string>
+    <string name="new_task_text">Откройте LanChat, чтобы посмотреть задание</string>
+    <string name="session_expired_title">Требуется повторный вход</string>
+    <string name="session_expired_text">Сессия отозвана или истекла. Откройте LanChat и подключитесь заново.</string>
+</resources>

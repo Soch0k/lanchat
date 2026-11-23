@@ -1,6 +1,14 @@
-# Protocol v0 (DRAFT)
+# Protocol v2 (DRAFT)
 
-**Статус:** черновик для планирования, не контракт. Владелец — поток W1. Любое изменение API/схемы/события — через review W2/W7/W8 и интегратора.
+**Статус:** DRAFT v2 для планирования и кодогенерации, не финальный контракт. Владелец — поток W1. Любое изменение API/схемы/события — через review W2/W7/W8 и интегратора.
+
+## 0. Машинночитаемые контракты
+
+- [`openapi.yaml`](openapi.yaml) — OpenAPI 3.1: REST `/api/v1`, auth/pairing, users/admin, storage Q/E/C, chats/messages/saved, uploads/files, tasks, sync/snapshot, server info/health. Явно описаны коды ошибок, идемпотентность, правило Q+E, «Избранное» как не-protected и admin RDP.
+- [`asyncapi.yaml`](asyncapi.yaml) — AsyncAPI 3.0: WSS `/api/v1/ws`, `hello`, `event`, `ping`/`pong`, каталог событий `message.*`, `file.deleted`/`attachment.deleted`, `chat.*`, `task.*`, `read.updated`, ephemeral `presence.changed`/`typing`.
+- [`fixtures/`](fixtures/) — общие JSON-примеры для contract-тестов и кодогенерации: `login-response.json`, `chat.json`, `message.json`, `task-deadline.json`, `task-urgent.json`, `storage.json`, `pairing.json`, `event.json`. В `storage.json` и `pairing.json` по два объекта; `event.json` — `EventEnvelope` для REST `/sync` (WS-обёртка описана в `asyncapi.yaml`).
+
+При расхождении YAML с прозой этого README приоритет у YAML для машинных полей; продуктовые правила уточняются в `docs/11-v2-changes.md` и на review. Тяжёлые валидаторы/зависимости не добавлены; синтаксис YAML проверяется `python3 -c "import yaml; yaml.safe_load(open('protocol/openapi.yaml'))"` (аналогично для `asyncapi.yaml`).
 
 ## 1. База
 
@@ -39,7 +47,7 @@
   "access_expires_in": 900,
   "refresh_expires_in": 2592000,
   "must_change_password": false,
-  "server": { "name": "Office", "version": "0.1.0", "protocol": 1, "epoch": "4f2c…", "fingerprint": "..." }
+  "server": { "name": "Office", "version": "2.0.0", "protocol": 2, "epoch": "4f2c…", "fingerprint": "..." }
 }
 ```
 
@@ -57,7 +65,7 @@
 { "token": "...", "username": "admin", "password": "...", "full_name": "..." }
 ```
 
-Создаёт первого `admin`; токен инвалидируется. Повтор — `409`.
+Создаёт первого `admin`; токен инвалидируется. Возвращает пользователя и `bootstrap_completed`; клиент затем выполняет обычный `/auth/login`. Повтор — `409`.
 
 ### 2.3 Android QR-пейринг (сотрудник сам)
 
@@ -67,7 +75,7 @@
 { "device_name": "Pixel 7", "ttl_seconds": 600 }
 ```
 
-Ответ: `{ pairing_token, expires_at, qr_payload }`, где `qr_payload = lanchat://host:port?fp=<CA fingerprint>&pair=<token>&v=1`. Пароль в QR не входит. Админ не участвует.
+Ответ: `{ pairing_token, expires_at, qr_payload }`, где `qr_payload = lanchat://host:port?fp=<CA fingerprint>&pair=<token>&v=2`. Пароль в QR не входит. Админ не участвует.
 
 Android сканирует QR (можно без Wi-Fi), хранит конфиг. Позже, при подключении к Wi-Fi/LAN:
 
@@ -310,7 +318,7 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 Server → client:
 
 ```json
-{ "type": "hello", "seq": 12345, "server_epoch": "4f2c…", "server_time": "...", "protocol": 1 }
+{ "type": "hello", "seq": 12345, "server_epoch": "4f2c…", "server_time": "...", "protocol": 2 }
 { "type": "event", "seq": 12346, "event_type": "message.created", "data": { ... } }
 { "type": "pong", "ts": "..." }
 ```
@@ -350,7 +358,7 @@ Client → server:
 
 - mDNS: `_lanchat._tcp.local`, TXT: `v=1`, `name`, `port`, `fp=<sha256>`, `path=/api/v1`.
 - Ручной: `host:port` + fingerprint (показывается на сервере/админе).
-- QR: `lanchat://host:port?fp=<fingerprint>&pair=<one-time-token>&v=1`; пароль не входит, TTL 10 мин.
+- QR: `lanchat://host:port?fp=<fingerprint>&pair=<one-time-token>&v=2`; пароль не входит, TTL 10 мин.
 - Сертификат: RSA-2048/SHA-256, SAN: DNS-имя, все IP, mDNS-имя; TLS 1.2+.
 - Пейринг: клиент сохраняет **fingerprint CA** и проверяет цепочку leaf; pin leaf ломается при ротации, pin CA — при компрометации CA. Для mDNS fingerprint нужно подтвердить вручную/QR, иначе TOFU-MITM.
 - Ротация сертификата: перекрытие, новый fingerprint в QR; старые клиенты — re-pair. При компрометации CA — новый CA и re-pair всех.

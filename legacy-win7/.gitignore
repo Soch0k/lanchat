@@ -1,0 +1,17 @@
+# qmake in-source / shadow build artifacts
+Makefile
+Makefile.*
+*.pro.user
+*.pro.user.*
+.qmake.stash
+bin/
+obj/
+moc/
+rcc/
+ui/
+debug/
+release/
+*.obj
+*.pdb
+*.ilk
+*.exe

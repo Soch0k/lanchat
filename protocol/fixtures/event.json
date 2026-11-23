@@ -1,0 +1,45 @@
+{
+  "seq": 184003,
+  "type": "message.created",
+  "ts": "2026-11-23T09:12:30Z",
+  "data": {
+    "message": {
+      "id": "018f4e2a-7c31-7000-8000-000000000201",
+      "chat_id": "018f4e2a-7c31-7000-8000-000000000101",
+      "seq": 184003,
+      "sender_id": "018f4e2a-7c31-7000-8000-000000000003",
+      "type": "file",
+      "text": "Квартальный отчёт во вложении",
+      "reply_to_id": null,
+      "attachments": [
+        {
+          "id": "018f4e2a-7c31-7000-8000-000000000401",
+          "message_id": "018f4e2a-7c31-7000-8000-000000000201",
+          "filename": "отчёт-Q4-2026.pdf",
+          "mime": "application/pdf",
+          "size": 1048576,
+          "sha256": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c",
+          "kind": "document",
+          "width": null,
+          "height": null,
+          "duration_seconds": null,
+          "thumbnail_available": false,
+          "uploaded_by": "018f4e2a-7c31-7000-8000-000000000003",
+          "linked_at": "2026-11-23T09:12:30Z",
+          "created_at": "2026-11-23T09:12:10Z",
+          "deleted_at": null,
+          "deleted_reason": null,
+          "protected": false,
+          "saved_reference": false
+        }
+      ],
+      "task_id": null,
+      "client_msg_id": "018f4e2a-7c31-7000-8000-000000000901",
+      "created_at": "2026-11-23T09:12:30Z",
+      "edited_at": null,
+      "deleted_at": null,
+      "deleted_by": null,
+      "forwarded_from_message_id": null
+    }
+  }
+}

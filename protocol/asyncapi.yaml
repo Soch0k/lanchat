@@ -1,0 +1,984 @@
+asyncapi: 3.0.0
+id: urn:lanchat:protocol:websocket:v2
+info:
+  title: LanChat WebSocket API
+  version: 2.0.0-draft
+  summary: Realtime events, presence and typing (v2 draft)
+  description: |
+    Машинночитаемый контракт WSS LanChat v2. Статус: **DRAFT**.
+    REST-контракт — `openapi.yaml`, синхронизация — `GET /api/v1/sync`.
+
+    Подключение: `wss://<host>:8443/api/v1/ws` с заголовком
+    `Authorization: Bearer <access_token>`. Токен в query не передаётся,
+    чтобы не попадать в логи. Один пользователь может иметь несколько
+    устройств; каждое соединение получает события всех своих чатов.
+
+    ## Кадры
+
+    - `hello` — первое сообщение сервера с текущим `seq`, `server_epoch`,
+      версией протокола и параметрами heartbeat.
+    - `event` — доменное событие. `seq` глобальный и монотонный; пропуск
+      (`seq > last_seq + 1`) означает, что клиент должен догнать через
+      `/sync?since_seq=<last_seq>`.
+    - `ping`/`pong` — heartbeat в обе стороны, 30 секунд. Нет pong 90 секунд —
+      reconnect с backoff 1/2/5/10/30 секунд.
+    - `subscribe`/`subscribed` — опциональный догон событий после `since_seq`
+      без отдельного REST-запроса.
+
+    ## Формат события
+
+    WS-кадр:
+    `{"type":"event","seq":12346,"event_type":"message.created",
+    "ts":"2026-11-23T12:00:00Z","data":{...}}`
+
+    Это не то же самое, что `EventEnvelope` из REST `/sync`
+    (`{"seq","type":"message.created","ts","data"}`): в WS поле `type`
+    занято значением `event`, поэтому тип события лежит в `event_type`.
+    Клиент обязан поддерживать оба формата.
+
+    ## Ephemeral
+
+    `presence.changed` и `typing` не пишутся в БД и не попадают в `/sync`.
+    После reconnect presence/typing восстанавливаются естественным образом.
+    События фильтруются по правам: пользователь видит только свои чаты,
+    задания creator/assignee/admin или участника чата карточки.
+
+    ## Закрытие соединения
+
+    | Код | Причина | Действие клиента |
+    |---|---|---|
+    | 4401 | access-токен истёк | refresh, reconnect |
+    | 4403 | сессия отозвана / пользователь отключён | logout, показать экран входа |
+    | 4426 | версия протокола не поддерживается | обновить клиент |
+    | 4429 | rate limit | reconnect с backoff |
+    | 1001 | сервер уходит | backoff |
+    | 1011 | внутренняя ошибка | backoff |
+  contact:
+    name: W1 protocol
+defaultContentType: application/json
+servers:
+  lan:
+    host: '{host}:8443'
+    protocol: wss
+    pathname: /api/v1
+    description: |
+      Локальный сервер в LAN. TLS 1.2+, собственный CA; клиент проверяет
+      fingerprint, полученный при пейринге. Полный URL: `wss://<host>:8443/api/v1/ws`.
+    security:
+      - $ref: '#/components/securitySchemes/bearerAuth'
+    variables:
+      host:
+        default: lanchat.local
+        description: DNS-имя, mDNS-имя или IP-адрес сервера
+channels:
+  ws:
+    address: /ws
+    title: Realtime WebSocket
+    description: |
+      Единственный канал. После authenticate сервер присылает `hello`.
+      Клиент может отправить `subscribe` с `since_seq`, чтобы получить
+      пропущенные события; иначе догоняет через REST `/sync`.
+      Backpressure: если клиент не читает, сервер закрывает соединение;
+      клиент догоняет через `/sync`.
+    messages:
+      hello:
+        $ref: '#/components/messages/Hello'
+      event:
+        $ref: '#/components/messages/Event'
+      pong:
+        $ref: '#/components/messages/Pong'
+      ping:
+        $ref: '#/components/messages/Ping'
+      subscribe:
+        $ref: '#/components/messages/Subscribe'
+      subscribed:
+        $ref: '#/components/messages/Subscribed'
+operations:
+  receiveFromServer:
+    action: receive
+    channel:
+      $ref: '#/channels/ws'
+    summary: Кадры сервера
+    description: |
+      `hello` — всегда первым. Далее поток `event`, ответы `pong` на ping
+      клиента, серверные `ping` и `subscribed` после подписки.
+    messages:
+      - $ref: '#/components/messages/Hello'
+      - $ref: '#/components/messages/Event'
+      - $ref: '#/components/messages/Pong'
+      - $ref: '#/components/messages/Ping'
+      - $ref: '#/components/messages/Subscribed'
+  sendToServer:
+    action: send
+    channel:
+      $ref: '#/channels/ws'
+    summary: Кадры клиента
+    description: |
+      `subscribe` опционален; `ping` и `pong` нужны для heartbeat.
+      Остальные команды идут через REST.
+    messages:
+      - $ref: '#/components/messages/Subscribe'
+      - $ref: '#/components/messages/Ping'
+      - $ref: '#/components/messages/Pong'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: '`Authorization: Bearer <access_token>` при Upgrade.'
+  messages:
+    Hello:
+      name: hello
+      title: Hello
+      summary: Первый кадр после подключения
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/HelloPayload'
+    Event:
+      name: event
+      title: Domain event
+      summary: Событие чата/файла/задания/прочтения
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/EventPayload'
+    Ping:
+      name: ping
+      title: Heartbeat ping
+      summary: Отправляется клиентом или сервером раз в 30 секунд
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/PingPayload'
+    Pong:
+      name: pong
+      title: Heartbeat pong
+      summary: Ответ на ping; эхо `ts` и серверное время
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/PongPayload'
+    Subscribe:
+      name: subscribe
+      title: Subscribe from sequence
+      summary: Опциональный догон событий после `since_seq`
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SubscribePayload'
+    Subscribed:
+      name: subscribed
+      title: Subscribe acknowledgement
+      summary: Подтверждение и границы догона
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SubscribedPayload'
+  schemas:
+    HelloPayload:
+      type: object
+      required:
+        - type
+        - seq
+        - server_epoch
+        - server_time
+        - protocol
+        - heartbeat_seconds
+        - user_id
+        - session_id
+      properties:
+        type:
+          const: hello
+        seq:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Текущий максимальный seq
+        server_epoch:
+          type: string
+          description: При несовпадении с кэшем клиент делает snapshot
+        server_time:
+          type: string
+          format: date-time
+        protocol:
+          type: integer
+          minimum: 1
+        min_protocol:
+          type: integer
+          minimum: 1
+        heartbeat_seconds:
+          type: integer
+          default: 30
+        pong_timeout_seconds:
+          type: integer
+          default: 90
+        resume_supported:
+          type: boolean
+          default: true
+        max_frame_bytes:
+          type: integer
+          default: 1048576
+        user_id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+    PingPayload:
+      type: object
+      required: [type, ts]
+      properties:
+        type:
+          const: ping
+        ts:
+          type: string
+          format: date-time
+    PongPayload:
+      type: object
+      required: [type, ts, server_time]
+      properties:
+        type:
+          const: pong
+        ts:
+          type: string
+          format: date-time
+          description: Эхо `ts` из ping
+        server_time:
+          type: string
+          format: date-time
+    SubscribePayload:
+      type: object
+      required: [type, since_seq]
+      properties:
+        type:
+          const: subscribe
+        since_seq:
+          type: integer
+          format: int64
+          minimum: 0
+    SubscribedPayload:
+      type: object
+      required: [type, from_seq, current_seq]
+      properties:
+        type:
+          const: subscribed
+        from_seq:
+          type: integer
+          format: int64
+        current_seq:
+          type: integer
+          format: int64
+    EventPayload:
+      description: |
+        Один из вариантов ниже. Варианты взаимоисключающие по `event_type`.
+        Полный каталог — `x-event-catalog` в корне документа.
+      oneOf:
+        - $ref: '#/components/schemas/MessageCreatedEvent'
+        - $ref: '#/components/schemas/MessageUpdatedEvent'
+        - $ref: '#/components/schemas/MessageDeletedEvent'
+        - $ref: '#/components/schemas/FileDeletedEvent'
+        - $ref: '#/components/schemas/AttachmentDeletedEvent'
+        - $ref: '#/components/schemas/ChatCreatedEvent'
+        - $ref: '#/components/schemas/ChatUpdatedEvent'
+        - $ref: '#/components/schemas/ChatMemberAddedEvent'
+        - $ref: '#/components/schemas/ChatMemberRemovedEvent'
+        - $ref: '#/components/schemas/ChatPinnedEvent'
+        - $ref: '#/components/schemas/ChatUnpinnedEvent'
+        - $ref: '#/components/schemas/TaskCreatedEvent'
+        - $ref: '#/components/schemas/TaskUpdatedEvent'
+        - $ref: '#/components/schemas/TaskStatusChangedEvent'
+        - $ref: '#/components/schemas/TaskCancelledEvent'
+        - $ref: '#/components/schemas/ReadUpdatedEvent'
+        - $ref: '#/components/schemas/PresenceChangedEvent'
+        - $ref: '#/components/schemas/TypingEvent'
+    EventBase:
+      type: object
+      required: [type, seq, event_type, ts, data]
+      properties:
+        type:
+          const: event
+        seq:
+          type: integer
+          format: int64
+          minimum: 0
+        event_type:
+          type: string
+        ts:
+          type: string
+          format: date-time
+        data:
+          type: object
+    EventUser:
+      type: object
+      required: [id, username, full_name, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        full_name:
+          type: string
+        role:
+          type: string
+          enum: [admin, manager, employee]
+    EventChatMember:
+      type: object
+      required: [user_id, role]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum: [owner, member]
+        last_read_seq:
+          type: integer
+          format: int64
+        user:
+          $ref: '#/components/schemas/EventUser'
+    EventChat:
+      type: object
+      required: [id, type, owner_id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [direct, group, saved]
+        title:
+          type: [string, 'null']
+        owner_id:
+          type: string
+          format: uuid
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventChatMember'
+        pinned:
+          type: boolean
+        last_message_at:
+          type: [string, 'null']
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EventAttachment:
+      type: object
+      required: [id, filename, mime, size, sha256, protected]
+      properties:
+        id:
+          type: string
+          format: uuid
+        filename:
+          type: string
+        mime:
+          type: string
+        size:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+        protected:
+          type: boolean
+        saved_reference:
+          type: boolean
+          description: Всегда не даёт защиты от очистки
+    EventMessage:
+      type: object
+      required: [id, chat_id, seq, type, attachments, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+        sender_id:
+          type: [string, 'null']
+          format: uuid
+        type:
+          type: string
+          enum: [text, file, task, system]
+        text:
+          type: [string, 'null']
+        reply_to_id:
+          type: [string, 'null']
+          format: uuid
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventAttachment'
+        task_id:
+          type: [string, 'null']
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        edited_at:
+          type: [string, 'null']
+          format: date-time
+        deleted_at:
+          type: [string, 'null']
+          format: date-time
+        forwarded_from_message_id:
+          type: [string, 'null']
+          format: uuid
+    EventTask:
+      type: object
+      required: [id, chat_id, creator_id, assignee_id, title, priority, status, overdue, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        source_message_id:
+          type: [string, 'null']
+          format: uuid
+        creator_id:
+          type: string
+          format: uuid
+        assignee_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        description:
+          type: [string, 'null']
+        priority:
+          type: string
+          enum: [normal, deadline, urgent]
+        due_date:
+          type: [string, 'null']
+          format: date
+        status:
+          type: string
+          enum: [new, in_progress, done, cancelled]
+        overdue:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: [string, 'null']
+          format: date-time
+        cancelled_at:
+          type: [string, 'null']
+          format: date-time
+        task_card_message_id:
+          type: [string, 'null']
+          format: uuid
+    MessageCreatedData:
+      type: object
+      required: [message]
+      properties:
+        message:
+          $ref: '#/components/schemas/EventMessage'
+    MessageCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: message.created
+            data:
+              $ref: '#/components/schemas/MessageCreatedData'
+    MessageUpdatedData:
+      type: object
+      required: [message]
+      properties:
+        message:
+          $ref: '#/components/schemas/EventMessage'
+        changed_fields:
+          type: array
+          items:
+            type: string
+    MessageUpdatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: message.updated
+            data:
+              $ref: '#/components/schemas/MessageUpdatedData'
+    MessageDeletedData:
+      type: object
+      required: [message_id, chat_id, deleted_at]
+      properties:
+        message_id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        deleted_at:
+          type: string
+          format: date-time
+        deleted_by:
+          type: [string, 'null']
+          format: uuid
+        reason:
+          type: string
+          enum: [author, chat_owner, admin_override, unknown]
+    MessageDeletedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: message.deleted
+            data:
+              $ref: '#/components/schemas/MessageDeletedData'
+    FileDeletedData:
+      type: object
+      required: [attachment_id, reason, deleted_at, blob_deleted]
+      properties:
+        attachment_id:
+          type: string
+          format: uuid
+        message_id:
+          type: [string, 'null']
+          format: uuid
+        reason:
+          type: string
+          enum: [cleanup, quota_exceeded, disk_pressure, admin_override, message_deleted, unlinked, task_closed]
+        deleted_at:
+          type: string
+          format: date-time
+        blob_deleted:
+          type: boolean
+          description: Физические байты освобождены
+        saved_refs_affected:
+          type: boolean
+          description: Удаление затронуло «Избранное»; оно не защищено
+    FileDeletedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: file.deleted
+            data:
+              $ref: '#/components/schemas/FileDeletedData'
+    AttachmentDeletedEvent:
+      deprecated: true
+      description: Устаревший alias `file.deleted`; новые клиенты обрабатывают оба.
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: attachment.deleted
+            data:
+              $ref: '#/components/schemas/FileDeletedData'
+    ChatCreatedData:
+      type: object
+      required: [chat]
+      properties:
+        chat:
+          $ref: '#/components/schemas/EventChat'
+    ChatCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: chat.created
+            data:
+              $ref: '#/components/schemas/ChatCreatedData'
+    ChatUpdatedData:
+      type: object
+      required: [chat]
+      properties:
+        chat:
+          $ref: '#/components/schemas/EventChat'
+        changed_fields:
+          type: array
+          items:
+            type: string
+    ChatUpdatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: chat.updated
+            data:
+              $ref: '#/components/schemas/ChatUpdatedData'
+    ChatMemberAddedData:
+      type: object
+      required: [chat_id, user_id, actor_id, at]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/EventUser'
+    ChatMemberAddedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: chat.member_added
+            data:
+              $ref: '#/components/schemas/ChatMemberAddedData'
+    ChatMemberRemovedData:
+      type: object
+      required: [chat_id, user_id, actor_id, at]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+    ChatMemberRemovedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: chat.member_removed
+            data:
+              $ref: '#/components/schemas/ChatMemberRemovedData'
+    ChatPinnedData:
+      type: object
+      required: [chat_id, user_id, pinned_at, position]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        pinned_at:
+          type: string
+          format: date-time
+        position:
+          type: integer
+          minimum: 1
+          maximum: 20
+    ChatPinnedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: chat.pinned
+            data:
+              $ref: '#/components/schemas/ChatPinnedData'
+    ChatUnpinnedData:
+      type: object
+      required: [chat_id, user_id]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+    ChatUnpinnedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: chat.unpinned
+            data:
+              $ref: '#/components/schemas/ChatUnpinnedData'
+    TaskCreatedData:
+      type: object
+      required: [task, message]
+      properties:
+        task:
+          $ref: '#/components/schemas/EventTask'
+        message:
+          $ref: '#/components/schemas/EventMessage'
+    TaskCreatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: task.created
+            data:
+              $ref: '#/components/schemas/TaskCreatedData'
+    TaskUpdatedData:
+      type: object
+      required: [task]
+      properties:
+        task:
+          $ref: '#/components/schemas/EventTask'
+        changed_fields:
+          type: array
+          items:
+            type: string
+    TaskUpdatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: task.updated
+            data:
+              $ref: '#/components/schemas/TaskUpdatedData'
+    TaskStatusChangedData:
+      type: object
+      required: [task_id, chat_id, status, previous_status, actor_id, at]
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [new, in_progress, done, cancelled]
+        previous_status:
+          type: string
+          enum: [new, in_progress, done, cancelled]
+        actor_id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        comment:
+          type: [string, 'null']
+    TaskStatusChangedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: task.status_changed
+            data:
+              $ref: '#/components/schemas/TaskStatusChangedData'
+    TaskCancelledData:
+      type: object
+      required: [task_id, chat_id, actor_id, at]
+      properties:
+        task_id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        actor_id:
+          type: string
+          format: uuid
+        reason:
+          type: [string, 'null']
+        at:
+          type: string
+          format: date-time
+    TaskCancelledEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: task.cancelled
+            data:
+              $ref: '#/components/schemas/TaskCancelledData'
+    ReadUpdatedData:
+      type: object
+      required: [chat_id, user_id, last_read_seq, read_at]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        last_read_seq:
+          type: integer
+          format: int64
+        read_at:
+          type: string
+          format: date-time
+    ReadUpdatedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: read.updated
+            data:
+              $ref: '#/components/schemas/ReadUpdatedData'
+    PresenceChangedData:
+      type: object
+      required: [user_id, online]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        online:
+          type: boolean
+        last_seen:
+          type: [string, 'null']
+          format: date-time
+        device_count:
+          type: integer
+          minimum: 0
+    PresenceChangedEvent:
+      description: Ephemeral; не попадает в `/sync`.
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: presence.changed
+            data:
+              $ref: '#/components/schemas/PresenceChangedData'
+    TypingData:
+      type: object
+      required: [chat_id, user_id, expires_at]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        expires_at:
+          type: string
+          format: date-time
+    TypingEvent:
+      description: Ephemeral; не попадает в `/sync`.
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: typing
+            data:
+              $ref: '#/components/schemas/TypingData'
+x-connection:
+  token_transport: authorization_header
+  heartbeat_seconds: 30
+  pong_timeout_seconds: 90
+  reconnect_backoff_seconds: [1, 2, 5, 10, 30]
+  max_frame_bytes: 1048576
+  close_codes:
+    4401: access token expired
+    4403: session revoked or user disabled
+    4426: protocol version unsupported
+    4429: rate limited
+    1001: server going away
+    1011: internal error
+x-event-catalog:
+  - type: message.created
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/MessageCreatedData'
+  - type: message.updated
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/MessageUpdatedData'
+  - type: message.deleted
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/MessageDeletedData'
+  - type: file.deleted
+    persisted: true
+    audience: chat_members_and_saved_owner
+    payload_schema: '#/components/schemas/FileDeletedData'
+  - type: attachment.deleted
+    persisted: true
+    deprecated: true
+    audience: chat_members_and_saved_owner
+    payload_schema: '#/components/schemas/FileDeletedData'
+  - type: chat.created
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/ChatCreatedData'
+  - type: chat.updated
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/ChatUpdatedData'
+  - type: chat.member_added
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/ChatMemberAddedData'
+  - type: chat.member_removed
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/ChatMemberRemovedData'
+  - type: chat.pinned
+    persisted: true
+    audience: owner_user_only
+    payload_schema: '#/components/schemas/ChatPinnedData'
+  - type: chat.unpinned
+    persisted: true
+    audience: owner_user_only
+    payload_schema: '#/components/schemas/ChatUnpinnedData'
+  - type: task.created
+    persisted: true
+    audience: task_visible_users
+    payload_schema: '#/components/schemas/TaskCreatedData'
+  - type: task.updated
+    persisted: true
+    audience: task_visible_users
+    payload_schema: '#/components/schemas/TaskUpdatedData'
+  - type: task.status_changed
+    persisted: true
+    audience: task_visible_users
+    payload_schema: '#/components/schemas/TaskStatusChangedData'
+  - type: task.cancelled
+    persisted: true
+    audience: task_visible_users
+    payload_schema: '#/components/schemas/TaskCancelledData'
+  - type: read.updated
+    persisted: true
+    audience: self_all_devices
+    payload_schema: '#/components/schemas/ReadUpdatedData'
+  - type: presence.changed
+    persisted: false
+    audience: visible_contacts
+    payload_schema: '#/components/schemas/PresenceChangedData'
+  - type: typing
+    persisted: false
+    audience: chat_members
+    payload_schema: '#/components/schemas/TypingData'

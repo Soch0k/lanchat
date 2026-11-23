@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome-слой для themed icons Android 13+. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,28h48a9,9 0 0 1 9,9v29a9,9 0 0 1 -9,9H57L43,87V75H30a9,9 0 0 1 -9,-9V37a9,9 0 0 1 9,-9z" />
+</vector>

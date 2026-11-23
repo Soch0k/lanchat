@@ -1,0 +1,181 @@
+# Упаковка LanChat для Windows 7
+
+Установщик: **`LanChat-Setup-Win7.exe`**. Только Windows 7 SP1.
+Отдельный артефакт от `LanChat-Setup-Win10+.exe`; не смешивать файлы,
+зависимости и ветки поддержки.
+
+## 1. Формат поставки
+
+- NSIS 3.x, Unicode (`Unicode true`), offline installer.
+- **Per-user**: `RequestExecutionLevel user`, `SetShellVarContext current`,
+  `InstallDir "$LOCALAPPDATA\LanChat"`. Никаких HKLM, служб и обязательного
+  UAC.
+- Основной артефакт — x64. x86 собирается **только** при подтверждённом
+  наличии таких машин; это отдельная сборка/упаковка, а не «универсальный»
+  exe. Имя x86-артефакта должно явно содержать `x86`
+  (например, `LanChat-Setup-Win7-x86.exe`), чтобы его не поставили на x64 по
+  ошибке.
+- Portable zip может публиковаться для диагностики, но штатный путь —
+  установщик с uninstaller'ом и подписью.
+
+## 2. Preflight установщика
+
+До копирования файлов:
+
+1. Проверить Windows 7 SP1 x64 (или x86 для x86-сборки). На Windows 8+ —
+   остановить установку и показать: «Используйте LanChat-Setup-Win10+.exe».
+2. Проверить разрядность: x64-пакет не ставится в 32-битную ОС и наоборот.
+3. Проверить/предупредить об обновлениях:
+   - KB2999226 — UCRT (если не поставлен app-local UCRT);
+   - KB4490628 — servicing stack;
+   - KB4474419 — SHA-2 code signing;
+   - KB3140245 — TLS 1.2.
+   Если проверка KB ненадёжна, показать чек-лист и ссылку на инструкцию,
+   но не обещать «всё само заработает».
+4. Проверить свободное место и закрыть запущенный `LanChatWin7.exe`
+   (например, через `nsProcess` plugin) либо попросить пользователя выйти
+   из приложения. Не убивать процесс молча.
+5. Не требовать администратора. Если системный VC++ redist всё же нужен,
+   это отдельный шаг с elevation; для per-user поставки предпочтителен
+   app-local CRT.
+
+## 3. Состав payload
+
+После `windeployqt` и очистки:
+
+```
+LanChatWin7.exe
+Qt5Core.dll
+Qt5Gui.dll
+Qt5Widgets.dll
+Qt5Network.dll
+platforms\qwindows.dll
+styles\qwindowsvistastyle.dll          # если есть в сборке Qt
+imageformats\*                         # только реально нужные форматы
+libssl-*.dll                           # строго из сборки, совместимой с Qt
+libcrypto-*.dll
+vcruntime140.dll                       # app-local MSVC runtime
+vcruntime140_1.dll                     # x64 VC++ 2019 runtime
+msvcp140.dll
+concrt140.dll                          # если требуется зависимостями
+ucrtbase.dll                           # app-local UCRT (альтернатива KB2999226)
+api-ms-win-crt-*.dll                   # полный набор UCRT из Windows SDK
+```
+
+Не удалять `platforms\qwindows.dll`: без него Qt-приложение не стартует.
+Не тащить отладочные DLL, `.pdb`, `Qt5WebEngine*`, QML и лишние плагины —
+legacy-клиент должен оставаться маленьким и предсказуемым.
+
+В поставку включить тексты лицензий LGPLv3 (Qt) и Apache 2.0 (OpenSSL), а
+также выполнить обязательства LGPL: динамическая линковка, возможность замены
+Qt-библиотек, offer исходников Qt. Статически линковать Qt нельзя.
+
+## 4. OpenSSL
+
+- OpenSSL DLL должны **точно соответствовать** сборке Qt 5.15.19: тот же
+  major/ABI, та же архитектура, тот же набор патчей. Смешивание OpenSSL 1.1.1
+  и 3.x недопустимо.
+- Класть `libssl`/`libcrypto` рядом с exe (app-local), не полагаться на
+  системные DLL и не добавлять их в `PATH`.
+- OpenSSL 1.1.1 EOL; финальный вариант (пропатченный 1.1.1 или совместимый
+  3.x) фиксируется в спайке вместе с лицензией Apache 2.0 и поддержкой.
+  Непатченный EOL-OpenSSL в релиз не включать.
+- Проверить, что Qt действительно использует OpenSSL-сборку с TLS 1.2+:
+  `QSslSocket::supportsSsl()`/`sslLibraryVersionString()` в диагностическом
+  логе или отдельном smoke-тесте.
+
+## 5. App-local CRT или KB2999226
+
+Два допустимых варианта; для per-user установки предпочтителен app-local:
+
+1. **App-local UCRT + MSVC runtime.** Скопировать из Windows SDK
+   (`Redist\ucrt\DLLs\x64`) `ucrtbase.dll` и полный набор
+   `api-ms-win-crt-*.dll`; из VS 2019 redist — `vcruntime140.dll`,
+   `vcruntime140_1.dll`, `msvcp140.dll` (и `concrt140.dll`, если нужен).
+   Проверить условия лицензии Microsoft на app-local deployment.
+2. **Системный prerequisite KB2999226** + VC++ 2015–2019 redist. Это может
+   потребовать elevation и ломает полностью per-user установку, поэтому
+   использовать только как вынужденный вариант.
+
+Нельзя одновременно рассчитывать на оба варианта «наполовину»: если UCRT
+app-local, он должен быть полным; если prerequisite — проверять его наличие
+и давать понятную ошибку.
+
+## 6. NSIS: установка и удаление
+
+Минимальный набор:
+
+- `InstallDir "$LOCALAPPDATA\LanChat"`;
+- `RequestExecutionLevel user`;
+- `SetShellVarContext current`;
+- ярлык в меню «Пуск»; ярлык на рабочем столе — опция, по умолчанию выкл.;
+- автозапуск — опция, по умолчанию выкл. Значение в
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`:
+  `"$INSTDIR\LanChatWin7.exe" --minimized`;
+- uninstaller `Uninstall.exe` и запись в
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\LanChatWin7`:
+  `DisplayName`, `DisplayVersion`, `Publisher`, `DisplayIcon`,
+  `InstallLocation`, `UninstallString`, `NoModify=1`, `NoRepair=1`;
+- при удалении: закрыть приложение (с подтверждением), удалить ярлыки,
+  запись автозапуска и uninstall-ключ; папку с настройками
+  `HKCU\Software\LanChat\LanChat Win7` удалять только по явному согласию
+  (пользователь может захотеть сохранить адрес сервера/логин);
+- обновление поверх: сохранять `QSettings`, не создавать второй экземпляр,
+  проверять версию; rollback — предыдущий подписанный installer.
+
+Установщик не должен запускать приложение от администратора. Запуск после
+установки — от текущего пользователя, без elevation.
+
+## 7. Подпись SHA-256
+
+Подписывать оба исполняемых артефакта: `LanChatWin7.exe` и
+`LanChat-Setup-Win7.exe` (желательно также сгенерированный uninstaller).
+Использовать сертификат Code Signing с EKU и SHA-256.
+
+```bat
+signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
+    /f cert.pfx /p <password> LanChatWin7.exe
+signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
+    /f cert.pfx /p <password> LanChat-Setup-Win7.exe
+```
+
+- `/tr` — RFC3161 timestamp-сервер компании; пример условный.
+- SHA-1 fallback **не делать**. На Win7 без KB4474419+KB4490628 подпись
+  SHA-256 может не проверяться — это требование к ОС, а не повод ослаблять
+  подпись.
+- Проверка: `signtool verify /pa /all /v LanChat-Setup-Win7.exe`; дополнительно
+  `Get-AuthenticodeSignature` в PowerShell на Win7 VM.
+- Хранить сертификат/пароль в защищённом CI-хранилище, не в репозитории.
+
+Публиковать SHA-256 установщика отдельным файлом/в release notes:
+
+```bat
+certutil -hashfile LanChat-Setup-Win7.exe SHA256
+```
+
+На Linux для проверки артефакта: `sha256sum LanChat-Setup-Win7.exe`.
+Пользователь должен сверять хэш/подпись до запуска.
+
+## 8. Версионирование и feature-freeze
+
+- Версия установщика и приложения совпадают (`0.1.0` в текущем скелете).
+- Legacy-клиент заморожен по функциям: релизы только для совместимости с
+  протоколом и критических security-исправлений.
+- Не публиковать legacy-сборку как «новый основной клиент» и не добавлять
+  modern-фичи в установщик Win7.
+- Автообновления нет: новая версия ставится вручную подписанным installer'ом
+  с проверкой SHA-256; на сервере можно публиковать ссылку и checksum.
+
+## 9. Проверка перед публикацией
+
+1. Установка на чистую Win7 SP1 x64 под обычным пользователем, без UAC.
+2. Те же проверки на Win7 с app-local CRT и на Win7 с KB2999226.
+3. Запуск с путём, содержащим пробелы и кириллицу.
+4. Вход, список чатов, закрытие в трей, второй запуск, `--minimized`,
+   автозапуск после перезагрузки, «Не беспокоить», выход.
+5. Удаление: приложение закрыто, ярлыки/автозапуск/uninstall-ключ удалены;
+   настройки сохраняются согласно выбору пользователя.
+6. Проверка подписи и SHA-256 на чистой VM; SmartScreen/AV — ожидаемое
+   предупреждение без репутации, но подпись должна быть валидной.
+7. x86 — только если есть реальные машины и отдельная сборка прошла тот же
+   чек-лист.

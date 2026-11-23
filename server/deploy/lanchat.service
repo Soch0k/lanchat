@@ -1,0 +1,47 @@
+[Unit]
+Description=LanChat LAN server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lanchat
+Group=lanchat
+WorkingDirectory=/var/lib/lanchat
+StateDirectory=lanchat
+Environment=LANCHAT_HTTP_ADDR=:8080
+Environment=LANCHAT_DATA_DIR=/var/lib/lanchat
+Environment=LANCHAT_SERVER_NAME=Office
+Environment=LANCHAT_TIMEZONE=Europe/Moscow
+# Optional first-run token and other overrides. Keep this file root-only:
+# EnvironmentFile=-/etc/lanchat/lanchat.env
+#
+# If LANCHAT_BOOTSTRAP_TOKEN is not set, the generated one-time token is
+# printed to stdout/journal once on first start:
+#   journalctl -u lanchat -o cat | grep -A2 "BOOTSTRAP TOKEN"
+ExecStart=/usr/local/bin/lanchat-server
+
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+
+# Hardening: the service only needs its data directory and network sockets.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+UMask=0077
+ReadWritePaths=/var/lib/lanchat
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

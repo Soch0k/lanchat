@@ -67,6 +67,29 @@
 | [docs/decisions.md](docs/decisions.md) | Журнал принятых решений |
 | [protocol/README.md](protocol/README.md) | Черновик REST/WebSocket-контракта |
 
+## Быстрый старт (dev)
+
+Сервер (HTTP only, TLS ещё не реализован):
+
+```bash
+cd server
+LANCHAT_DATA_DIR=/tmp/lanchat-dev LANCHAT_HTTP_ADDR=127.0.0.1:8080 go run ./cmd/lanchat-server
+# в stdout будет one-time bootstrap token
+```
+
+Modern desktop (Qt 6.8+):
+
+```bash
+cd desktop
+qmake6 lanchat.pro && make -j2
+./build/lanchat
+# сервер: http://127.0.0.1:8080, логин/пароль созданного admin
+```
+
+Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
+
+**Важно:** текущий сервер — foundation без TLS, чатов, файлов и WS. Это следующий этап; не выпускать в LAN в таком виде.
+
 ## Ближайшие шаги
 
 1. Ответить на оставшиеся детали в `docs/11-v2-changes.md` §5 (RDP opt-in, TTL QR, end-of-support Win7).
