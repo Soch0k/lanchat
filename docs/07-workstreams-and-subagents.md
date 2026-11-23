@@ -21,15 +21,17 @@
 | W3 | Server messaging/sync/ws | Backend | `server/internal/chats`, `messages`, `events`, `ws`, `presence` | Чаты, сообщения, события, reconnect |
 | W4 | Server storage/retention | Backend/storage | `server/internal/files`, `storage`, `cleanup`, `backup` | Загрузка, квота, очистка, tombstone, отчёты |
 | W5 | Server tasks/notifications | Backend | `server/internal/tasks`, `notifications` | Задания, статусы, напоминания, аудит |
-| W6 | Desktop platform | C++/Qt | `desktop/src/platform`, `desktop/packaging`, `resources/` | Трей, autostart, single instance, TLS, updater, installer |
-| W7 | Desktop UI/core | C++/Qt | `desktop/src/ui/{chat,files,tasks,admin}`, `core`, `models` | Вход, чаты, файлы, задания, админка |
-| W8 | Android | Android | `android/` | Auth, чаты, файлы, FGS, задания, QR, APK |
+| W6 | Desktop modern (Qt6) | C++/Qt6 | `desktop/src/platform`, `desktop/packaging`, `resources/` | Трей, TLS, updater, installer Win10/11/Linux |
+| W7 | Desktop UI/core | C++/Qt | `desktop/src/ui/{chat,files,tasks,admin}`, `core`, `models` | Вход, чаты, файлы, задания, админка, pins |
+| W8 | Android | Android | `android/` | Auth, QR, чаты, файлы, FGS, задания, APK |
 | W9 | QA/automation | QA | `tests/`, `tools/`, `fixtures/` | Contract, integration, property, E2E, нагрузка |
-| W10 | DevOps/release | DevOps | `deploy/`, `.github/`, `packaging/` | CI, systemd, installers, signing, update server |
-| W11 | Security/UX review | Security/UX | отчёт + назначенные фиксы | Threat model, аудит, pen-test, чек-лист |
-| W12 | Integrator | Тимлид | `protocol/`, `migrations/`, merge | Контракт, merge, решения, релиз |
+| W10 | DevOps/release | DevOps | `deploy/`, `.github/`, `packaging/` | CI, systemd, installers, signing, GitHub/cloud APK |
+| W11 | Security/UX review | Security/UX | отчёт + назначенные фиксы | Threat model, аудит, pen-test, RDP/QR чек-лист |
+| W12 | Legacy Win7 (Qt5) | C++/Qt5 | `legacy-win7/` | Базовый клиент и отдельный installer |
+| W13 | Integrations | Fullstack | `desktop/src/support`, `server/internal/support`, `server/internal/pairing` | RDP launch, QR pairing, pins |
+| W14 | Integrator | Тимлид | `protocol/`, `migrations/`, merge | Контракт, merge, решения, релиз |
 
-W12 — не «ещё один субагент», а человек/лид, который принимает решения и мержит. Без него параллельная работа разваливается.
+W14 — не «ещё один субагент», а человек/лид, который принимает решения и мержит. Без него параллельная работа разваливается.
 
 ## 3. Зависимости
 
@@ -37,7 +39,9 @@ W12 — не «ещё один субагент», а человек/лид, к�
 W0 ──► W1 ──► W2 ──► W3 ──► W7 ──► W4 ──► W5 ──► W9 ──► W11
        │       │       │       │
        │       └──────► W8 ◄────┘
-       └──────────────► W6
+       ├──────────────► W6 (modern)
+       ├──────────────► W12 (legacy Win7)
+       └──────────────► W13 (RDP/QR/pins)
 W10 (CI) ── с самого начала, независимо
 W9 (harness) ── с начала, параллельно
 ```
@@ -57,8 +61,10 @@ W9 (harness) ── с начала, параллельно
 |---|---|---|
 | A1 (W0) | Сценарии, wireframes, словарь полей, acceptance | `docs/01`, `docs/04`, `design/` |
 | A2 (W1) | OpenAPI/AsyncAPI v0, события, ошибки, фикстуры | `protocol/` |
-| A3 (W6) | Win7 Qt-спайк: сборка, трей, TLS, autostart, замер | Отчёт + минимальный прототип |
-| A4 (W8) | Android-спайк: FGS, WS, QR, TLS pinning | Отчёт + прототип |
+| A3 (W6) | Modern Qt6-спайк: Win10/11/Linux, трей, TLS, установщик, замер | Отчёт + прототип |
+| A4 (W8) | Android-спайк: FGS, WS, QR-пейринг без Wi-Fi, TLS pinning | Отчёт + прототип |
+| A7 (W12) | Win7 legacy Qt5-спайк: сборка, отдельный installer, KB | Отчёт + прототип |
+| A8 (W13) | RDP-запуск `mstsc`/`xfreerdp`, аудит, pins | Отчёт |
 | A5 (W4) | Симуляция квоты/очистки, property-тесты | Отчёт + тесты |
 | A6 (W10) | CI-скелет, сборка сервера, линтеры | `.github/`, `deploy/` |
 
@@ -72,8 +78,9 @@ W9 (harness) ── с начала, параллельно
 | B2 (W3) | Чаты, сообщения, events, WS, sync | W1, B1 (частично) |
 | B3 (W6) | Трей, autostart, single instance, TLS, updater v0 | W1, A3 |
 | B4 (W7) | Вход, список чатов, лента, composer на фикстурах | W1, B3 |
-| B5 (W8) | Вход, чаты, Room, outbox на mock | W1, A4 |
+| B5 (W8) | QR-пейринг, чаты, Room, outbox на mock | W1, A4 |
 | B6 (W9) | Contract/integration harness, фикстуры | W1 |
+| B7 (W12) | Legacy Win7: вход, чаты, трей на mock | W1, A7 |
 
 Максимум 4–5 coding-агентов одновременно. W2 и W3 могут быть одним агентом, если команда маленькая; тогда батч длиннее.
 
@@ -81,11 +88,11 @@ W9 (harness) ── с начала, параллельно
 
 | Агент | Задача | Зависит от |
 |---|---|---|
-| C1 (W4) | Production upload/download, квота, 00:00, диск-гард | W2 |
+| C1 (W4) | Production upload/download, Q+E, 00:00 reset, force cleanup, диск-гард | W2 |
 | C2 (W7) | Files UI, «Избранное», прогресс, админ-хранилище | C1, B4 |
-| C3 (W5) | Tasks API, права, аудит, напоминания | B2 |
-| C4 (W7) | Tasks UI, форма, цвета, список | C3, B4 |
-| C5 (W8) | Files, FGS, notifications, QR | B5, C1 |
+| C3 (W5) | Tasks API, auto-assignee, offline, права, аудит | B2 |
+| C4 (W7) | Tasks UI, форма, цвета, список, pins | C3, B4 |
+| C5 (W8) | Files, FGS, notifications, QR redeem | B5, C1 |
 | C6 (W9) | Retention property tests, chaos | C1 |
 | C7 (W11) | Threat model, authz checklist | W1 |
 
@@ -97,8 +104,10 @@ W9 (harness) ── с начала, параллельно
 
 | Агент | Задача |
 |---|---|
-| D1 (W8) | Android tasks, long-press, статусы, APK update |
-| D2 (W7) | Полировка desktop, ошибки, пустые состояния, accessibility |
+| D1 (W8) | Android tasks, long-press, статусы, APK GitHub/cloud |
+| D2 (W7) | Полировка modern, ошибки, пустые состояния, RDP-меню |
+| D7 (W12) | Legacy Win7: базовые файлы/задания, отдельный installer |
+| D8 (W13) | Pins sync, QR edge cases, RDP audit |
 | D3 (W5) | Reminders/overdue, notification dedupe |
 | D4 (W10) | Installers, signing, update manifest, rollback |
 | D5 (W9) | E2E, load 200 users, power-loss, disk-full |
@@ -167,8 +176,8 @@ Acceptance:
 1) upload_sessions с резервом квоты и диска;
 2) завершение upload с SHA-256 и атомарным rename;
 3) ежедневный job 00:00 + catch-up + DST;
-4) удаление старых незащищённых вложений до условий freed>=C и used<=Q;
-5) защиту favorites/active tasks, tombstone, cleanup_runs;
+4) Q+E: в течение дня — force cleanup до Q+E; в 00:00 — target Q и freed≥C;
+5) «Избранное» не protected; защищены только active tasks; tombstone/cleanup_runs;
 6) property-тесты и crash-injection.
 Acceptance: docs/03 §14; тесты `go test ./internal/storage/...`.
 ```
@@ -222,7 +231,7 @@ Acceptance: сообщение приходит при свернутом при
 - Логи без секретов; аудит для админ/задач.
 - Документация/миграция/фикстуры обновлены.
 - Нет новых предупреждений линтера/критичных TODO.
-- Проверено на целевой платформе (Win7 для desktop, Android 10 для Android).
+- Проверено на целевой платформе (Win10/11 + Linux для modern, Win7 для legacy, Android 10 для Android).
 - Отчёт: что сделано, как проверить, риски.
 
 ## 10. Антипаттерны
@@ -233,7 +242,7 @@ Acceptance: сообщение приходит при свернутом при
 - **Один общий UI-файл на всех.** Разделять по экранам/компонентам.
 - **Нет интегратора.** Merge-конфликты и «каждый прав».
 - **Фоновые агенты без учёта.** Ведите список сессий/веток; иначе потерянные изменения.
-- **Игнор Win7 до конца.** Спайк в начале, тест после каждой крупной фичи.
+- **Игнор legacy Win7 до конца.** Отдельный спайк/feature-freeze; modern не должен тянуть Qt5-ограничения.
 - **Security в конце.** Угрозы и authz — с первого спринта.
 - **«Потом напишем тесты».** Для квоты/прав/синхронизации — сразу.
 
@@ -249,12 +258,14 @@ Acceptance: сообщение приходит при свернутом при
 
 1. **A1 (W0):** финализировать сценарии и экраны чата/задания/хранилища; ответить на вопросы.
 2. **A2 (W1):** OpenAPI/AsyncAPI v0 + фикстуры; review.
-3. **A3 (W6):** Win7 Qt-спайк на чистой VM; отчёт go/no-go.
-4. **A4 (W8):** Android FGS/WS/QR спайк на Android 10 и 15.
-5. **A5 (W4):** симуляция квоты/очистки + property-тесты.
+3. **A3 (W6):** modern Qt6-спайк Win10/11/Linux.
+4. **A4 (W8):** Android FGS/QR без Wi-Fi/WS.
+5. **A5 (W4):** Q+E/force cleanup/00:00 reset + property-тесты.
 6. **A6 (W10):** CI-скелет и сборка сервера.
+7. **A7 (W12):** Win7 legacy Qt5-спайк + отдельный installer.
+8. **A8 (W13):** RDP launch/аудит + pins.
 
-После батча A — решение о стеке (если Win7 не тянем — пересмотр), затем батч B.
+После батча A — старт батча B; стек уже зафиксирован (Qt6 + Qt5 legacy + Kotlin + Go).
 
 ## 13. Координация
 

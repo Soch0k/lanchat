@@ -6,8 +6,8 @@
 
 **Готового open-source решения, закрывающего 80%+ требований, нет.** Чат, файлы и админка есть у нескольких проектов, но комбинация:
 
-- Windows 7 SP1;
-- глобальная квота на все файлы + автоочистка;
+- современный desktop + отдельный Windows 7 SP1 legacy;
+- глобальная квота Q + дневная надбавка E + автоочистка;
 - задачи с приоритетами/сроками/цветами;
 - управление пользователями и хранилищем из клиента;
 - полностью изолированная LAN,
@@ -88,7 +88,7 @@
 
 ## 5. Стек: матрица
 
-Оценки 1–5, веса — предложение. Точные цифры не догма; важен порядок.
+Оценки 1–5, веса — предложение. **Матрица v1 предполагала один клиент для Win7+modern; в v2 Win7 вынесена в отдельный legacy, поэтому modern использует Qt 6.8 LTS.** Точные цифры не догма; важен порядок.
 
 | Критерий (вес) | Qt 5.15 Widgets | Qt 5.15 Quick | WPF 4.8 | Avalonia 11 | Electron 22 | PWA |
 |---|---:|---:|---:|---:|---:|---:|
@@ -101,21 +101,20 @@
 | Сборка/CI (12) | 3.5 | 2.5 | 3 | 4 | 3 | 4 |
 | **Итого** | **78.8** | **74.2** | **69.8** | **68.4** | **58.4** | **60.0** |
 
-Не включены Qt 6, Flutter, Rust UI, JavaFX — они не проходят ворота Win7.
+### 5.1 Почему Qt 6.8 Widgets (modern) + Qt 5.15 (legacy Win7)
 
-### 5.1 Почему Qt 5.15 Widgets
-
-- Официальная поддержка Win7 x86/x64 (MSVC2019/MinGW), Linux.
+- **Modern Qt 6.8 LTS Widgets** — Win10/11 x64 + Linux; современный TLS, DPI, поддержка; не ограничен Win7.
+- **Legacy Qt 5.15.19 Widgets** — только Win7, отдельный установщик; базовые функции. Win7 EOL, поэтому legacy feature-freeze и минимальная поддержка.
 - Widgets не требуют GPU; предсказуемы в RDP/VM; ниже RAM, чем QML/Electron.
 - `QWebSocket`, `QSqlDatabase`, `QSystemTrayIcon`, `QLocalServer` — всё есть.
-- Telegram Desktop — рабочий пример Qt5 на Win7.
-- UI можно стилизовать под Telegram (кастомные делегаты/пузыри), не тащя web-стек.
+- Telegram Desktop — референс UI; modern можно стилизовать под Telegram.
+- Android — Kotlin/Compose; сервер — Go.
 
-Минусы: C++ медленнее в разработке; Qt 5.15 EOL; нужен MSVC2019/OpenSSL; UI-полировка дороже, чем в QML.
+Минусы: два desktop-клиента и две сборки; Qt 5.15 EOL; legacy не получает modern-фичи.
 
 ### 5.2 Альтернатива для web-команды
 
-Qt 5.15 **Quick/QML** + Kotlin/Compose + Go. QML ближе к web, быстрее UI, но требует GPU/OpenGL, выше RAM, проблемы в RDP/старых VM. Если команда категорически React-only — Electron 22 как мост, но это замороженный Chromium 109 и техдолг; только если Win7 уходит за 12 месяцев.
+Qt 6.8 **Quick/QML** (modern) + Kotlin/Compose + Go; legacy Win7 Qt 5.15 Widgets. QML ближе к web, быстрее UI, но требует GPU/OpenGL, выше RAM. Electron/Tauri для modern допустимы, но тяжелее; для проекта с приоритетом лёгкости — Qt Widgets.
 
 ### 5.3 Сервер: Go vs Rust vs Node vs .NET
 
@@ -136,10 +135,10 @@ Kotlin/Compose, minSdk 29, target 36. Qt for Android не берём: стары
 
 ## 6. Критические факты, которые определяют проект
 
-1. **Win7 — фильтр стека.** Qt 6, Electron 23+, Tauri 2, Flutter desktop, .NET 8, Rust 1.78+ не подходят.
-2. **Qt 5.15.19-lts-lgpl** — последний практичный LGPL-срез (проверить лицензию/доступность до фиксации); собирать из исходников, динамическая линковка, LGPL-обязательства.
-3. **Win7 TLS/SHA-2** — обновления ОС (UCRT KB2999226, SHA-2 KB4474419, TLS KB3140245), OpenSSL в комплекте, RSA/SHA-256, свой CA. OpenSSL 1.1.1 EOL — нужен поддерживаемый вариант/патчи.
-4. **Android без FCM** — foreground service `specialUse` (версионные ограничения), WorkManager fallback, OEM-ограничения; real-time не гарантирован при убитом процессе. Оценка клиента — 6–9 недель, не 5.
+1. **Win7 отделена.** Modern Qt 6.8 LTS; legacy Win7 Qt 5.15.19/отдельный installer. Modern не ограничен.
+2. **Qt 5.15.19-lts-lgpl** — только legacy; проверить лицензию/доступность; динамическая линковка, LGPL.
+3. **Win7 TLS/SHA-2** — UCRT KB2999226, SHA-2 KB4474419+KB4490628, TLS KB3140245; OpenSSL/патчи, RSA/SHA-256, свой CA. OpenSSL 1.1.1 EOL — нужен поддерживаемый вариант.
+4. **Android без FCM** — foreground service `specialUse` + fallback API, WorkManager, OEM; QR-пейринг после desktop-входа, APK с GitHub/облака. Оценка — 6–9 недель.
 5. **E2EE конфликтует** с серверным хранением/квотой/админкой; v1 без E2EE.
 6. **Готового OSS на 80% нет** — строим своё, заимствуем идеи.
 

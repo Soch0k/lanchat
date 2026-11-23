@@ -59,13 +59,33 @@
 
 Создаёт первого `admin`; токен инвалидируется. Повтор — `409`.
 
+### 2.3 Android QR-пейринг (сотрудник сам)
+
+`POST /auth/pairing/start` (desktop, authenticated):
+
+```json
+{ "device_name": "Pixel 7", "ttl_seconds": 600 }
+```
+
+Ответ: `{ pairing_token, expires_at, qr_payload }`, где `qr_payload = lanchat://host:port?fp=<CA fingerprint>&pair=<token>&v=1`. Пароль в QR не входит. Админ не участвует.
+
+Android сканирует QR (можно без Wi-Fi), хранит конфиг. Позже, при подключении к Wi-Fi/LAN:
+
+`POST /auth/pairing/redeem`:
+
+```json
+{ "pairing_token": "...", "device_name": "Pixel 7", "platform": "android" }
+```
+
+Ответ: `user`, `access_token`, `refresh_token`, device id. Токен одноразовый, TTL 10 мин, после успеха инвалидируется. Устройство можно отозвать в `/me/sessions`. Если Wi-Fi ещё нет — приложение показывает «подключитесь к Wi-Fi» и повторяет redeem.
+
 ## 3. Ошибки
 
 ```json
 {
   "code": "QUOTA_EXCEEDED",
   "message": "Недостаточно места в хранилище",
-  "details": { "used": 10737418240, "quota": 10737418240 },
+  "details": { "used": 10737418240, "quota": 10737418240, "daily_extra": 3221225472, "effective": 13958643712 },
   "request_id": "..."
 }
 ```
@@ -125,6 +145,7 @@ HTTP: 200/201/204, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503, 507, 500. `
 | `task.updated` | task |
 | `task.status_changed` | task_id, status, actor_id |
 | `task.cancelled` | task_id, actor_id |
+| `chat.pinned` / `chat.unpinned` | chat_id, user_id, pinned_at |
 | `presence.changed` | user_id, online, last_seen (ephemeral, не в БД) |
 | `typing` | chat_id, user_id (ephemeral, не в БД) |
 
@@ -145,9 +166,11 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 | POST | `/admin/users/{id}/reset-password` | admin |
 | POST | `/admin/users/{id}/revoke-sessions` | admin |
 | POST | `/admin/users/{id}/disable` | admin |
-| GET/PUT | `/admin/storage` | admin |
-| GET | `/admin/storage/usage` | admin |
+| GET/PUT | `/admin/storage` | admin; `quota_bytes`, `daily_extra_quota_bytes`, `cleanup_bytes` |
+| GET | `/admin/storage/usage` | admin; used, reserved, protected, Q+E, disk |
 | POST | `/admin/storage/cleanup` | admin |
+| GET | `/admin/users/{id}/support` | admin; RDP host/port/enabled |
+| POST | `/admin/users/{id}/rdp-audit` | admin; зафиксировать запуск RDP |
 | GET | `/admin/audit` | admin |
 | GET | `/admin/status` | admin |
 | POST | `/admin/protected/{attachment_id}/remove` | admin; снять защиту/удалить protected, тело: `{reason}`; аудит + уведомление владельца |
@@ -179,6 +202,7 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 | PATCH | `/chats/{id}` | название/участники (владелец) |
 | GET | `/chats/{id}/messages?before=&limit=` | история |
 | GET | `/chats/{id}/search?q=` | поиск по чату (v1) |
+| POST/DELETE | `/chats/{id}/pin` | закрепить/открепить (персонально) |
 | POST | `/chats/{id}/messages` | отправить |
 | PATCH | `/messages/{id}` | редактировать |
 | DELETE | `/messages/{id}` | удалить (tombstone) |
@@ -202,7 +226,7 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 
 | Метод | Путь | Назначение |
 |---|---|---|
-| POST | `/uploads` | начать, резерв квоты |
+| POST | `/uploads` | начать, резерв; лимит Q+E, force cleanup |
 | PUT | `/uploads/{id}` | чанк (Content-Range) |
 | HEAD | `/uploads/{id}` | прогресс/докачка |
 | POST | `/uploads/{id}/complete` | SHA-256, завершить |
@@ -210,8 +234,8 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 | GET | `/files/{id}` | скачать (Range) |
 | GET | `/files/{id}/thumbnail` | превью |
 | GET | `/saved` | список «Избранного» (сообщения и файлы) |
-| POST | `/messages/{id}/save` | в «Избранное» (идемпотентно; текст и/или вложение) |
-| DELETE | `/saved/{id}` | убрать из «Избранного» (снять защиту) |
+| POST | `/messages/{id}/save` | в «Избранное» (идемпотентно; текст и/или вложение; не protected) |
+| DELETE | `/saved/{id}` | убрать из «Избранного» (не protected) |
 
 Начало:
 
@@ -235,7 +259,7 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 }
 ```
 
-`507` — `QUOTA_EXCEEDED`/`DISK_FULL`; `413` — слишком большой; `422` — неверный hash/MIME; `503 CLEANUP_IN_PROGRESS` + `Retry-After` — идёт аварийная очистка. Запись за `declared_size` отклоняется; filename санитизируется для `Content-Disposition` (CR/LF/кавычки/Unicode).
+`507` — `QUOTA_EXCEEDED`/`DISK_FULL`; `413` — слишком большой; `422` — неверный hash/MIME; `503 CLEANUP_IN_PROGRESS` + `Retry-After` — идёт очистка. При `used + size > Q + E` сервер сначала удаляет старые незащищённые файлы; «Избранное» не protected и может быть удалено. Запись за `declared_size` отклоняется; filename санитизируется для `Content-Disposition` (CR/LF/кавычки/Unicode).
 
 Скачивание: `Range`, `ETag` (sha256), `Content-Disposition` с RFC 5987; `410` для tombstone. **ID файла — `attachment_id`; `blob_id`/путь не публикуются.** ACL — объединение активных `attachment_refs`: пользователь имеет доступ, если состоит в чате сообщения, владеет `saved`-ссылкой или участвует в задании (`task`/`task_source`). ACL проверяется на attachment, не на blob; один blob может иметь несколько refs с разными правами. `save`/`forward` не расширяют права: нельзя сохранить/переслать то, чего не видишь.
 
@@ -273,7 +297,8 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 - `priority=normal` → `due_date=null`;
 - `deadline` → дата обязательна, не в прошлом;
 - `urgent` → `due_date=null`;
-- assignee активен; создатель manager/admin;
+- assignee берётся из контекста (нажатый пользователь/автор сообщения), не выбирается в форме; может быть offline; disabled — нельзя;
+- создатель manager/admin;
 - title не пуст.
 
 Ответ: `{ task, message, seq }`. Ошибки: `403`, `422`, `409`.
@@ -325,7 +350,7 @@ Client → server:
 
 - mDNS: `_lanchat._tcp.local`, TXT: `v=1`, `name`, `port`, `fp=<sha256>`, `path=/api/v1`.
 - Ручной: `host:port` + fingerprint (показывается на сервере/админе).
-- QR: `lanchat://host:port?fp=<fingerprint>&v=1`.
+- QR: `lanchat://host:port?fp=<fingerprint>&pair=<one-time-token>&v=1`; пароль не входит, TTL 10 мин.
 - Сертификат: RSA-2048/SHA-256, SAN: DNS-имя, все IP, mDNS-имя; TLS 1.2+.
 - Пейринг: клиент сохраняет **fingerprint CA** и проверяет цепочку leaf; pin leaf ломается при ротации, pin CA — при компрометации CA. Для mDNS fingerprint нужно подтвердить вручную/QR, иначе TOFU-MITM.
 - Ротация сертификата: перекрытие, новый fingerprint в QR; старые клиенты — re-pair. При компрометации CA — новый CA и re-pair всех.

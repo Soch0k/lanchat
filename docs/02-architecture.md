@@ -6,12 +6,13 @@
 ┌─────────────────────────────── LAN / Wi-Fi ───────────────────────────────┐
 │                                                                            │
 │  ┌────────────────────┐        HTTPS / WSS        ┌────────────────────┐  │
-│  │  Desktop Windows   │◄─────────────────────────►│                    │  │
-│  │  Qt 5.15 Widgets   │                          │   Linux-сервер     │  │
+│  │  Win10/11 + Linux  │◄─────────────────────────►│                    │  │
+│  │  Qt 6.8 Widgets    │                          │   Linux-сервер     │  │
 │  └────────────────────┘                          │   Go + SQLite      │  │
 │  ┌────────────────────┐        HTTPS / WSS        │   файлы на ФС      │  │
-│  │  Desktop Linux     │◄─────────────────────────►│   mDNS + TLS CA    │  │
-│  └────────────────────┘                          │   scheduler 00:00  │  │
+│  │  Win7 legacy       │◄─────────────────────────►│   mDNS + TLS CA    │  │
+│  │  Qt 5.15 Widgets   │                          │   scheduler 00:00  │  │
+│  └────────────────────┘                          │                    │  │
 │  ┌────────────────────┐        HTTPS / WSS        │                    │  │
 │  │  Android 10+       │◄─────────────────────────►│                    │  │
 │  │  Kotlin/Compose    │        foreground         └─────────┬──────────┘  │
@@ -46,9 +47,9 @@
 
 Сервер не содержит web-UI для чата. Админка — в desktop-клиенте; это уменьшает поверхность атаки и не тянет браузерный стек.
 
-### 2.2 Desktop (`desktop/`)
+### 2.2 Modern desktop (`desktop/`) — Win10/11 + Linux
 
-Qt 5.15 Widgets, C++17, CMake.
+Qt 6.8 LTS Widgets, C++17/20, CMake или qmake. Win7 здесь не поддерживается.
 
 - **UI** — список чатов, лента сообщений, composer, профиль, задания, админ-панель.
 - **Core** — API-клиент, WebSocket, sync engine, outbox, модели, SQLite-кэш.
@@ -58,7 +59,11 @@ Qt 5.15 Widgets, C++17, CMake.
 
 UI должен оставаться отзывчивым: список сообщений виртуализирован, история грузится страницами, изображения — лениво, сеть — асинхронно. Никаких синхронных запросов в UI-потоке.
 
-### 2.3 Android (`android/`)
+### 2.3 Legacy desktop (`legacy-win7/`) — только Win7
+
+Qt 5.15.19 Widgets, отдельный установщик. Базовый функционал: вход, чаты, файлы, «Избранное», задания, трей. Не получает modern-фичи автоматически; поддерживает протокол и критические фиксы. Общий C++ core с modern — только если совместим с Qt5/6.
+
+### 2.4 Android (`android/`)
 
 Kotlin + Jetpack Compose.
 
@@ -75,8 +80,9 @@ Android не использует Qt for Android: нативный слой на
 
 | Слой | Выбор | Почему |
 |---|---|---|
-| Desktop | Qt 5.15.19 Widgets, C++17, MSVC2019 v142 / GCC | Win7 SP1 x86/x64 + Linux; предсказуемая память, трей, быстрый старт; Telegram Desktop — доказательство жизнеспособности |
-| Android | Kotlin, Jetpack Compose, minSdk 29, targetSdk 36 | Нативный фон, FGS, permissions, SAF; Android 10+ |
+| Desktop modern | Qt 6.8 LTS Widgets, C++17, MSVC2022 / GCC | Win10/11 + Linux без Win7-ограничений; предсказуемая память, трей, быстрый старт |
+| Desktop legacy | Qt 5.15.19 Widgets, C++17, MSVC2019 | Отдельный Win7-клиент/установщик; feature-limited |
+| Android | Kotlin, Jetpack Compose, minSdk 29, targetSdk 36 | Нативный фон, FGS, permissions, SAF; QR-пейринг |
 | Сервер | Go (стабильная версия), stdlib `net/http`, `coder/websocket` | Один бинарник, простой деплой, TLS/HTTP из коробки, низкая память |
 | БД | SQLite WAL (`synchronous=FULL`), `modernc.org/sqlite` (pure Go) | Достаточно для 100–300 пользователей и 10 ГБ; backup — файл; PostgreSQL — запасной путь |
 | Файлы | ФС, content-addressed blobs + метаданные в БД | Просто, быстро, легко бэкапить; S3/MinIO не нужен |
@@ -88,7 +94,7 @@ Android не использует Qt for Android: нативный слой на
 
 ### 3.1 Почему не другие варианты
 
-- **Qt 6** — требует Windows 10 1809+; не подходит для Win7.
+- **Qt 6** — modern-клиент (Win10/11/Linux). Для Win7 — отдельный Qt 5.15 legacy; Qt 6 на Win7 не ставим.
 - **Electron 23+** — Win7 удалён; Electron 22 — замороженный Chromium 109 и Node 16, тяжёлый.
 - **Tauri 2** — WebView2 109 последний для Win7, fixed-version >250 МБ и без обновлений безопасности.
 - **Flutter desktop** — официально Windows 10/11; Android-часть хороша, но desktop не проходит.
@@ -157,6 +163,8 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 | POST | `/api/v1/auth/login` | Вход, устройство, токены |
 | POST | `/api/v1/auth/refresh` | Обновление access-токена |
 | POST | `/api/v1/auth/logout` | Выход/отзыв сессии |
+| POST | `/api/v1/auth/pairing/start` | Desktop: одноразовый QR для Android |
+| POST | `/api/v1/auth/pairing/redeem` | Android: обмен QR-токена на сессию |
 | GET | `/api/v1/me` | Текущий профиль |
 | GET | `/api/v1/users` | Справочник (краткие поля) |
 | GET/POST/PATCH | `/api/v1/admin/users` | Управление пользователями |
@@ -166,7 +174,10 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 | GET | `/api/v1/admin/storage/usage` | Занято/свободно/защищено |
 | POST | `/api/v1/admin/storage/cleanup` | Ручной запуск |
 | GET | `/api/v1/admin/audit` | Аудит |
+| GET | `/api/v1/admin/users/{id}/support` | RDP host/port/enabled для admin |
+| POST | `/api/v1/admin/users/{id}/rdp-audit` | Зафиксировать запуск RDP |
 | GET/POST | `/api/v1/chats` | Список/создание чата |
+| POST/DELETE | `/api/v1/chats/{id}/pin` | Закрепить/открепить чат |
 | GET | `/api/v1/chats/{id}/messages` | История страницами |
 | POST | `/api/v1/chats/{id}/messages` | Отправка |
 | PATCH/DELETE | `/api/v1/messages/{id}` | Редактирование/удаление |
@@ -177,6 +188,7 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 | POST | `/api/v1/uploads/{id}/complete` | Завершить, SHA-256 |
 | GET | `/api/v1/files/{id}` | Скачать (Range) |
 | GET | `/api/v1/files/{id}/thumbnail` | Превью |
+| GET | `/api/v1/saved` | «Избранное» (пересылка, не архив) |
 | GET/POST | `/api/v1/tasks` | Список/создание задания |
 | PATCH | `/api/v1/tasks/{id}` | Изменить задание |
 | POST | `/api/v1/tasks/{id}/status` | Сменить статус |
@@ -200,21 +212,24 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 | `attachments` | Файл в сообщении, метаданные, `blob_id`, `uploaded_by`, `linked_at`, tombstone |
 | `attachment_refs` | Все ссылки на вложение: message / saved / task / task_source |
 | `blobs` | Физический файл, SHA-256, размер, путь, refcount/protected |
-| `saved_items` | «Избранное»: ссылка на вложение |
+| `saved_items` | «Избранное»: ссылка на сообщение/вложение; **не protected** |
+| `chat_pins` | Персональные закреплённые чаты пользователя |
+| `devices` | Android/desktop сессии, device name, last_ip, hostname |
+| `pairing_tokens` | Одноразовые QR-токены Android |
 | `upload_sessions` | Резерв квоты, временный файл, прогресс |
 | `tasks` | Задание, исполнитель, приоритет, срок, статус |
 | `task_events` | История изменений задания |
 | `events` | Журнал для синхронизации, `seq` |
 | `audit_log` | Действия админа и изменения заданий |
-| `settings` | Квота, очищаемый объём, флаги, `server_epoch` |
+| `settings` | Q, E, C, флаги, `server_epoch`; RDP/QR настройки |
 | `cleanup_runs` | Запуски очистки, байты, ошибки |
 | `schema_migrations` | Версия схемы |
 
 Ключевые инварианты:
 
 - `used_bytes = SUM(blobs.size)` для всех неудалённых blob'ов с `ref_count > 0` (или материализованный счётчик, сверяемый ежедневно).
-- `blobs.ref_count = COUNT(active attachment_refs)`; `protected_ref_count` — подмножество ссылок из «Избранного» и активных заданий.
-- Удаление вложения/ссылки уменьшает refcount; blob физически удаляется только при `ref_count = 0 AND protected_ref_count = 0`. Защищённый файл нельзя удалить, даже если исходное сообщение удалено.
+- `blobs.ref_count = COUNT(active attachment_refs)`; `protected_ref_count` — только активные задания (`task`/`task_source`). «Избранное» (`saved`) не protected.
+- Удаление вложения/ссылки уменьшает refcount; blob физически удаляется только при `ref_count = 0 AND protected_ref_count = 0`. Файл активного задания нельзя удалить, даже если исходное сообщение удалено; файл «Избранного» — можно.
 - File ID в API — это `attachment_id`; `blob_id`/путь наружу не отдаются, ACL проверяется на attachment.
 - Метаданные удалённого вложения остаются для tombstone/аудита, путь к файлу очищается.
 - Все изменения, влияющие на клиентов, пишутся в `events` в той же транзакции.
@@ -233,7 +248,7 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 ### 6.2 Загрузка файла
 
 1. `POST /uploads` с именем, размером, SHA-256, MIME.
-2. Сервер проверяет квоту (`used + reserved + size <= quota`), свободное место, лимит файла, создаёт `upload_session`.
+2. Сервер проверяет квоту (`used + reserved + size <= Q + E`), свободное место, лимит файла; при превышении Q+E — force cleanup старых; создаёт `upload_session`.
 3. Клиент шлёт чанки `PUT`; сервер пишет во временный файл, проверяет offset.
 4. `POST /complete`: проверка размера и SHA-256, атомарный `rename` в `blobs/`, создание `attachment`, уменьшение резерва.
 5. Клиент отправляет сообщение с `attachment_id`.
@@ -244,7 +259,7 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 ### 6.3 Создание задания
 
 1. Manager открывает контекстное меню сообщения/чата/профиля.
-2. Форма отправляет `POST /tasks` с `chat_id`, `source_message_id`, `assignee_id`, `title`, `description`, `priority`, `due_date`.
+2. Исполнитель уже подставлен по контексту (нажатый пользователь/автор сообщения), поле read-only. Клиент отправляет `POST /tasks` с `chat_id`, `source_message_id`, `assignee_id`, `title`, `description`, `priority`, `due_date`.
 3. Сервер проверяет роль, исполнителя, взаимоисключение `urgent`/`due_date`, создаёт `task` + `task_events` + карточку-сообщение + `event`.
 4. WS-уведомление исполнителю и создателю; push-канал Android — через FGS.
 5. Смена статуса — `POST /tasks/{id}/status`, аудит, уведомление создателю.
@@ -277,6 +292,8 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 - Backup — шифрованный, на отдельном диске; тест восстановления.
 - Шифрование диска сервера (LUKS) и клиентов рекомендуется; приложение не шифрует blobs отдельно (это ломает Range/дедупликацию и усложняет ключи).
 - Win7 — EOL: изолированный VLAN, антивирус, запрет интернета, план миграции. Это риск, а не «поддерживаемая безопасная платформа».
+- RDP: только admin, только при `rdp_enabled` пользователя; приложение запускает системный клиент и не хранит пароли; действие аудируется. RDP-порт должен быть открыт только в LAN; NLA и сильные пароли ОС — ответственность админа. RDP не проксируется через мессенджер.
+- Android QR: одноразовый токен TTL 10 мин, не содержит пароль; пейринг инициирует сам сотрудник после входа; устройство можно отозвать.
 
 ### 7.3 E2EE
 
@@ -342,10 +359,13 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 │   │   ├── discovery/ tls/ config/ backup/
 │   ├── migrations/
 │   └── tests/
-├── desktop/
+├── desktop/                 # Qt 6 modern: Win10/11 + Linux
 │   ├── src/{app,ui,core,platform,models}/
 │   ├── resources/
 │   ├── tests/
+│   └── packaging/
+├── legacy-win7/             # Qt 5.15 legacy: только Win7
+│   ├── src/
 │   └── packaging/
 ├── android/
 │   └── app/src/main/...
@@ -368,19 +388,23 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 | ID | Решение | Статус |
 |---|---|---|
 | ADR-001 | Центральный сервер, не P2P | Принято |
-| ADR-002 | Desktop — Qt 5.15.19 Widgets C++17 | Принято условно (зависит от Win7) |
+| ADR-002 | Modern desktop — Qt 6.8 LTS Widgets; Win7 — отдельный Qt 5.15 legacy | Принято (v2) |
 | ADR-003 | Android — Kotlin/Compose, не Qt | Принято |
 | ADR-004 | Сервер — Go + SQLite WAL + blobs на ФС | Принято |
 | ADR-005 | REST/WSS + единый event log + идемпотентность | Принято |
 | ADR-006 | Собственный CA + pinning + QR/ручной адрес | Принято |
 | ADR-007 | Без E2EE в v1; TLS + шифрование диска | Принято условно |
-| ADR-008 | Квота + очищаемый объём + 00:00 + защита при загрузке | Принято |
-| ADR-009 | «Избранное» защищено от автоочистки | Принято условно |
+| ADR-008 | Q + дневная надбавка E + 00:00 + force cleanup при Q+E | Принято (v2) |
+| ADR-009 | «Избранное» не защищено; только пересылка | Принято (v2) |
 | ADR-010 | Админка в клиенте; без чтения чужих чатов | Принято |
 | ADR-011 | Задания: normal/deadline/urgent; один исполнитель в v1 | Принято |
 | ADR-012 | Независимые загрузки не дедуплицируются в v1; пересылка шарит blob, refcount есть | Принято |
 | ADR-013 | Файлы на ФС, без S3/MinIO | Принято |
 | ADR-014 | Веб-клиента нет; Android — отдельный нативный клиент | Принято |
+| ADR-015 | Закрепление чатов персонально, максимум 20 | Принято (v2) |
+| ADR-016 | RDP — запуск системного клиента, без паролей, admin-only, audit | Принято (v2) |
+| ADR-017 | Android pairing — QR после desktop-входа, TTL 10 мин | Принято (v2) |
+| ADR-018 | Win7 — отдельный legacy-клиент/установщик, modern не ограничен | Принято (v2) |
 
 ## 12. Связанные документы
 
