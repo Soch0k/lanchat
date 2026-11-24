@@ -4806,6 +4806,8 @@ void ChatPage::applyEvent(const EventEnvelope &event, bool fromSync)
         applyMessageUpdated(event.data);
     } else if (event.type == QStringLiteral("message.deleted")) {
         applyMessageDeleted(event.data);
+    } else if (event.type == QStringLiteral("history.pruned")) {
+        applyHistoryPruned(event.data);
     } else if (event.type == QStringLiteral("file.deleted")
                || event.type == QStringLiteral("attachment.deleted")) {
         applyAttachmentDeleted(event.data);
@@ -4964,6 +4966,117 @@ void ChatPage::applyMessageDeleted(const QJsonObject &data)
         renderMessages(false);
     }
     updateChatList();
+}
+
+void ChatPage::applyHistoryPruned(const QJsonObject &data)
+{
+    const QString chatId = data.value(QStringLiteral("chat_id")).toString();
+    if (chatId.isEmpty()) {
+        return;
+    }
+
+    // Кэш чистим всегда, даже если чат не открыт и его лента не загружена
+    // в m_messages.
+    QSet<QString> removedIds;
+    const QStringList cachedRemoved =
+        m_cache->pruneMessages(chatId, kHistoryKeepMessages);
+    for (const QString &messageId : cachedRemoved) {
+        removedIds.insert(messageId);
+    }
+
+    // В загруженной ленте оставляем kHistoryKeepMessages последних
+    // подтверждённых сообщений. Локальные записи (seq <= 0) — это очередь
+    // отправки или карточки «Избранного», серверная история их не касается.
+    QVector<Message> *messages = nullptr;
+    auto messagesIt = m_messages.find(chatId);
+    if (messagesIt != m_messages.end()) {
+        messages = &messagesIt.value();
+        QVector<int> confirmed;
+        confirmed.reserve(messages->size());
+        for (int index = 0; index < messages->size(); ++index) {
+            if (messages->at(index).seq > 0) {
+                confirmed.append(index);
+            }
+        }
+        if (confirmed.size() > kHistoryKeepMessages) {
+            std::sort(confirmed.begin(), confirmed.end(),
+                      [messages](int left, int right) {
+                          const Message &leftMessage = messages->at(left);
+                          const Message &rightMessage = messages->at(right);
+                          if (leftMessage.seq != rightMessage.seq) {
+                              return leftMessage.seq > rightMessage.seq;
+                          }
+                          if (leftMessage.createdAtMs
+                              != rightMessage.createdAtMs) {
+                              return leftMessage.createdAtMs
+                                  > rightMessage.createdAtMs;
+                          }
+                          return leftMessage.id > rightMessage.id;
+                      });
+            QSet<int> keep;
+            for (int index = 0; index < kHistoryKeepMessages; ++index) {
+                keep.insert(confirmed.at(index));
+            }
+            QVector<Message> pruned;
+            pruned.reserve(messages->size()
+                           - (confirmed.size() - kHistoryKeepMessages));
+            for (int index = 0; index < messages->size(); ++index) {
+                if (keep.contains(index)) {
+                    pruned.append(messages->at(index));
+                } else {
+                    removedIds.insert(messages->at(index).id);
+                }
+            }
+            *messages = pruned;
+        }
+    }
+
+    // Если preview указывал на удалённое сообщение, показываем последнее
+    // оставшееся (из ленты или из кэша для неоткрытого чата).
+    Chat *chat = findChat(chatId);
+    if (chat && chat->hasLastMessage
+        && removedIds.contains(chat->lastMessage.id)) {
+        Message replacement;
+        bool hasReplacement = false;
+        if (messages) {
+            for (const Message &message : *messages) {
+                if (message.seq <= 0) {
+                    continue;
+                }
+                if (!hasReplacement || message.seq > replacement.seq
+                    || (message.seq == replacement.seq
+                        && message.createdAtMs >= replacement.createdAtMs)) {
+                    replacement = message;
+                    hasReplacement = true;
+                }
+            }
+        }
+        if (!hasReplacement) {
+            const QVector<Message> latest = m_cache->loadMessages(chatId, 1);
+            if (!latest.isEmpty()) {
+                replacement = latest.last();
+                hasReplacement = true;
+            }
+        }
+        if (hasReplacement) {
+            chat->lastMessage = replacement;
+            chat->hasLastMessage = true;
+            chat->lastMessageAtMs = replacement.createdAtMs;
+        } else {
+            chat->lastMessage = Message();
+            chat->hasLastMessage = false;
+            chat->lastMessageAtMs = 0;
+        }
+        m_cache->saveChat(*chat);
+    }
+
+    // Старше сохранённых 10 сообщений сервер уже ничего не отдаст.
+    m_hasMoreBefore[chatId] = false;
+
+    updateChatList();
+    if (chatId == m_currentChatId) {
+        renderMessages(false, true);
+    }
 }
 
 void ChatPage::applyAttachmentDeleted(const QJsonObject &data)

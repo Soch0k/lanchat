@@ -10,6 +10,10 @@
 // Разбор ISO-8601 из протокола в миллисекунды UTC. 0 — дата отсутствует.
 qint64 parseIsoTimestamp(const QString &text);
 
+// Ежегодная серверная очистка (history.pruned) оставляет в каждом чате
+// ровно столько последних сообщений. Клиент применяет тот же лимит к кэшу.
+constexpr int kHistoryKeepMessages = 10;
+
 // Размер в байтах для UI: «12,3 МБ». 1 КБ = 1024 байта.
 QString formatByteSize(qint64 bytes);
 

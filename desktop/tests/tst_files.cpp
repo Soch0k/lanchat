@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QSharedPointer>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -834,6 +835,47 @@ private slots:
         QCOMPARE(cache.loadSavedItems().size(), 0);
         QVERIFY(cache.removeMessage(QStringLiteral("msg-1")));
         QCOMPARE(cache.loadMessages(QStringLiteral("chat-1")).size(), 0);
+    }
+
+    void cachePrunesHistoryToLatestTen()
+    {
+        Cache cache;
+        const QString path =
+            m_directory.filePath(QStringLiteral("cache-prune.sqlite"));
+        QVERIFY2(cache.open(path), qPrintable(cache.lastError()));
+
+        QVector<Message> messages;
+        for (int index = 1; index <= 15; ++index) {
+            Message message;
+            message.id = QStringLiteral("msg-%1").arg(index);
+            message.chatId = QStringLiteral("chat-prune");
+            message.seq = index;
+            message.senderId = QStringLiteral("user-1");
+            message.text = QStringLiteral("message %1").arg(index);
+            message.createdAtMs = 1767225600000 + index * 1000;
+            messages.append(message);
+        }
+        QVERIFY2(cache.saveMessages(messages), qPrintable(cache.lastError()));
+
+        const QStringList removed =
+            cache.pruneMessages(QStringLiteral("chat-prune"));
+        QCOMPARE(removed.size(), 5);
+        const QSet<QString> removedSet(removed.cbegin(), removed.cend());
+        for (int index = 1; index <= 5; ++index) {
+            QVERIFY(removedSet.contains(
+                QStringLiteral("msg-%1").arg(index)));
+        }
+        QVERIFY(!removedSet.contains(QStringLiteral("msg-6")));
+
+        const QVector<Message> remaining =
+            cache.loadMessages(QStringLiteral("chat-prune"));
+        QCOMPARE(remaining.size(), 10);
+        QCOMPARE(remaining.first().seq, qint64(6));
+        QCOMPARE(remaining.last().seq, qint64(15));
+
+        // Повторное применение события идемпотентно.
+        QCOMPARE(cache.pruneMessages(QStringLiteral("chat-prune")).size(), 0);
+        QCOMPARE(cache.loadMessages(QStringLiteral("chat-prune")).size(), 10);
     }
 
 private:

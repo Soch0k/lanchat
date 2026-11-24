@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QSqlDatabase>
 #include <QString>
+#include <QStringList>
 
 // Локальный SQLite-кэш данных чатов. Токены сюда не попадают.
 class Cache : public QObject
@@ -31,6 +32,13 @@ public:
     bool saveMessages(const QVector<Message> &messages);
     QVector<Message> loadMessages(const QString &chatId, int limit = 50,
                                   qint64 beforeSeq = 0);
+    // Ежегодная очистка истории: удаляет все сообщения чата, кроме
+    // keepCount последних по seq/created_at_ms. Локальные записи с seq <= 0
+    // (например, карточки «Избранного») не являются серверной историей и
+    // сохраняются. Возвращает id удалённых сообщений; при ошибке — пустой
+    // список и lastError().
+    QStringList pruneMessages(const QString &chatId,
+                              int keepCount = kHistoryKeepMessages);
     bool tombstoneMessage(const QString &messageId, qint64 deletedAtMs);
     bool removeMessage(const QString &messageId);
 

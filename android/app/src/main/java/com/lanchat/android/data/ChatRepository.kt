@@ -518,6 +518,8 @@ class ChatRepository(
             EventTypes.ATTACHMENT_DELETED,
             -> applyFileDeleted(event.data)
 
+            EventTypes.HISTORY_PRUNED -> applyHistoryPruned(event.data, myUserId)
+
             else -> Unit // presence/typing в /sync не попадают
         }
     }
@@ -668,6 +670,48 @@ class ChatRepository(
                 message.copy(attachmentsJson = attachmentsToJson(updated)),
             )
         }
+    }
+
+    /**
+     * `history.pruned`: сервер ежегодно оставляет в чате 10 последних
+     * сообщений и присылает `{chat_id, count, year}`. Удаляем из Room старые
+     * подтверждённые строки (вложения хранятся только в них, поэтому исчезают
+     * вместе с сообщением) и пересчитываем превью списка чатов и unread.
+     * Outbox (PENDING/SENDING/FAILED) сохраняется. Событие идемпотентно:
+     * повторный вызов не находит лишних строк.
+     */
+    private suspend fun applyHistoryPruned(data: JSONObject, myUserId: String) {
+        val chatId = data.optString("chat_id").takeIf { it.isNotBlank() } ?: return
+        dao.deleteOldMessagesKeepingNewest(chatId, HISTORY_KEEP_MESSAGES)
+
+        val chat = dao.chat(chatId) ?: return
+        val latest = dao.latestMessage(chatId)
+        val unread = dao.countUnread(chatId, chat.lastReadSeq, myUserId)
+        dao.upsertChat(
+            if (latest == null) {
+                chat.copy(
+                    lastMessageId = null,
+                    lastMessageText = null,
+                    lastMessageSenderId = null,
+                    lastMessageAt = null,
+                    lastMessageSeq = 0,
+                    lastMessageDeleted = false,
+                    lastMessageTaskId = null,
+                    unreadCount = unread,
+                )
+            } else {
+                chat.copy(
+                    lastMessageId = latest.id,
+                    lastMessageText = latest.text,
+                    lastMessageSenderId = latest.senderId,
+                    lastMessageAt = latest.createdAt,
+                    lastMessageSeq = latest.seq,
+                    lastMessageDeleted = latest.deletedAt != null,
+                    lastMessageTaskId = latest.taskId,
+                    unreadCount = unread,
+                )
+            },
+        )
     }
 
     private suspend fun applyMessageCreated(dto: MessageDto, myUserId: String) {
@@ -1081,6 +1125,9 @@ class ChatRepository(
     companion object {
         const val LOCAL_PREFIX = "local:"
         const val MAX_TEXT_LENGTH = 10_000
+
+        /** Сколько последних сообщений сервер оставляет при ежегодной очистке. */
+        const val HISTORY_KEEP_MESSAGES = 10
     }
 }
 

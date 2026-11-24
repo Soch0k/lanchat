@@ -143,4 +143,7 @@ object EventTypes {
     const val TASK_REOPENED = "task.reopened"
     const val FILE_DELETED = "file.deleted"
     const val ATTACHMENT_DELETED = "attachment.deleted"
+
+    /** Ежегодная очистка истории: в чате остаются только 10 последних сообщений. */
+    const val HISTORY_PRUNED = "history.pruned"
 }

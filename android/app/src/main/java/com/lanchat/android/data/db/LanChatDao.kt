@@ -138,6 +138,27 @@ interface LanChatDao {
     @Query("DELETE FROM messages WHERE local_status IN ('SENT')")
     suspend fun deleteSentMessages()
 
+    /**
+     * Ежегодная очистка истории: удаляет подтверждённые сервером сообщения
+     * чата, оставляя только [keep] самых новых (как сервер: created_at DESC,
+     * id DESC). Строки outbox (PENDING/SENDING/FAILED) не трогаем, чтобы не
+     * потерять неотправленное сообщение.
+     */
+    @Query(
+        """
+        DELETE FROM messages
+        WHERE chat_id = :chatId
+          AND local_status = 'SENT'
+          AND id NOT IN (
+              SELECT id FROM messages
+              WHERE chat_id = :chatId AND local_status = 'SENT'
+              ORDER BY created_at DESC, id DESC
+              LIMIT :keep
+          )
+        """,
+    )
+    suspend fun deleteOldMessagesKeepingNewest(chatId: String, keep: Int): Int
+
     @Query("DELETE FROM messages")
     suspend fun deleteAllMessages()
 

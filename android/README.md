@@ -9,7 +9,7 @@ direct-чат из справочника, персональные закреп
 обновлением, файлы/вложения через SAF (загрузка чанками, скачивание, share,
 «Избранное»), задания (списки, фильтры, создание из чата/сотрудника, карточки,
 статусы/отмена/переоткрытие, кэш и уведомления), обязательная смена временного
-пароля и проверка обновлений APK. Проверены `:app:testDebugUnitTest` (84 теста) и
+пароля и проверка обновлений APK. Проверены `:app:testDebugUnitTest` (87 тестов) и
 `:app:assembleDebug` на временном JDK 21 + Android SDK 36. Проверок на реальном
 устройстве/эмуляторе, release-подписи и CI по-прежнему нет. Debug APK:
 `app/build/outputs/apk/debug/app-debug.apk` (в репозиторий не входит,
@@ -144,6 +144,10 @@ direct-чат из справочника, персональные закреп
     после ответа сервера заменяются серверной строкой без дубля;
   - `file.deleted`/`attachment.deleted` оставляют tombstone в метаданных и
     удаляют saved-ref; байты не скачиваются автоматически;
+  - `history.pruned` (ежегодная очистка) удаляет из Room старые подтверждённые
+    сообщения чата, оставляя 10 последних по `created_at`/`id`, пересчитывает
+    превью списка чатов и unread; outbox (`PENDING/SENDING/FAILED`) сохраняется,
+    метаданные вложений удаляются вместе со строками сообщений;
   - `task.created` сохраняет задание и карточку-сообщение, `task.updated` —
     полную карточку, `task.status_changed`/`task.cancelled`/`task.reopened` —
     частичный статус; более старые события не откатывают `done`/`cancelled`;
@@ -176,7 +180,7 @@ direct-чат из справочника, персональные закреп
     затем subscribe с новым курсором (без реплея всей истории);
   - применяет в Room `message.created/updated/deleted`, `chat.created/updated`,
     `chat.member_removed`, `chat.pinned/unpinned`, `read.updated`,
-    `task.created/updated/status_changed/cancelled/reopened`;
+    `task.created/updated/status_changed/cancelled/reopened`, `history.pruned`;
   - уведомления заданий в канал «Задания» (IMPORTANCE_HIGH): назначение (только
     исполнителю), статус/переоткрытие/отмена (создателю/исполнителю, кроме автора
     действия); повторное применение события не создаёт новое уведомление;
@@ -241,6 +245,7 @@ android/
 │           ├── SessionRefreshTest.kt
 │           ├── FileProtocolTest.kt
 │           ├── AttachmentDaoTest.kt
+│           ├── HistoryPruneTest.kt
 │           ├── TaskProtocolTest.kt
 │           ├── TaskMergeTest.kt
 │           └── TaskRulesTest.kt
@@ -289,6 +294,9 @@ export ANDROID_HOME=/path/to/Android/Sdk
 - `AttachmentDaoTest` — метаданные вложений в Room (без байтов), attachment_ids
   в outbox и после подтверждения, кэш «Избранного» с `protected=false`,
   `file.deleted` tombstone + удаление saved-ref;
+- `HistoryPruneTest` — `history.pruned` по WS и через `/sync`: 15 сообщений →
+  остаются 10 последних, пересчёт превью/unread, удаление вложений старых строк,
+  идемпотентный повтор и сохранение локального outbox;
 - `TaskProtocolTest` — парсинг Task/TaskPage/TaskEvent/TaskCreateResponse,
   `task.created` WS-события, `task_id` карточки, snapshot.tasks, nullable-полей,
   ISO-даты и тел create/update (явные null);
@@ -391,15 +399,20 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
 4. WS после `hello` подписывается с `last_seq`; live-события применяются в Room.
    Если событие пришло с разрывом seq, оно не применяется, а запускается `/sync`
    с прежнего курсора (фильтрация событий по правам не считается потерей).
-5. Исходящее сообщение:
+5. `history.pruned` — ежегодная очистка (по событию на затронутый чат) приходит
+   и по WS, и в `/sync`. Android удаляет из Room старые подтверждённые сообщения,
+   оставляя 10 последних (как сервер: `created_at DESC, id DESC`), пересчитывает
+   превью и unread, сохраняя локальный outbox; метаданные вложений удалённых
+   сообщений исчезают вместе со строками.
+6. Исходящее сообщение:
    - сразу пишется в Room (`PENDING`, `client_msg_id`);
    - `POST /chats/{id}/messages` с `client_msg_id` + `Idempotency-Key`;
    - ответ `200/201` заменяет локальную строку, WS-событие с тем же id/клиентским
      id не создаёт дубль;
    - при обрыве/таймауте остаётся `PENDING`, повтор идёт при reconnect/WorkManager.
-6. Прочтение: локально `last_read_seq`/unread обновляются сразу, отправка
+7. Прочтение: локально `last_read_seq`/unread обновляются сразу, отправка
    `POST /chats/{id}/read` — с debounce; неотправленные отметки повторяются.
-7. Activity/Service/Worker используют один process-wide Mutex и один курсор.
+8. Activity/Service/Worker используют один process-wide Mutex и один курсор.
 
 Ограничение fallback-режима: без `/snapshot` история и курсор точны только после
 `hello`; до этого `/sync` не вызывается, чтобы не получить ложный
@@ -506,6 +519,13 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
   пользователя; тихого обновления нет. Подпись APK проверяет Android, отдельной
   проверки сертификата подписи в приложении нет.
 - Fallback без `/snapshot` не догоняет события до первого WS `hello`.
+- **Ежегодная очистка истории**: событие `history.pruned` удаляет старые
+  сообщения из Room без локального tombstone (вложения исчезают вместе со
+  строками). Строки заданий/`task_events` сохраняются, но `source_message_id`
+  может ссылаться на уже удалённую карточку. Если событие было пропущено,
+  старые строки исчезнут при следующем snapshot или применении события из
+  `/sync`; отдельного экрана восстановления истории нет (на сервере её тоже
+  уже нет).
 
 ## 10. Риски
 
@@ -617,7 +637,7 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
 - `protocol/asyncapi.yaml` — `hello`, `event`, `subscribe`, `ping/pong`, коды
   4401 (refresh) /4403 (logout), типы `message.*`, `chat.*`, `read.updated`,
   `task.created/updated/status_changed/cancelled` (+ `task.reopened` в текущей
-  серверной реализации), `file.deleted`/`attachment.deleted`.
+  серверной реализации), `file.deleted`/`attachment.deleted`, `history.pruned`.
 - `protocol/README.md` — общая проза контракта и ограничения v2.
 - `docs/02-architecture.md` — Kotlin/Compose, Room, FGS, pinning.
 - `docs/05-platforms.md` — Android 10+, FGS, ZXing, Wi-Fi, тестирование.

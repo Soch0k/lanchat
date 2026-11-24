@@ -645,6 +645,57 @@ QVector<Message> Cache::loadMessages(const QString &chatId, int limit,
     return messages;
 }
 
+QStringList Cache::pruneMessages(const QString &chatId, int keepCount)
+{
+    QStringList removed;
+    if (!isOpen() || chatId.isEmpty()) {
+        return removed;
+    }
+
+    const int keep = qBound(0, keepCount, 500);
+    const QString pruneCondition = QStringLiteral(
+        "chat_id = ? AND seq > 0 AND id NOT IN ("
+        "SELECT id FROM messages WHERE chat_id = ? AND seq > 0 "
+        "ORDER BY seq DESC, created_at_ms DESC, id DESC LIMIT ?)");
+
+    QSqlQuery select(m_database);
+    select.prepare(QStringLiteral("SELECT id FROM messages WHERE ")
+                   + pruneCondition);
+    select.addBindValue(chatId);
+    select.addBindValue(chatId);
+    select.addBindValue(keep);
+    if (!select.exec()) {
+        setError(QStringLiteral(
+                     "Не удалось подготовить очистку истории в кэше: %1")
+                     .arg(select.lastError().text()));
+        return removed;
+    }
+    while (select.next()) {
+        const QString messageId = select.value(0).toString();
+        if (!messageId.isEmpty()) {
+            removed.append(messageId);
+        }
+    }
+    select.finish();
+    if (removed.isEmpty()) {
+        return removed;
+    }
+
+    // Один DELETE с тем же условием: SQLite выполняет его атомарно.
+    QSqlQuery remove(m_database);
+    remove.prepare(QStringLiteral("DELETE FROM messages WHERE ")
+                   + pruneCondition);
+    remove.addBindValue(chatId);
+    remove.addBindValue(chatId);
+    remove.addBindValue(keep);
+    if (!remove.exec()) {
+        setError(QStringLiteral("Не удалось очистить историю в кэше: %1")
+                     .arg(remove.lastError().text()));
+        return QStringList();
+    }
+    return removed;
+}
+
 bool Cache::tombstoneMessage(const QString &messageId, qint64 deletedAtMs)
 {
     if (!isOpen() || messageId.isEmpty()) {

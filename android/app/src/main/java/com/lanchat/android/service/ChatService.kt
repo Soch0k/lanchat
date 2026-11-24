@@ -347,6 +347,12 @@ class ChatService : Service() {
                             reopened = true,
                         )
                         EventTypes.TASK_CANCELLED -> notifyTaskCancelled(event, userId)
+                        EventTypes.HISTORY_PRUNED -> Log.i(
+                            TAG,
+                            "history.pruned: чат ${event.data.optString("chat_id")}, " +
+                                "удалено ${event.data.optInt("count")} за " +
+                                event.data.optInt("year"),
+                        )
                     }
                     lastNotifiedSeq = max(lastNotifiedSeq, event.seq)
                 }

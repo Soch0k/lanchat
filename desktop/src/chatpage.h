@@ -275,6 +275,7 @@ private:
     void applyMessageCreated(const QJsonObject &data);
     void applyMessageUpdated(const QJsonObject &data);
     void applyMessageDeleted(const QJsonObject &data);
+    void applyHistoryPruned(const QJsonObject &data);
     void applyAttachmentDeleted(const QJsonObject &data);
     void applyChatCreated(const QJsonObject &data);
     void applyChatUpdated(const QJsonObject &data);
