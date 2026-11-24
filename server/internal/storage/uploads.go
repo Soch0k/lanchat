@@ -142,6 +142,23 @@ func (s *Service) StartUpload(ctx context.Context, userID string, req StartUploa
 		return UploadSession{}, err
 	}
 	target := settings.QuotaBytes + settings.DailyExtraQuotaBytes
+
+	// A single account must not be able to reserve the whole shared quota by
+	// opening many uploads and sending no bytes. Three open uploads and at most
+	// half of the daily target in reservations are enough for normal use.
+	var openCount, userReserved int64
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(reserved_bytes), 0)
+		FROM upload_sessions
+		WHERE user_id = ? AND status IN ('open', 'complete') AND reserved_bytes > 0`,
+		userID).Scan(&openCount, &userReserved); err != nil {
+		return UploadSession{}, fmt.Errorf("count user uploads: %w", err)
+	}
+	if openCount >= MaxOpenUploadsPerUser ||
+		(userReserved > 0 && userReserved+req.Size > target/2) {
+		return UploadSession{}, ErrUploadLimit
+	}
+
 	decision := QuotaDecision{
 		QuotaBytes:           settings.QuotaBytes,
 		DailyExtraQuotaBytes: settings.DailyExtraQuotaBytes,
@@ -263,83 +280,104 @@ func (s *Service) WriteChunk(
 	}
 	chunkLen := end - start + 1
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// Per-upload lock: one slow HTTP body must not block every other upload
+	// behind the global storage mutex.
+	unlockUpload := s.lockUpload(uploadID)
+	defer unlockUpload()
 
+	s.mu.Lock()
 	up, err := s.loadUploadLocked(ctx, userID, uploadID)
 	if err != nil {
+		s.mu.Unlock()
 		return 0, err
 	}
 	expires, _ := parseTime(up.ExpiresAt)
 	now := s.Now()
 	if up.Status == "open" && now.After(expires) {
 		_ = s.expireOpenLocked(ctx, up, now)
+		s.mu.Unlock()
 		return 0, ErrUploadExpired
 	}
 	switch up.Status {
 	case "open":
 	case "expired":
+		s.mu.Unlock()
 		return 0, ErrUploadExpired
 	default:
+		s.mu.Unlock()
 		return 0, ErrConflict
 	}
 	if total != up.Size {
+		s.mu.Unlock()
 		return 0, validation("content_range", "total не совпадает с declared_size")
 	}
 	if chunkLen > up.Size || start+chunkLen > up.Size {
+		s.mu.Unlock()
 		return 0, ErrChunkTooLarge
 	}
 	if start != up.ReceivedBytes {
 		// A completely repeated range is idempotent. Partial overlap or a gap
 		// is not: clients must resume from X-Upload-Received.
 		if start+chunkLen <= up.ReceivedBytes {
-			return up.ReceivedBytes, nil
+			received := up.ReceivedBytes
+			s.mu.Unlock()
+			return received, nil
 		}
-		return 0, &OffsetMismatchError{Expected: up.ReceivedBytes, Received: start}
+		expected := up.ReceivedBytes
+		s.mu.Unlock()
+		return 0, &OffsetMismatchError{Expected: expected, Received: start}
 	}
-
+	expected := up.ReceivedBytes
 	path := s.tempPath(up.ID)
+	s.mu.Unlock()
+
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, fmt.Errorf("open upload temp: %w", err)
 	}
-	defer file.Close()
 	if _, err := file.Seek(start, io.SeekStart); err != nil {
+		_ = file.Close()
 		return 0, fmt.Errorf("seek upload temp: %w", err)
 	}
 	limited := io.LimitReader(body, chunkLen+1)
 	written, err := io.Copy(file, limited)
 	if err != nil {
-		_ = file.Truncate(up.ReceivedBytes)
+		_ = file.Truncate(expected)
+		_ = file.Close()
 		return 0, fmt.Errorf("write upload chunk: %w", err)
 	}
 	if written > chunkLen {
-		_ = file.Truncate(up.ReceivedBytes)
+		_ = file.Truncate(expected)
+		_ = file.Close()
 		return 0, ErrChunkTooLarge
 	}
 	if written != chunkLen {
-		_ = file.Truncate(up.ReceivedBytes)
+		_ = file.Truncate(expected)
+		_ = file.Close()
 		return 0, validation("content_range", "длина тела не совпадает с Content-Range")
 	}
 	if err := file.Sync(); err != nil {
+		_ = file.Close()
 		return 0, fmt.Errorf("sync upload temp: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		return 0, fmt.Errorf("close upload temp: %w", err)
 	}
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	received := start + chunkLen
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE upload_sessions SET received_bytes = ?
 		WHERE id = ? AND status = 'open' AND received_bytes = ?`,
-		received, up.ID, up.ReceivedBytes)
+		received, up.ID, expected)
 	if err != nil {
-		_ = os.Truncate(path, up.ReceivedBytes)
+		_ = os.Truncate(path, expected)
 		return 0, fmt.Errorf("update upload progress: %w", err)
 	}
 	affected, _ := result.RowsAffected()
 	if affected == 0 {
-		_ = os.Truncate(path, up.ReceivedBytes)
+		_ = os.Truncate(path, expected)
 		return 0, ErrConflict
 	}
 	return received, nil
@@ -348,6 +386,9 @@ func (s *Service) WriteChunk(
 // CancelUpload releases the reservation and removes the temp file. Cancelling
 // an already cancelled/expired session is idempotent.
 func (s *Service) CancelUpload(ctx context.Context, userID, uploadID string) error {
+	unlockUpload := s.lockUpload(uploadID)
+	defer unlockUpload()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -414,6 +455,9 @@ func (s *Service) CancelUpload(ctx context.Context, userID, uploadID string) err
 // tree and creates an unlinked attachment. The reservation is retained until
 // the attachment is linked to a message.
 func (s *Service) CompleteUpload(ctx context.Context, userID, uploadID, clientSHA string) (UploadSession, Attachment, error) {
+	unlockUpload := s.lockUpload(uploadID)
+	defer unlockUpload()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

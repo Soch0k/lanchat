@@ -97,6 +97,9 @@ func (a *App) requireAdmin(next http.Handler) http.Handler {
 			a.writeError(w, r, http.StatusForbidden, "FORBIDDEN", "Недостаточно прав", nil)
 			return
 		}
+		if !a.allowUserRequest(w, r, a.adminLimiter) {
+			return
+		}
 		next.ServeHTTP(w, r)
 	}))
 }

@@ -1100,22 +1100,11 @@ func TestRDPProfileSupportAndAudit(t *testing.T) {
 		t.Fatalf("unexpected rdp disabled error: %s", data)
 	}
 
-	// Admin PATCH keeps RDP fields and writes structured audit details.
+	// Admin cannot toggle RDP opt-in; the user must do it via PATCH /me.
 	status, data, _ = env.request("PATCH", "/api/v1/admin/users/"+employeeID, map[string]any{
 		"rdp_host": "10.1.1.5", "rdp_port": 3390, "rdp_enabled": false,
 	}, adminToken, "")
-	if status != http.StatusOK {
-		t.Fatalf("admin patch RDP = %d, body = %s", status, data)
-	}
-	adminAudits := listAudit("admin.user_updated")
-	if len(adminAudits) == 0 {
-		t.Fatal("admin.user_updated audit is missing")
-	}
-	var adminDetails map[string]any
-	if err := json.Unmarshal(adminAudits[0].Details, &adminDetails); err != nil {
-		t.Fatalf("decode admin audit: %v", err)
-	}
-	if _, ok := adminDetails["rdp"]; !ok {
-		t.Fatalf("admin.user_updated audit has no RDP details: %s", adminAudits[0].Details)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("admin RDP patch must be rejected, got %d body=%s", status, data)
 	}
 }

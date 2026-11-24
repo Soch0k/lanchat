@@ -2,6 +2,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -115,6 +116,11 @@ bool Cache::open(const QString &path)
                      .arg(fileInfo.absolutePath()));
         return false;
     }
+    // The cache contains plaintext message history. Keep it private even on a
+    // shared workstation; QSettings/OS keyring are not a substitute here.
+    QFile::setPermissions(fileInfo.absolutePath(),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                              | QFileDevice::ExeOwner);
 
     m_database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"),
                                            QStringLiteral("lanchat_cache"));
@@ -127,6 +133,11 @@ bool Cache::open(const QString &path)
         close();
         return false;
     }
+    QFile::setPermissions(m_path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QFile::setPermissions(m_path + QStringLiteral("-wal"),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QFile::setPermissions(m_path + QStringLiteral("-shm"),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 
     QSqlQuery query(m_database);
     if (!query.exec(QStringLiteral("PRAGMA journal_mode=WAL"))) {

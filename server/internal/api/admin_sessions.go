@@ -79,6 +79,7 @@ func (a *App) handleAdminRevokeUserSession(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	a.closeWSSession(target.ID, sessionID, "admin revoked session")
 	a.logger.Info("admin revoked user session",
 		"actor_id", actor.ID, "user_id", target.ID, "session_id", sessionID,
 		"request_id", requestIDFrom(r.Context()),

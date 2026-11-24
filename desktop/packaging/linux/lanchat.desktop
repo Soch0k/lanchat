@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LanChat
+Name[ru]=LanChat
+GenericName=LAN Messenger
+GenericName[ru]=Мессенджер для локальной сети
+Comment=Corporate LAN messenger
+Comment[ru]=Корпоративный мессенджер для локальной сети
+Exec=lanchat
+Icon=lanchat
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=chat;messenger;lan;lanchat;
+Keywords[ru]=чат;мессенджер;локальная сеть;
+StartupNotify=true
+StartupWMClass=lanchat
+X-GNOME-UsesNotifications=true

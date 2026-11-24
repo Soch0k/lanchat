@@ -9,8 +9,13 @@ User=lanchat
 Group=lanchat
 WorkingDirectory=/var/lib/lanchat
 StateDirectory=lanchat
-Environment=LANCHAT_HTTP_ADDR=:8080
+# Canonical production unit: deploy/lanchat-server.service.
+# Keep HTTP on loopback only; all client traffic must use HTTPS.
+Environment=LANCHAT_TLS=on
+Environment=LANCHAT_HTTP_ADDR=127.0.0.1:8080
+Environment=LANCHAT_HTTPS_ADDR=:8443
 Environment=LANCHAT_DATA_DIR=/var/lib/lanchat
+Environment=LANCHAT_TLS_DIR=/var/lib/lanchat/tls
 Environment=LANCHAT_SERVER_NAME=Office
 Environment=LANCHAT_TIMEZONE=Europe/Moscow
 # Optional first-run token and other overrides. Keep this file root-only:
@@ -36,7 +41,7 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 ProtectClock=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictNamespaces=true
 LockPersonality=true
 UMask=0077

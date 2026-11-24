@@ -66,6 +66,9 @@
 | [docs/11-v2-changes.md](docs/11-v2-changes.md) | Ревизия v2: RDP, Win7 legacy, QR, квоты, закрепление |
 | [docs/12-implementation-status.md](docs/12-implementation-status.md) | Что уже реализовано и что дальше |
 | [docs/decisions.md](docs/decisions.md) | Журнал принятых решений |
+| [deploy/README.md](deploy/README.md) | Установка сервера, backup/restore, обновление |
+| [desktop/packaging/README.md](desktop/packaging/README.md) | NSIS/AppImage упаковка |
+| [legacy-win7/packaging/README.md](legacy-win7/packaging/README.md) | Отдельный Win7 installer |
 | [protocol/README.md](protocol/README.md) | Черновик REST/WebSocket-контракта |
 
 ## Быстрый старт (dev)
@@ -93,7 +96,7 @@ qmake6 lanchat.pro && make -j2
 
 Для телефона `LANCHAT_PUBLIC_HOST` должен быть LAN-IP сервера, а не `127.0.0.1`. Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
 
-**Важно:** это MVP, не production: нет rate limit, installer'ов, реальной проверки Win7 и Android-устройств, backup drill и security review. Не выпускать в общую LAN до hardening.
+**Важно:** это функциональный MVP. Rate limit/lockout, bootstrap TTL, TLS-only API, audit retention, WS revoke и deploy/backup/installer-заготовки есть. Но нет реальной сборки Win7, проверки Android-устройств, собранных installer'ов, backup drill и части security P2 — до этого в общую LAN не выпускать.
 
 ## Ближайшие шаги
 

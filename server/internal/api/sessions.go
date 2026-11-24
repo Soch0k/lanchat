@@ -104,5 +104,6 @@ func (a *App) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Сессия не найдена", nil)
 		return
 	}
+	a.closeWSSession(user.ID, sessionID, "session revoked")
 	w.WriteHeader(http.StatusNoContent)
 }

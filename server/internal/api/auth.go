@@ -85,6 +85,19 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			"Недействительный bootstrap-токен", nil)
 		return
 	}
+	if a.cfg.BootstrapTTL > 0 {
+		expiresAt := a.bootstrapIssuedAt.Add(a.cfg.BootstrapTTL)
+		if a.bootstrapIssuedAt.IsZero() || !a.now().Before(expiresAt) {
+			a.logger.Warn("bootstrap token expired",
+				"request_id", requestIDFrom(r.Context()),
+				"ip", a.clientIP(r),
+				"ttl", a.cfg.BootstrapTTL.String(),
+			)
+			a.writeError(w, r, http.StatusUnauthorized, "BOOTSTRAP_EXPIRED",
+				"Срок действия bootstrap-токена истёк", nil)
+			return
+		}
+	}
 
 	passwordHash, err := security.HashPassword(req.Password)
 	if err != nil {
@@ -127,6 +140,7 @@ func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.bootstrapToken = ""
+	a.bootstrapIssuedAt = time.Time{}
 	a.logger.Info("bootstrap completed", "user_id", user.ID, "username", user.Username)
 	a.writeJSON(w, r, http.StatusCreated, map[string]any{
 		"user":                makeUserView(user),
@@ -177,6 +191,9 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ip := a.clientIP(r)
+	if a.rejectLoginRateLimit(w, r, ip, username) {
+		return
+	}
 	user, err := a.store.GetUserByUsername(r.Context(), username)
 	if errors.Is(err, store.ErrNotFound) {
 		// Equalise timing with the wrong-password path.
@@ -202,11 +219,14 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if user.Status != "active" {
+		// Keep the external response indistinguishable from a wrong password:
+		// the limiter must not become an account-status oracle.
 		a.recordLoginFailure(r, user.ID, user.Username, "disabled", ip)
-		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Учётная запись отключена", nil)
+		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Неверный логин или пароль", nil)
 		return
 	}
 
+	a.resetLoginRateLimit(ip, username)
 	settings, err := a.store.GetSettings(r.Context())
 	if err != nil {
 		a.internalError(w, r, err)
@@ -265,6 +285,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) recordLoginFailure(r *http.Request, actorID, username, reason, ip string) {
+	a.recordLoginLimitFailure(ip, username)
 	details := map[string]any{"reason": reason, "username": username}
 	err := a.store.Audit(r.Context(), store.AuditEntry{
 		ActorID:    actorID,
@@ -353,6 +374,15 @@ func (a *App) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !rotated {
+		// Reuse of an already rotated refresh token is a token-family
+		// compromise signal: revoke the session and close its live WS.
+		_ = a.store.RevokeSession(r.Context(), sess.ID, "refresh_reuse")
+		_ = a.store.Audit(r.Context(), a.auditEntry(r, sess.UserID,
+			"auth.refresh_reuse", "session", sess.ID, nil))
+		a.closeWSSession(sess.UserID, sess.ID, "refresh token reuse")
+		a.logger.Warn("refresh token reuse detected",
+			"session_id", sess.ID, "user_id", sess.UserID,
+			"request_id", requestIDFrom(r.Context()))
 		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Недействительный refresh-токен", nil)
 		return
 	}
@@ -422,6 +452,7 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 			a.logger.Error("write logout audit", "error", err, "request_id", requestIDFrom(r.Context()))
 		}
 	}
+	a.closeWSSession(sess.UserID, sess.ID, "logout")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -591,6 +622,7 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
+	a.closeWSUserExcept(user.ID, sess.ID, "password changed")
 	a.logger.Info("password changed", "user_id", user.ID, "request_id", requestIDFrom(r.Context()))
 	w.WriteHeader(http.StatusNoContent)
 }

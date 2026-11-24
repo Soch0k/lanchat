@@ -36,6 +36,19 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, bootstrapToken string, storageOpts ...storage.Options) *testEnv {
 	t.Helper()
+	return newTestEnvWith(t, bootstrapToken, nil, nil, storageOpts...)
+}
+
+// newTestEnvWith allows hardening tests to override config and API options
+// (fake clock, audit cleanup interval) without changing every existing test.
+func newTestEnvWith(
+	t *testing.T,
+	bootstrapToken string,
+	configureConfig func(*config.Config),
+	configureOptions func(*api.Options),
+	storageOpts ...storage.Options,
+) *testEnv {
+	t.Helper()
 	dataDir := t.TempDir()
 	database, err := db.Open(context.Background(), filepath.Join(dataDir, "lanchat.db"))
 	if err != nil {
@@ -56,16 +69,23 @@ func newTestEnv(t *testing.T, bootstrapToken string, storageOpts ...storage.Opti
 		AccessTokenTTL:  config.AccessTokenTTL,
 		RefreshTokenTTL: config.RefreshTokenTTL,
 	}
+	if configureConfig != nil {
+		configureConfig(&cfg)
+	}
 	var opts storage.Options
 	if len(storageOpts) > 0 {
 		opts = storageOpts[0]
 	}
-	app, err := api.New(api.Options{
+	options := api.Options{
 		Config:  cfg,
 		Store:   store.New(database),
 		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Storage: opts,
-	})
+	}
+	if configureOptions != nil {
+		configureOptions(&options)
+	}
+	app, err := api.New(options)
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -582,14 +602,12 @@ func TestAdminUsersLifecycle(t *testing.T) {
 		t.Fatalf("unexpected forbidden body: %s", data)
 	}
 
-	// Admin updates profile, RDP fields and role.
+	// Admin updates profile and role. RDP opt-in is user-only and must not be
+	// settable through the admin PATCH (otherwise support bypasses consent).
 	status, data, _ = env.request("PATCH", "/api/v1/admin/users/"+userID, map[string]any{
-		"full_name":   "Петров Пётр Петрович",
-		"role":        "manager",
-		"rdp_host":    "192.168.1.50",
-		"rdp_port":    3390,
-		"rdp_enabled": true,
-		"hostname":    "PETROV-PC",
+		"full_name": "Петров Пётр Петрович",
+		"role":      "manager",
+		"hostname":  "PETROV-PC",
 	}, adminToken, "")
 	if status != http.StatusOK {
 		t.Fatalf("patch user status = %d, body = %s", status, data)
@@ -604,9 +622,15 @@ func TestAdminUsersLifecycle(t *testing.T) {
 			Hostname   string `json:"hostname"`
 		} `json:"user"`
 	}](t, data)
-	if patched.User.Role != "manager" || patched.User.RDPHost != "192.168.1.50" ||
-		patched.User.RDPPort != 3390 || !patched.User.RDPEnabled || patched.User.Hostname != "PETROV-PC" {
+	if patched.User.Role != "manager" || patched.User.RDPHost != "" ||
+		patched.User.RDPPort != 3389 || patched.User.RDPEnabled || patched.User.Hostname != "PETROV-PC" {
 		t.Fatalf("unexpected patched user: %s", data)
+	}
+	status, data, _ = env.request("PATCH", "/api/v1/admin/users/"+userID, map[string]any{
+		"rdp_host": "192.168.1.50", "rdp_port": 3390, "rdp_enabled": true,
+	}, adminToken, "")
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("admin RDP patch must be rejected, got %d body=%s", status, data)
 	}
 
 	// Self-protection and last-admin protection.

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "product": "lanchat-server",
+  "version": "0.2.0",
+  "protocol": 2,
+  "min_protocol": 2,
+  "platform": "linux-amd64",
+  "released_at": "2026-11-24T00:00:00Z",
+  "artifacts": [
+    {
+      "name": "lanchat-server-linux-amd64",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 0,
+      "url": "https://lanchat.office.local/updates/lanchat-server-linux-amd64"
+    }
+  ],
+  "signature": {
+    "scheme": "openssl-detached",
+    "key_id": "release-2026",
+    "file": "lanchat-update-manifest.json.sig",
+    "value": "PLACEHOLDER"
+  },
+  "notes": "Replace sha256/size/url and produce a real detached signature. This example is not a release artifact and must not be trusted.",
+  "rollback": "Keep the previous signed binary and the backup directory; restore with deploy/update-server.sh rollback binary or deploy/restore.md."
+}

@@ -32,6 +32,7 @@ const (
 	DefaultCleanupInterval         = 15 * time.Minute
 	DefaultDiskReserve       int64 = 1 << 30
 	MaxAttachmentsPerMessage       = 10
+	MaxOpenUploadsPerUser           = 3
 	RetentionNotice                = "Сервис для пересылки, не для хранения. Файлы могут быть удалены автоочисткой."
 )
 
@@ -51,6 +52,7 @@ var (
 	ErrChunkTooLarge     = errors.New("storage: chunk too large")
 	ErrUploadExpired     = errors.New("storage: upload expired")
 	ErrCleanupInProgress = errors.New("storage: cleanup in progress")
+	ErrUploadLimit       = errors.New("storage: upload limit")
 )
 
 // ValidationError carries per-field validation messages.
@@ -124,6 +126,43 @@ type Service struct {
 	running atomic.Bool
 	started atomic.Bool
 	bgWG    sync.WaitGroup
+
+	// uploadLocks serialise chunks for one upload without holding the global
+	// storage mutex while an HTTP body is being read.
+	uploadLocksMu sync.Mutex
+	uploadLocks   map[string]*uploadLock
+}
+
+type uploadLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockUpload returns an unlock function for the per-upload critical section.
+// Refcounting removes the entry when the last waiter leaves.
+func (s *Service) lockUpload(uploadID string) func() {
+	s.uploadLocksMu.Lock()
+	if s.uploadLocks == nil {
+		s.uploadLocks = make(map[string]*uploadLock)
+	}
+	entry := s.uploadLocks[uploadID]
+	if entry == nil {
+		entry = &uploadLock{}
+		s.uploadLocks[uploadID] = entry
+	}
+	entry.refs++
+	s.uploadLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		s.uploadLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(s.uploadLocks, uploadID)
+		}
+		s.uploadLocksMu.Unlock()
+	}
 }
 
 // New constructs the storage service and prepares the data directories.

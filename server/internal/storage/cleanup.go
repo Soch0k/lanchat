@@ -178,6 +178,27 @@ func (s *Service) deleteBlobLocked(ctx context.Context, blobID, reason string, n
 	if protected > 0 {
 		return 0, 0, true, nil
 	}
+	if reason == "unlinked" {
+		// Recheck inside the write transaction: a user may link or save this
+		// attachment after the candidate query but before deletion. If that
+		// happened, leave the file alone; normal retention will see it later.
+		var linked, activeRefs int64
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM attachments
+			WHERE blob_id = ? AND (linked_at IS NOT NULL OR message_id IS NOT NULL)`,
+			blobID).Scan(&linked); err != nil {
+			return 0, 0, false, fmt.Errorf("recheck linked attachments: %w", err)
+		}
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM attachment_refs ar
+			JOIN attachments a ON a.id = ar.attachment_id
+			WHERE a.blob_id = ? AND ar.revoked_at IS NULL`, blobID).Scan(&activeRefs); err != nil {
+			return 0, 0, false, fmt.Errorf("recheck attachment refs: %w", err)
+		}
+		if linked > 0 || activeRefs > 0 {
+			return 0, 0, true, nil
+		}
+	}
 	// refCount == 0 is allowed for expired unlinked uploads and orphan cleanup:
 	// the blob has no active refs and can be removed safely.
 

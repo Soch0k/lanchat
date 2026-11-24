@@ -236,6 +236,22 @@ func (s *Store) Audit(ctx context.Context, entry AuditEntry) error {
 	return insertAudit(ctx, s.db, entry)
 }
 
+// DeleteAuditBefore removes audit rows created strictly before the supplied
+// fixed-width timestamp. It is used by the configurable retention job and
+// intentionally removes every action category, including security events.
+func (s *Store) DeleteAuditBefore(ctx context.Context, before string) (int64, error) {
+	result, err := s.db.ExecContext(ctx,
+		`DELETE FROM audit_log WHERE created_at < ?`, before)
+	if err != nil {
+		return 0, fmt.Errorf("delete audit before %q: %w", before, err)
+	}
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete audit rows affected: %w", err)
+	}
+	return deleted, nil
+}
+
 // AuditFilter controls audit log listing.
 type AuditFilter struct {
 	Limit   int

@@ -168,6 +168,9 @@ func (a *App) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Требуется авторизация", nil)
 		return
 	}
+	if !a.allowUserRequest(w, r, a.messageLimiter) {
+		return
+	}
 	var req sendMessageRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		a.fail(w, r, err)

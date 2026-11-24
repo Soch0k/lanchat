@@ -96,6 +96,13 @@ func run() error {
 		"data_dir", cfg.DataDir,
 		"timezone", cfg.Timezone,
 		"schema_version", schemaVersion,
+		"bootstrap_ttl", cfg.BootstrapTTL.String(),
+		"login_rate_limit", cfg.LoginRateLimit,
+		"login_lockout", cfg.LoginLockout.String(),
+		"message_rate_limit", cfg.MessageRateLimit,
+		"upload_rate_limit", cfg.UploadRateLimit,
+		"admin_rate_limit", cfg.AdminRateLimit,
+		"audit_retention_days", cfg.AuditRetentionDays,
 	)
 	if tlsState != nil {
 		logger.Info("https certificate ready",
@@ -124,14 +131,22 @@ func run() error {
 			" %s\n"+
 			" POST /api/v1/setup/bootstrap with token, username, password\n"+
 			" The token is discarded after the first administrator is created.\n"+
+			" Token TTL: %s (LANCHAT_BOOTSTRAP_TTL).\n"+
 			"============================================================\n\n",
-			bootstrap.Token,
+			bootstrap.Token, cfg.BootstrapTTL,
 		)
 	default:
 		logger.Info("bootstrap enabled with token from LANCHAT_BOOTSTRAP_TOKEN")
 	}
 
-	httpServer := newHTTPServer(cfg.HTTPAddr, app.Handler())
+	httpHandler := app.Handler()
+	if tlsState != nil {
+		// Never expose login, refresh, pairing or the authenticated API over
+		// plaintext HTTP. The HTTP listener is kept only for health/info/CA
+		// discovery and development redirects.
+		httpHandler = httpsOnlyHandler(app.Handler())
+	}
+	httpServer := newHTTPServer(cfg.HTTPAddr, httpHandler)
 	var httpsServer *http.Server
 	if tlsState != nil {
 		httpsServer = newHTTPServer(cfg.HTTPSAddr, app.Handler())
@@ -215,6 +230,26 @@ func setupTLS(cfg config.Config, logger *slog.Logger) (*tlsRuntime, error) {
 		material: material,
 		listener: tls.NewListener(listener, material.TLSConfig()),
 	}, nil
+}
+
+// httpsOnlyHandler protects the plaintext listener. Only public discovery
+// endpoints are allowed; credentials and authenticated data must use HTTPS.
+func httpsOnlyHandler(next http.Handler) http.Handler {
+	allowed := map[string]bool{
+		"/api/v1/health":      true,
+		"/api/v1/server/info": true,
+		"/api/v1/server/ca":   true,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allowed[r.URL.Path] {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"code":"HTTPS_REQUIRED","message":"Используйте HTTPS"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func newHTTPServer(addr string, handler http.Handler) *http.Server {

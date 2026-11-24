@@ -1,0 +1,66 @@
+[Unit]
+Description=LanChat LAN messenger server
+Documentation=file:/opt/lanchat/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=lanchat
+Group=lanchat
+WorkingDirectory=/var/lib/lanchat
+
+# Runtime defaults. /etc/lanchat/lanchat.env overrides these values.
+# The current server reads environment variables only; config.toml is not
+# parsed yet (see deploy/README.md).
+Environment=LANCHAT_DATA_DIR=/var/lib/lanchat
+Environment=LANCHAT_TLS_DIR=/var/lib/lanchat/tls
+Environment=LANCHAT_HTTP_ADDR=127.0.0.1:8080
+Environment=LANCHAT_HTTPS_ADDR=:8443
+Environment=LANCHAT_TLS=on
+EnvironmentFile=-/etc/lanchat/lanchat.env
+
+ExecStart=/opt/lanchat/bin/lanchat-server
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+SyslogIdentifier=lanchat
+
+# Filesystem layout. StateDirectory creates /var/lib/lanchat with the service
+# uid/gid before ExecStart and keeps it writable under ProtectSystem=strict.
+StateDirectory=lanchat
+StateDirectoryMode=0700
+UMask=0077
+ReadWritePaths=/var/lib/lanchat
+
+# Hardening. The server needs files only below /var/lib/lanchat, network
+# sockets, and (for SAN enumeration) AF_NETLINK.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

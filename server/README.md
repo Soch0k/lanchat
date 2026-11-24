@@ -63,10 +63,15 @@ LANCHAT_TIMEZONE=Europe/Moscow \
 ```
 
 Токен живёт только в памяти процесса, действует до создания первого админа и
-инвалидируется после успешного bootstrap. Если задан
-`LANCHAT_BOOTSTRAP_TOKEN`, используется он (значение не печатается). После
-создания администратора bootstrap автоматически отключается; повторный запрос
-возвращает `409 CONFLICT`.
+инвалидируется после успешного bootstrap. Дополнительно он истекает через
+`LANCHAT_BOOTSTRAP_TTL` (по умолчанию **30 минут**) с момента старта: после TTL
+запрос с правильным токеном возвращает `401 BOOTSTRAP_EXPIRED`, а неправильный
+— по-прежнему `401 AUTH_INVALID`. После истечения токена для получения нового
+нужен перезапуск сервера (пока администратора нет). `LANCHAT_BOOTSTRAP_TTL=0`
+отключает истечение (не рекомендуется в эксплуатации). Если задан
+`LANCHAT_BOOTSTRAP_TOKEN`,
+используется он (значение не печатается). После создания администратора
+bootstrap автоматически отключается; повторный запрос возвращает `409 CONFLICT`.
 
 ## Переменные окружения
 
@@ -82,6 +87,13 @@ LANCHAT_TIMEZONE=Europe/Moscow \
 | `LANCHAT_DATA_DIR` | `./data` | Каталог БД, TLS, blob'ов и временных загрузок |
 | `LANCHAT_SERVER_NAME` | `LanChat` | Имя сервера в `/server/info` и login |
 | `LANCHAT_BOOTSTRAP_TOKEN` | — | Одноразовый токен первого админа; если не задан, генерируется |
+| `LANCHAT_BOOTSTRAP_TTL` | `30m` | Срок жизни bootstrap-токена; `0` — без истечения |
+| `LANCHAT_LOGIN_RATE_LIMIT` | `10` | Неудачных входов на IP/логин за минуту до lockout; `0` — выключено |
+| `LANCHAT_LOGIN_LOCKOUT` | `15m` | Длительность login-lockout; `0` — блокировка только на окно 1 минута |
+| `LANCHAT_MESSAGE_RATE_LIMIT` | `30` | Сообщений в минуту на пользователя; `0` — выключено |
+| `LANCHAT_UPLOAD_RATE_LIMIT` | `10` | Новых загрузок в минуту на пользователя; `0` — выключено |
+| `LANCHAT_ADMIN_RATE_LIMIT` | `60` | Admin-запросов в минуту на администратора; `0` — выключено |
+| `LANCHAT_AUDIT_RETENTION_DAYS` | `365` | Хранить audit_log, дней; `0` — не удалять |
 | `LANCHAT_TIMEZONE` | `Local` | IANA-зона (`Europe/Moscow`, `UTC`, …) |
 
 HTTP-порт оставлен для разработки и диагностики. В эксплуатации закрывайте его
@@ -205,6 +217,43 @@ curl -sS -i -X POST http://127.0.0.1:8080/api/v1/auth/logout \
   -H "Authorization: Bearer $ACCESS"
 # 204 No Content
 ```
+
+### Защита входа от перебора
+
+Неудачные попытки входа считаются in-memory отдельно по IP и по
+нормализованному логину: `LANCHAT_LOGIN_RATE_LIMIT` (по умолчанию 10) за
+скользящее окно 1 минута. Достигший лимита ключ блокируется на
+`LANCHAT_LOGIN_LOCKOUT` (по умолчанию 15 минут). Успешный вход сбрасывает оба
+ключа. Пока ключ заблокирован, сервер отвечает:
+
+```json
+{
+  "code": "RATE_LIMITED",
+  "message": "Слишком много неудачных попыток входа. Повторите позже",
+  "request_id": "…"
+}
+```
+
+с `429 Too Many Requests` и заголовком `Retry-After` в секундах. Проверка
+выполняется до поиска пользователя; известный, неизвестный и отключённый логин
+дают одинаковые `401 AUTH_INVALID` / `429 RATE_LIMITED` без раскрытия
+существования и статуса учётной записи. Неудачные попытки по-прежнему пишутся в
+аудит как `auth.login_failed`. Лимитер хранится в памяти процесса (сбрасывается
+при рестарте) и использует `RemoteAddr`: `X-Forwarded-For` не учитывается, так
+как прокси не поддерживаются. Старые записи limiter'а периодически вычищаются,
+число ключей ограничено.
+
+### Лимиты запросов
+
+Помимо входа, действуют простые per-user token bucket лимиты с непрерывным
+пополнением: отправка сообщений — `LANCHAT_MESSAGE_RATE_LIMIT` (30/мин),
+старт загрузок — `LANCHAT_UPLOAD_RATE_LIMIT` (10/мин), вызовы
+`/api/v1/admin/*` — `LANCHAT_ADMIN_RATE_LIMIT` (60/мин). При превышении —
+`429 RATE_LIMITED` и `Retry-After`. Лимит сообщений применяется к каждому
+`POST /chats/{id}/messages` (включая идемпотентный повтор), лимит загрузок — к
+`POST /uploads` (чанки и `complete` не лимитируются). Лимиты не меняют
+функциональность чатов/файлов, только частоту новых запросов; `0` отключает
+соответствующий лимит.
 
 Временный пароль (`must_change_password=true`) разрешает только `GET /me`,
 `POST /me/password` и выход; остальные endpoint'ы отвечают
@@ -758,8 +807,12 @@ websocat -H "Authorization: Bearer $ACCESS" \
 события. Опционально `?since_seq=` можно передать при подключении. `ping`
 клиента получает `pong` с эхом `ts` и `server_time`; сервер также шлёт
 protocol-level ping каждые 30 секунд. При истечении access-токена соединение
-закрывается кодом `4401`, при отзыве сессии/отключении пользователя — `4403`.
-Медленный потребитель отключается; клиент догоняет через `/sync`.
+закрывается кодом `4401`. При отзыве сессии через `DELETE /me/sessions/{id}`,
+admin-revoke одной сессии, `revoke-sessions`, `disable`, сбросе пароля или
+logout сервер **сразу** закрывает соответствующие WebSocket-соединения кодом
+`4403` (не ожидая следующего heartbeat); при смене собственного пароля текущая
+сессия остаётся, остальные закрываются. Медленный потребитель отключается;
+клиент догоняет через `/sync`.
 
 С включённым TLS используйте `wss://`; `ws://` на HTTP-порту остаётся только
 для dev.
@@ -823,7 +876,8 @@ tombstone'ит вложения и пишет события `attachment.deleted
 - `Q + E` не переполняет int64 и не превышает 80% объёма диска.
 
 Фоновые задачи запускаются вместе с сервером и останавливаются по SIGTERM:
-проверка просроченных сессий каждые 15 минут, catch-up и планировщик 00:00.
+проверка просроченных сессий каждые 15 минут, catch-up и планировщик 00:00,
+retention `audit_log` при старте и раз в 24 часа.
 `max_file_bytes` пока фиксирован (2 ГиБ, дополнительно ограничен Q);
 `max_reserved_bytes_per_user`/лимит одновременных загрузок не применяются —
 это ограничение текущего этапа.
@@ -850,6 +904,12 @@ curl -sS 'http://127.0.0.1:8080/api/v1/admin/audit?action=admin.storage_updated'
 reopened) и в общий `events` для sync.
 Пароли, временные пароли, pairing-токены и bearer/refresh-токены в аудит и
 логи не попадают.
+
+Retention аудита: фоновый job при старте и далее раз в 24 часа удаляет записи
+`audit_log` старше `LANCHAT_AUDIT_RETENTION_DAYS` (по умолчанию 365 дней).
+Удаляются все действия старше порога, включая security-события; более свежие
+записи не трогаются. `LANCHAT_AUDIT_RETENTION_DAYS=0` отключает очистку
+(журнал растёт без ограничения).
 
 ## Публичные endpoint'ы
 
@@ -949,8 +1009,9 @@ curl -sS --cacert lanchat-ca.crt https://192.168.1.5:8443/api/v1/server/ca -o ca
 
 `X-Request-ID` можно передать свой; сервер проверит формат и вернёт его в
 заголовке и в теле ошибки. Ответы JSON, `Content-Type: application/json`.
-Коды: `AUTH_INVALID`, `AUTH_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION`,
-`CONFLICT`, `IDEMPOTENCY_MISMATCH`, `PIN_LIMIT_REACHED`, `SNAPSHOT_REQUIRED`,
+Коды: `AUTH_INVALID`, `AUTH_EXPIRED`, `BOOTSTRAP_EXPIRED`, `RATE_LIMITED`,
+`FORBIDDEN`, `NOT_FOUND`, `VALIDATION`, `CONFLICT`,
+`IDEMPOTENCY_MISMATCH`, `PIN_LIMIT_REACHED`, `SNAPSHOT_REQUIRED`,
 `PASSWORD_CHANGE_REQUIRED`, `TLS_DISABLED`, `PAIRING_INVALID`,
 `PAIRING_ALREADY_REDEEMED`, `PAIRING_EXPIRED`, `METHOD_NOT_ALLOWED`,
 `PAYLOAD_TOO_LARGE`, `FILE_TOO_LARGE`, `CHUNK_TOO_LARGE`, `OFFSET_MISMATCH`,

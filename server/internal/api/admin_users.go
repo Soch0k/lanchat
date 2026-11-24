@@ -176,9 +176,6 @@ type adminPatchUserRequest struct {
 	Phone      *string `json:"phone"`
 	Email      *string `json:"email"`
 	Notes      *string `json:"notes"`
-	RDPHost    *string `json:"rdp_host"`
-	RDPPort    *int    `json:"rdp_port"`
-	RDPEnabled *bool   `json:"rdp_enabled"`
 	Hostname   *string `json:"hostname"`
 }
 
@@ -209,7 +206,6 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	oldStatus := target.Status
-	oldRDPHost, oldRDPPort, oldRDPEnabled := target.RDPHost, target.RDPPort, target.RDPEnabled
 
 	fields := map[string]string{}
 	var changed []string
@@ -281,25 +277,6 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		target.Notes = *req.Notes
 		changed = append(changed, "notes")
 	}
-	if req.RDPHost != nil {
-		value := strings.TrimSpace(*req.RDPHost)
-		if fieldErr := validateRDPHostField(value); fieldErr != "" {
-			fields["rdp_host"] = fieldErr
-		}
-		target.RDPHost = value
-		changed = append(changed, "rdp_host")
-	}
-	if req.RDPPort != nil {
-		if *req.RDPPort < 1 || *req.RDPPort > 65535 {
-			fields["rdp_port"] = "порт должен быть в диапазоне 1–65535"
-		}
-		target.RDPPort = *req.RDPPort
-		changed = append(changed, "rdp_port")
-	}
-	if req.RDPEnabled != nil {
-		target.RDPEnabled = *req.RDPEnabled
-		changed = append(changed, "rdp_enabled")
-	}
 	if req.Hostname != nil {
 		value := strings.TrimSpace(*req.Hostname)
 		if fieldErr := validateHostnameField(value); fieldErr != "" {
@@ -339,21 +316,6 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		"status":   target.Status,
 		"role":     target.Role,
 	}
-	if req.RDPEnabled != nil {
-		auditDetails["rdp_enabled"] = target.RDPEnabled
-	}
-	if req.RDPHost != nil || req.RDPPort != nil || req.RDPEnabled != nil {
-		auditDetails["rdp_host"] = target.RDPHost
-		auditDetails["rdp_port"] = target.RDPPort
-		auditDetails["rdp"] = map[string]any{
-			"old": map[string]any{
-				"host": oldRDPHost, "port": oldRDPPort, "enabled": oldRDPEnabled,
-			},
-			"new": map[string]any{
-				"host": target.RDPHost, "port": target.RDPPort, "enabled": target.RDPEnabled,
-			},
-		}
-	}
 	audit := a.auditEntry(r, actor.ID, "admin.user_updated", "user", target.ID, auditDetails)
 	if err := a.store.SaveUserAdmin(r.Context(), target, revokeSessions, audit); err != nil {
 		switch {
@@ -366,6 +328,9 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 			a.internalError(w, r, err)
 		}
 		return
+	}
+	if revokeSessions {
+		a.closeWSUser(target.ID, "user disabled")
 	}
 
 	a.logger.Info("admin updated user",
@@ -450,6 +415,7 @@ func (a *App) handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
+	a.closeWSUser(target.ID, "password reset")
 
 	a.logger.Info("admin reset user password",
 		"actor_id", actor.ID, "user_id", target.ID, "generated", generated,
@@ -493,6 +459,7 @@ func (a *App) handleAdminRevokeSessions(w http.ResponseWriter, r *http.Request) 
 		a.internalError(w, r, err)
 		return
 	}
+	a.closeWSUser(target.ID, "admin revoked sessions")
 
 	a.logger.Info("admin revoked user sessions",
 		"actor_id", actor.ID, "user_id", target.ID, "revoked", revoked,
@@ -563,6 +530,9 @@ func (a *App) setAdminUserStatus(w http.ResponseWriter, r *http.Request, status 
 			a.internalError(w, r, err)
 		}
 		return
+	}
+	if revokeSessions {
+		a.closeWSUser(target.ID, "user disabled")
 	}
 
 	a.logger.Info("admin changed user status",

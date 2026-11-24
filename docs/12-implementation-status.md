@@ -18,7 +18,7 @@
 - Tests: `go test ./...`, `go vet`, `go test -race` — зелёные; chat/WS/files/tasks/TLS/pairing/admin tests.
 - Smoke: TLS bootstrap → login → pairing → chat → file upload/download → task → RDP audit → cleanup.
 
-**Ограничения:** нет rate limit/login lockout, нет mDNS, нет backup automation, нет ClamAV/превью, нет 00:00 UI scheduler уведомлений, events без retention.
+**Ограничения:** нет mDNS, нет ClamAV/превью, нет event retention, task protection max days не enforced; rate limit/bootstrap TTL/audit retention/WS revoke есть, но лимитеры in-memory (single-process).
 
 ### Protocol (`protocol/`)
 
@@ -37,7 +37,7 @@
 - Refresh-токен: DPAPI (Windows) / файл 0600 (Linux), refresh на 401/4401, TLS CA/fingerprint.
 - Трей, close-to-tray, autostart, single instance, русский UI; v0.2.0.
 
-**Ограничения:** нет snapshot recovery, шифрования SQLite-кэша, installer/AppImage, Windows-сборка/MSVC не проверялись, `libqrencode` runtime dependency.
+**Ограничения:** нет snapshot recovery и шифрования SQLite-кэша; NSIS/AppImage-скрипты есть, но не собраны; Windows-сборка/MSVC не проверялись; `libqrencode` runtime dependency.
 
 ### Legacy Win7 (`legacy-win7/`)
 
@@ -86,4 +86,4 @@ Android: `android/README.md` (debug APK). Legacy: `legacy-win7/README.md` (Windo
 
 ## 4. Важно
 
-Это уже функциональный MVP, но **не production-ready**: нет rate limit, installer'ов, реальной Win7-сборки, проверки Android на устройствах, backup drill и security review. TLS/CA, чат, файлы, задания, RDP, админка, Android и legacy реализованы в коде; дальше — hardening, упаковка и пилот.
+Это уже функциональный MVP. Rate limit/lockout, bootstrap TTL, audit retention, WS revoke и deploy/backup/NSIS/AppImage заготовки добавлены. **Не production-ready** без реальной Win7-сборки, проверки Android на устройствах, собранных/подписанных installer'ов, backup drill и закрытия оставшихся security P2 (refresh replay исправлен, остались session limit/pairing cleanup/task protection max days).

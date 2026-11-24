@@ -82,6 +82,10 @@ func (a *App) failStorage(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, storage.ErrUploadExpired):
 		a.writeError(w, r, http.StatusGone, "UPLOAD_EXPIRED",
 			"Сессия загрузки истекла", nil)
+	case errors.Is(err, storage.ErrUploadLimit):
+		w.Header().Set("Retry-After", "30")
+		a.writeError(w, r, http.StatusTooManyRequests, "UPLOAD_LIMIT",
+			"Слишком много открытых загрузок или резерв квоты пользователя", nil)
 	case errors.Is(err, storage.ErrCleanupInProgress):
 		w.Header().Set("Retry-After", "5")
 		a.writeError(w, r, http.StatusServiceUnavailable, "CLEANUP_IN_PROGRESS",
@@ -114,6 +118,9 @@ func (a *App) handleStartUpload(w http.ResponseWriter, r *http.Request) {
 	user, ok := userFrom(r.Context())
 	if !ok {
 		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Требуется авторизация", nil)
+		return
+	}
+	if !a.allowUserRequest(w, r, a.uploadLimiter) {
 		return
 	}
 	var req uploadStartRequest

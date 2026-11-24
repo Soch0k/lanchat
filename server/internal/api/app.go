@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lanchat/server/internal/chat"
@@ -28,6 +29,11 @@ type Options struct {
 	// Storage overrides storage service defaults (clock, disk stats, limits).
 	// DB and DataDir are filled from Store/Config.
 	Storage storage.Options
+	// Now is injectable for deterministic bootstrap/limiter/audit tests.
+	Now func() time.Time
+	// AuditCleanupInterval overrides the default 24h audit retention job
+	// interval (tests only; values <=0 keep the default).
+	AuditCleanupInterval time.Duration
 }
 
 // App owns the HTTP handler and the one-time bootstrap token state.
@@ -41,8 +47,21 @@ type App struct {
 	hub     *wsHub
 	tls     *TLSInfo
 
-	bootstrapMu    sync.Mutex
-	bootstrapToken string
+	now func() time.Time
+
+	bootstrapMu       sync.Mutex
+	bootstrapToken    string
+	bootstrapIssuedAt time.Time
+
+	loginLimiter   *loginLimiter
+	messageLimiter *tokenBucketLimiter
+	uploadLimiter  *tokenBucketLimiter
+	adminLimiter   *tokenBucketLimiter
+
+	auditRetention       time.Duration
+	auditCleanupInterval time.Duration
+	auditStarted         atomic.Bool
+	bgWG                 sync.WaitGroup
 
 	startedAt time.Time
 
@@ -81,16 +100,32 @@ func New(opts Options) (*App, error) {
 		return nil, fmt.Errorf("api: storage: %w", err)
 	}
 
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	auditInterval := opts.AuditCleanupInterval
+	if auditInterval <= 0 {
+		auditInterval = 24 * time.Hour
+	}
+
 	app := &App{
-		cfg:               opts.Config,
-		store:             opts.Store,
-		logger:            logger,
-		chats:             chat.NewService(opts.Store.DB()),
-		storage:           storageService,
-		hub:               newWSHub(),
-		tls:               opts.TLS,
-		startedAt:         time.Now().UTC(),
-		dummyPasswordHash: dummyHash,
+		cfg:                  opts.Config,
+		store:                opts.Store,
+		logger:               logger,
+		chats:                chat.NewService(opts.Store.DB()),
+		storage:              storageService,
+		hub:                  newWSHub(),
+		tls:                  opts.TLS,
+		now:                  nowFn,
+		loginLimiter:         newLoginLimiter(opts.Config.LoginRateLimit, opts.Config.LoginLockout, nowFn),
+		messageLimiter:       newTokenBucketLimiter(opts.Config.MessageRateLimit, nowFn),
+		uploadLimiter:        newTokenBucketLimiter(opts.Config.UploadRateLimit, nowFn),
+		adminLimiter:         newTokenBucketLimiter(opts.Config.AdminRateLimit, nowFn),
+		auditRetention:       time.Duration(opts.Config.AuditRetentionDays) * 24 * time.Hour,
+		auditCleanupInterval: auditInterval,
+		startedAt:            nowFn().UTC(),
+		dummyPasswordHash:    dummyHash,
 	}
 	if err := app.store.SetTimezone(context.Background(), opts.Config.Timezone); err != nil {
 		return nil, fmt.Errorf("api: store timezone: %w", err)
@@ -109,15 +144,36 @@ func (a *App) Storage() *storage.Service {
 	return a.storage
 }
 
-// StartBackground starts storage retention/expiry jobs. They stop when ctx is
-// cancelled (server graceful shutdown).
+// StartBackground starts storage retention/expiry jobs and the audit retention
+// job. They stop when ctx is cancelled (server graceful shutdown).
 func (a *App) StartBackground(ctx context.Context) {
 	a.storage.StartBackground(ctx)
+	if a.auditRetention <= 0 || !a.auditStarted.CompareAndSwap(false, true) {
+		return
+	}
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		a.auditCleanupLoop(ctx)
+	}()
 }
 
-// WaitBackground waits for storage background jobs to finish.
+// WaitBackground waits for all background jobs to finish.
 func (a *App) WaitBackground(ctx context.Context) error {
-	return a.storage.WaitBackground(ctx)
+	if err := a.storage.WaitBackground(ctx); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		a.bgWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+		return nil
+	}
 }
 
 // BootstrapState describes the one-time administrator bootstrap token.
@@ -136,6 +192,10 @@ func (a *App) PrepareBootstrap(ctx context.Context) (BootstrapState, error) {
 		return BootstrapState{}, err
 	}
 	if hasAdmins {
+		a.bootstrapMu.Lock()
+		a.bootstrapToken = ""
+		a.bootstrapIssuedAt = time.Time{}
+		a.bootstrapMu.Unlock()
 		return BootstrapState{Enabled: false}, nil
 	}
 
@@ -151,6 +211,7 @@ func (a *App) PrepareBootstrap(ctx context.Context) (BootstrapState, error) {
 
 	a.bootstrapMu.Lock()
 	a.bootstrapToken = token
+	a.bootstrapIssuedAt = a.now()
 	a.bootstrapMu.Unlock()
 
 	return BootstrapState{Enabled: true, Generated: generated, Token: token}, nil

@@ -88,6 +88,81 @@ func (h *wsHub) broadcast(recipients []string, payload []byte) {
 	}
 }
 
+// closeUserExcept immediately closes all WebSocket connections of a user,
+// optionally keeping one session (for password changes). Connections are
+// collected under a read lock and shut down after unlocking: shutdown removes
+// itself from the hub and therefore needs the write lock.
+func (h *wsHub) closeUserExcept(userID, keepSessionID string, status websocket.StatusCode, reason string) int {
+	h.mu.RLock()
+	clients := make([]*wsClient, 0, len(h.clients[userID]))
+	for client := range h.clients[userID] {
+		if keepSessionID != "" && client.sessionID == keepSessionID {
+			continue
+		}
+		clients = append(clients, client)
+	}
+	h.mu.RUnlock()
+
+	for _, client := range clients {
+		// Do not block the HTTP request on the peer's close handshake (the
+		// library waits up to 5s). The client still receives the 4403 close
+		// frame immediately; the API responds without waiting for the reply.
+		go client.shutdown(status, reason)
+	}
+	return len(clients)
+}
+
+// closeSession closes matching connections of one session.
+func (h *wsHub) closeSession(userID, sessionID string, status websocket.StatusCode, reason string) int {
+	if sessionID == "" {
+		return 0
+	}
+	h.mu.RLock()
+	clients := make([]*wsClient, 0, len(h.clients[userID]))
+	for client := range h.clients[userID] {
+		if client.sessionID == sessionID {
+			clients = append(clients, client)
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, client := range clients {
+		go client.shutdown(status, reason)
+	}
+	return len(clients)
+}
+
+func (a *App) closeWSSession(userID, sessionID, reason string) {
+	if a.hub == nil {
+		return
+	}
+	if closed := a.hub.closeSession(userID, sessionID, wsCloseForbidden, reason); closed > 0 {
+		a.logger.Info("websocket closed after session revoke",
+			"user_id", userID, "session_id", sessionID, "closed", closed, "reason", reason)
+	}
+}
+
+func (a *App) closeWSUser(userID, reason string) {
+	if a.hub == nil {
+		return
+	}
+	if closed := a.hub.closeUserExcept(userID, "", wsCloseForbidden, reason); closed > 0 {
+		a.logger.Info("websocket closed after user revoke",
+			"user_id", userID, "closed", closed, "reason", reason)
+	}
+}
+
+func (a *App) closeWSUserExcept(userID, keepSessionID, reason string) {
+	if a.hub == nil {
+		return
+	}
+	if closed := a.hub.closeUserExcept(userID, keepSessionID, wsCloseForbidden, reason); closed > 0 {
+		a.logger.Info("websocket closed after session revoke",
+			"user_id", userID, "kept_session_id", keepSessionID,
+			"closed", closed, "reason", reason)
+	}
+}
+
 type wsClient struct {
 	hub       *wsHub
 	conn      *websocket.Conn
@@ -277,6 +352,15 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	a.hub.add(client)
 	defer client.shutdown(websocket.StatusNormalClosure, "")
+
+	// The session may have been revoked between requireAuth and hub.add (for
+	// example by DELETE /me/sessions/{id} arriving immediately after hello).
+	// Re-checking after registration closes that race: either the revoke sees
+	// the registered client, or this check observes the revoked row.
+	if wsStatus, reason, valid := a.wsSessionState(ctx, client.sessionID, accessHash); !valid {
+		client.shutdown(wsStatus, reason)
+		return
+	}
 
 	go client.writeLoop(ctx)
 	go a.wsKeepalive(ctx, client, accessHash)
