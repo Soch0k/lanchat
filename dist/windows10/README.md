@@ -9,7 +9,7 @@ MSVC, Windows-Qt и NSIS в этом окружении недоступны.
 
 - Тип: `PE32+ executable for MS Windows 10.00 (console), x86-64`.
 - Размер: **13 875 200** байт.
-- SHA-256: `9cac7c8aa9a1363564117165065e7e2523ac68fded86c3fdfb999a5152068768`.
+- SHA-256: `8e6eb2c071e2c59ebde6b6880e4a46197218740676cf65114ce1b3078c1f9ee0`.
 - Go 1.27.3, `GOOS=windows GOARCH=amd64`, `CGO_ENABLED=0`,
   `-trimpath -ldflags="-s -w"`.
 - Собран чисто, без overlay: `DiskStats` вынесен в build-tagged
