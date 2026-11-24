@@ -6,7 +6,7 @@ import java.net.URLDecoder
 class PairingFormatException(message: String) : IllegalArgumentException(message)
 
 /**
- * Разбор QR-кода `lanchat://host:port?fp=<CA fingerprint>&pair=<token>&v=1`.
+ * Разбор QR-кода `lanchat://host:port?fp=<leaf SHA-256>&pair=<token>&v=2`.
  * Пароль в QR не входит; сканировать можно без Wi-Fi.
  */
 object PairingPayload {

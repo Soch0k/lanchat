@@ -199,9 +199,6 @@ components:
         protocol:
           type: integer
           minimum: 1
-        min_protocol:
-          type: integer
-          minimum: 1
         heartbeat_seconds:
           type: integer
           default: 30
@@ -244,7 +241,7 @@ components:
           format: date-time
     SubscribePayload:
       type: object
-      required: [type, since_seq]
+      required: [type]
       properties:
         type:
           const: subscribe
@@ -252,6 +249,7 @@ components:
           type: integer
           format: int64
           minimum: 0
+          description: Если не передан — 0 (с начала доступной истории)
     SubscribedPayload:
       type: object
       required: [type, from_seq, current_seq]
@@ -284,6 +282,7 @@ components:
         - $ref: '#/components/schemas/TaskUpdatedEvent'
         - $ref: '#/components/schemas/TaskStatusChangedEvent'
         - $ref: '#/components/schemas/TaskCancelledEvent'
+        - $ref: '#/components/schemas/TaskReopenedEvent'
         - $ref: '#/components/schemas/ReadUpdatedEvent'
         - $ref: '#/components/schemas/PresenceChangedEvent'
         - $ref: '#/components/schemas/TypingEvent'
@@ -383,7 +382,7 @@ components:
           description: Всегда не даёт защиты от очистки
     EventMessage:
       type: object
-      required: [id, chat_id, seq, type, attachments, created_at]
+      required: [id, chat_id, seq, type, attachments, task_id, created_at]
       properties:
         id:
           type: string
@@ -412,6 +411,10 @@ components:
         task_id:
           type: [string, 'null']
           format: uuid
+          description: Для карточки задания — id задания
+        client_msg_id:
+          type: [string, 'null']
+          format: uuid
         created_at:
           type: string
           format: date-time
@@ -421,12 +424,37 @@ components:
         deleted_at:
           type: [string, 'null']
           format: date-time
+        deleted_by:
+          type: [string, 'null']
+          format: uuid
         forwarded_from_message_id:
           type: [string, 'null']
           format: uuid
     EventTask:
       type: object
-      required: [id, chat_id, creator_id, assignee_id, title, priority, status, overdue, created_at, updated_at]
+      description: |
+        Задание в событиях. Карточка задания — `EventMessage` с `type=task` и
+        `task_id`; `task_card_message_id` — ссылка на неё. `events` может быть
+        пустым в списках, но присутствует.
+      required:
+        - id
+        - chat_id
+        - creator_id
+        - assignee_id
+        - title
+        - description
+        - priority
+        - due_date
+        - status
+        - overdue
+        - created_at
+        - updated_at
+        - completed_at
+        - cancelled_at
+        - task_card_message_id
+        - attachments
+        - last_event_seq
+        - events
       properties:
         id:
           type: string
@@ -446,7 +474,8 @@ components:
         title:
           type: string
         description:
-          type: [string, 'null']
+          type: string
+          description: Пустая строка, если описание не задано
         priority:
           type: string
           enum: [normal, deadline, urgent]
@@ -473,6 +502,43 @@ components:
         task_card_message_id:
           type: [string, 'null']
           format: uuid
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventAttachment'
+        last_event_seq:
+          type: integer
+          format: int64
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventTaskEvent'
+    EventTaskEvent:
+      type: object
+      required: [id, task_id, actor_id, type, payload, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        task_id:
+          type: string
+          format: uuid
+        actor_id:
+          type: [string, 'null']
+          format: uuid
+        type:
+          type: string
+          enum: [created, assigned, reassigned, updated, status_changed, cancelled, reopened]
+        from_status:
+          type: [string, 'null']
+        to_status:
+          type: [string, 'null']
+        payload:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
     MessageCreatedData:
       type: object
       required: [message]
@@ -540,7 +606,7 @@ components:
               $ref: '#/components/schemas/MessageDeletedData'
     FileDeletedData:
       type: object
-      required: [attachment_id, reason, deleted_at, blob_deleted]
+      required: [attachment_id, reason, deleted_at]
       properties:
         attachment_id:
           type: string
@@ -548,18 +614,21 @@ components:
         message_id:
           type: [string, 'null']
           format: uuid
+        chat_id:
+          type: [string, 'null']
+          format: uuid
         reason:
           type: string
-          enum: [cleanup, quota_exceeded, disk_pressure, admin_override, message_deleted, unlinked, task_closed]
+          enum: [cleanup, quota_exceeded, disk_pressure, manual, admin_override, message_deleted, unlinked, task_closed]
         deleted_at:
           type: string
           format: date-time
         blob_deleted:
           type: boolean
-          description: Физические байты освобождены
+          description: Зарезервировано; текущая реализация не передаёт это поле
         saved_refs_affected:
           type: boolean
-          description: Удаление затронуло «Избранное»; оно не защищено
+          description: Зарезервировано; «Избранное» не защищено от очистки
     FileDeletedEvent:
       allOf:
         - $ref: '#/components/schemas/EventBase'
@@ -759,8 +828,10 @@ components:
               $ref: '#/components/schemas/TaskUpdatedData'
     TaskStatusChangedData:
       type: object
-      required: [task_id, chat_id, status, previous_status, actor_id, at]
+      required: [task, task_id, chat_id, status, previous_status, actor_id, at]
       properties:
+        task:
+          $ref: '#/components/schemas/EventTask'
         task_id:
           type: string
           format: uuid
@@ -793,8 +864,10 @@ components:
               $ref: '#/components/schemas/TaskStatusChangedData'
     TaskCancelledData:
       type: object
-      required: [task_id, chat_id, actor_id, at]
+      required: [task, task_id, chat_id, actor_id, at]
       properties:
+        task:
+          $ref: '#/components/schemas/EventTask'
         task_id:
           type: string
           format: uuid
@@ -819,6 +892,42 @@ components:
               const: task.cancelled
             data:
               $ref: '#/components/schemas/TaskCancelledData'
+    TaskReopenedData:
+      type: object
+      required: [task, task_id, chat_id, previous_status, status, actor_id, at, comment]
+      properties:
+        task:
+          $ref: '#/components/schemas/EventTask'
+        task_id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        previous_status:
+          type: string
+          const: done
+        status:
+          type: string
+          const: in_progress
+        actor_id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        comment:
+          type: [string, 'null']
+    TaskReopenedEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: task.reopened
+            data:
+              $ref: '#/components/schemas/TaskReopenedData'
     ReadUpdatedData:
       type: object
       required: [chat_id, user_id, last_read_seq, read_at]
@@ -936,6 +1045,7 @@ x-event-catalog:
     payload_schema: '#/components/schemas/ChatCreatedData'
   - type: chat.updated
     persisted: true
+    implemented: false
     audience: chat_members
     payload_schema: '#/components/schemas/ChatUpdatedData'
   - type: chat.member_added
@@ -944,6 +1054,7 @@ x-event-catalog:
     payload_schema: '#/components/schemas/ChatMemberAddedData'
   - type: chat.member_removed
     persisted: true
+    implemented: false
     audience: chat_members
     payload_schema: '#/components/schemas/ChatMemberRemovedData'
   - type: chat.pinned
@@ -970,15 +1081,21 @@ x-event-catalog:
     persisted: true
     audience: task_visible_users
     payload_schema: '#/components/schemas/TaskCancelledData'
+  - type: task.reopened
+    persisted: true
+    audience: task_visible_users
+    payload_schema: '#/components/schemas/TaskReopenedData'
   - type: read.updated
     persisted: true
     audience: self_all_devices
     payload_schema: '#/components/schemas/ReadUpdatedData'
   - type: presence.changed
     persisted: false
+    implemented: false
     audience: visible_contacts
     payload_schema: '#/components/schemas/PresenceChangedData'
   - type: typing
     persisted: false
+    implemented: false
     audience: chat_members
     payload_schema: '#/components/schemas/TypingData'

@@ -17,22 +17,28 @@ type quotaView struct {
 }
 
 type serverSummary struct {
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Protocol    int    `json:"protocol"`
-	ServerEpoch string `json:"server_epoch"`
-	Epoch       string `json:"epoch"`
+	Name           string  `json:"name"`
+	Version        string  `json:"version"`
+	Protocol       int     `json:"protocol"`
+	ServerEpoch    string  `json:"server_epoch"`
+	Epoch          string  `json:"epoch"`
+	TLS            tlsView `json:"tls"`
+	Fingerprint    string  `json:"fingerprint"`
+	TLSFingerprint string  `json:"tls_fingerprint"`
 }
 
 type serverInfoResponse struct {
-	Name        string    `json:"name"`
-	Version     string    `json:"version"`
-	Protocol    int       `json:"protocol"`
-	ServerEpoch string    `json:"server_epoch"`
-	Epoch       string    `json:"epoch"`
-	Timezone    string    `json:"timezone"`
-	Time        string    `json:"time"`
-	Quota       quotaView `json:"quota"`
+	Name           string    `json:"name"`
+	Version        string    `json:"version"`
+	Protocol       int       `json:"protocol"`
+	ServerEpoch    string    `json:"server_epoch"`
+	Epoch          string    `json:"epoch"`
+	Timezone       string    `json:"timezone"`
+	Time           string    `json:"time"`
+	Quota          quotaView `json:"quota"`
+	TLS            tlsView   `json:"tls"`
+	Fingerprint    string    `json:"fingerprint"`
+	TLSFingerprint string    `json:"tls_fingerprint"`
 }
 
 // handleHealth is intentionally minimal and does not expose business data.
@@ -67,8 +73,8 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleServerInfo is public because clients need the name and epoch before
-// login (discovery/pairing also uses this shape later).
+// handleServerInfo is public because clients need the name, epoch and TLS
+// fingerprint before login, discovery and pairing.
 func (a *App) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 	settings, err := a.store.GetSettings(r.Context())
 	if err != nil {
@@ -89,15 +95,21 @@ func (a *App) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 			CleanupBytes:         settings.CleanupBytes,
 			QuotaEffectiveToday:  settings.QuotaBytes + settings.DailyExtraQuotaBytes,
 		},
+		TLS:            a.makeTLSView(r),
+		Fingerprint:    a.tlsFingerprint(),
+		TLSFingerprint: a.tlsFingerprint(),
 	})
 }
 
-func makeServerSummary(settings store.Settings, serverName string) serverSummary {
+func (a *App) makeServerSummary(settings store.Settings, r *http.Request) serverSummary {
 	return serverSummary{
-		Name:        serverName,
-		Version:     version.Version,
-		Protocol:    version.Protocol,
-		ServerEpoch: settings.ServerEpoch,
-		Epoch:       settings.ServerEpoch,
+		Name:           a.cfg.ServerName,
+		Version:        version.Version,
+		Protocol:       version.Protocol,
+		ServerEpoch:    settings.ServerEpoch,
+		Epoch:          settings.ServerEpoch,
+		TLS:            a.makeTLSView(r),
+		Fingerprint:    a.tlsFingerprint(),
+		TLSFingerprint: a.tlsFingerprint(),
 	}
 }

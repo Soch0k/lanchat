@@ -18,6 +18,7 @@ import (
 	"lanchat/server/internal/api"
 	"lanchat/server/internal/config"
 	"lanchat/server/internal/db"
+	"lanchat/server/internal/storage"
 	"lanchat/server/internal/store"
 )
 
@@ -33,7 +34,7 @@ type testEnv struct {
 	bootstrap      api.BootstrapState
 }
 
-func newTestEnv(t *testing.T, bootstrapToken string) *testEnv {
+func newTestEnv(t *testing.T, bootstrapToken string, storageOpts ...storage.Options) *testEnv {
 	t.Helper()
 	dataDir := t.TempDir()
 	database, err := db.Open(context.Background(), filepath.Join(dataDir, "lanchat.db"))
@@ -55,10 +56,15 @@ func newTestEnv(t *testing.T, bootstrapToken string) *testEnv {
 		AccessTokenTTL:  config.AccessTokenTTL,
 		RefreshTokenTTL: config.RefreshTokenTTL,
 	}
+	var opts storage.Options
+	if len(storageOpts) > 0 {
+		opts = storageOpts[0]
+	}
 	app, err := api.New(api.Options{
-		Config: cfg,
-		Store:  store.New(database),
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config:  cfg,
+		Store:   store.New(database),
+		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Storage: opts,
 	})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)

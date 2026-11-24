@@ -254,7 +254,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	a.writeJSON(w, r, http.StatusOK, loginResponse{
 		User:               makeUserView(user),
-		Server:             makeServerSummary(settings, a.cfg.ServerName),
+		Server:             a.makeServerSummary(settings, r),
 		AccessToken:        tokens.AccessToken,
 		RefreshToken:       tokens.RefreshToken,
 		TokenType:          "Bearer",
@@ -435,6 +435,107 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeJSON(w, r, http.StatusOK, map[string]any{"user": makeUserView(user)})
+}
+
+type updateMeRequest struct {
+	RDPHost    *string `json:"rdp_host"`
+	RDPPort    *int    `json:"rdp_port"`
+	RDPEnabled *bool   `json:"rdp_enabled"`
+	Hostname   *string `json:"hostname"`
+}
+
+// handleUpdateMe lets a user opt in to RDP support and set the hostname shown
+// to administrators. Role, status, contacts and administrative fields are not
+// mutable here.
+func (a *App) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
+	user, ok := userFrom(r.Context())
+	if !ok {
+		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Требуется авторизация", nil)
+		return
+	}
+	var req updateMeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if req.RDPHost == nil && req.RDPPort == nil && req.RDPEnabled == nil && req.Hostname == nil {
+		a.fail(w, r, validationError(map[string]string{
+			"body": "разрешены только rdp_host, rdp_port, rdp_enabled и hostname",
+		}))
+		return
+	}
+
+	fields := map[string]string{}
+	changed := make([]string, 0, 4)
+	oldHost, oldPort, oldEnabled, oldHostname := user.RDPHost, user.RDPPort, user.RDPEnabled, user.Hostname
+	rdpHost, rdpPort, rdpEnabled, hostname := oldHost, oldPort, oldEnabled, oldHostname
+
+	if req.RDPHost != nil {
+		value := strings.TrimSpace(*req.RDPHost)
+		if fieldErr := validateRDPHostField(value); fieldErr != "" {
+			fields["rdp_host"] = fieldErr
+		}
+		rdpHost = value
+		changed = append(changed, "rdp_host")
+	}
+	if req.RDPPort != nil {
+		if *req.RDPPort < 1 || *req.RDPPort > 65535 {
+			fields["rdp_port"] = "порт должен быть в диапазоне 1–65535"
+		}
+		rdpPort = *req.RDPPort
+		changed = append(changed, "rdp_port")
+	}
+	if req.RDPEnabled != nil {
+		rdpEnabled = *req.RDPEnabled
+		changed = append(changed, "rdp_enabled")
+	}
+	if req.Hostname != nil {
+		value := strings.TrimSpace(*req.Hostname)
+		if fieldErr := validateHostnameField(value); fieldErr != "" {
+			fields["hostname"] = fieldErr
+		}
+		hostname = value
+		changed = append(changed, "hostname")
+	}
+	if rdpEnabled && rdpHost == "" {
+		fields["rdp_host"] = "для включения RDP укажите rdp_host"
+	}
+	if len(fields) > 0 {
+		a.fail(w, r, validationError(fields))
+		return
+	}
+
+	audit := a.auditEntry(r, user.ID, "user.rdp_updated", "user", user.ID, map[string]any{
+		"fields":      changed,
+		"rdp_host":    rdpHost,
+		"rdp_port":    rdpPort,
+		"rdp_enabled": rdpEnabled,
+		"hostname":    hostname,
+		"old": map[string]any{
+			"rdp_host": oldHost, "rdp_port": oldPort,
+			"rdp_enabled": oldEnabled, "hostname": oldHostname,
+		},
+		"new": map[string]any{
+			"rdp_host": rdpHost, "rdp_port": rdpPort,
+			"rdp_enabled": rdpEnabled, "hostname": hostname,
+		},
+	})
+	updated, err := a.store.UpdateRDPProfile(
+		r.Context(), user.ID, rdpHost, hostname, rdpPort, rdpEnabled, audit,
+	)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Пользователь не найден", nil)
+			return
+		}
+		a.internalError(w, r, err)
+		return
+	}
+	a.logger.Info("user updated RDP profile",
+		"user_id", user.ID, "fields", strings.Join(changed, ","),
+		"request_id", requestIDFrom(r.Context()),
+	)
+	a.writeJSON(w, r, http.StatusOK, map[string]any{"user": makeUserView(updated)})
 }
 
 type changePasswordRequest struct {

@@ -10,9 +10,12 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.OutputStream
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
@@ -20,15 +23,21 @@ import javax.net.ssl.TrustManager
 
 /**
  * REST/WS-клиент LanChat v2:
- * /health, /server/info, /auth/..., /chats, /messages, /read, /pin, /users,
+ * /health, /server/info, /auth/..., /chats, /messages, /files, /uploads, /saved,
  * /sync, /snapshot, /ws.
  *
  * Все запросы идут только на сервер из PairingStore, TLS проверяется pinning'ом.
  * Никаких внешних/CDN/телеметрии.
+ *
+ * При 401 клиент с [SessionManager] один раз обновляет access-токен через
+ * `/auth/refresh` и повторяет запрос. Single-flight и сохранение токенов —
+ * в [SingleFlightTokenRefresher]; при отказе сервера сессия очищается, при
+ * сетевой ошибке/5xx — сохраняется.
  */
 class ApiClient(
     private val server: ServerConfig,
     private val accessToken: String? = null,
+    private val sessions: SessionManager? = null,
 ) {
     private val trustManager = PinnedTrustManager(server.fingerprint)
     private val tlsContext: SSLContext = SSLContext.getInstance("TLS").apply {
@@ -46,6 +55,18 @@ class ApiClient(
     // (25 с) могла бы разорвать соединение. Heartbeat контролируется в ChatService.
     private val webSocketClient: OkHttpClient = client.newBuilder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    // Для скачивания файлов оставляем конечный read timeout: 0 означал бы
+    // вечное ожидание при зависшем сервере. 60 с применяется к одному read.
+    private val downloadClient: OkHttpClient = client.newBuilder()
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    // complete для 2 ГБ пересчитывает SHA-256 на сервере; 20 с мало.
+    private val slowClient: OkHttpClient = client.newBuilder()
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
     suspend fun health(): HealthInfo = withContext(Dispatchers.IO) {
@@ -119,11 +140,14 @@ class ApiClient(
     suspend fun sendMessage(
         chatId: String,
         clientMsgId: String,
-        text: String,
+        text: String?,
+        attachmentIds: List<String> = emptyList(),
     ): MessageDto = withContext(Dispatchers.IO) {
-        val body = JSONObject()
-            .put("client_msg_id", clientMsgId)
-            .put("text", text)
+        val body = JSONObject().put("client_msg_id", clientMsgId)
+        if (!text.isNullOrBlank()) body.put("text", text)
+        if (attachmentIds.isNotEmpty()) {
+            body.put("attachment_ids", JSONArray(attachmentIds))
+        }
         val builder = postJson(url("/chats/$chatId/messages"), body)
             .header("Idempotency-Key", clientMsgId)
         ProtocolJson.parseMessage(execute(builder))
@@ -169,6 +193,103 @@ class ApiClient(
     }
 
     // ---------------------------------------------------------------------
+    // Задания
+    // ---------------------------------------------------------------------
+
+    suspend fun listTasks(
+        role: String = "assignee",
+        status: String? = null,
+        priority: String? = null,
+        overdue: Boolean? = null,
+        dueBefore: String? = null,
+        query: String? = null,
+        limit: Int = 50,
+        cursor: String? = null,
+    ): TaskPageDto = withContext(Dispatchers.IO) {
+        val json = execute(
+            Request.Builder()
+                .url(
+                    url(
+                        "/tasks",
+                        "role" to role,
+                        "status" to status,
+                        "priority" to priority,
+                        "overdue" to overdue?.toString(),
+                        "due_before" to dueBefore,
+                        "q" to query,
+                        "limit" to limit.toString(),
+                        "cursor" to cursor,
+                    ),
+                )
+                .get(),
+        )
+        ProtocolJson.parseTaskPage(json)
+    }
+
+    suspend fun getTask(taskId: String): TaskDto = withContext(Dispatchers.IO) {
+        ProtocolJson.parseTask(
+            execute(Request.Builder().url(url("/tasks/$taskId")).get()),
+        )
+    }
+
+    suspend fun createTask(
+        request: TaskCreateRequest,
+        idempotencyKey: String,
+    ): TaskCreateResponseDto = withContext(Dispatchers.IO) {
+        ProtocolJson.parseTaskCreateResponse(
+            execute(
+                postJson(url("/tasks"), ProtocolJson.taskCreateBody(request))
+                    .header("Idempotency-Key", idempotencyKey),
+            ),
+        )
+    }
+
+    suspend fun updateTask(taskId: String, request: TaskUpdateRequest): TaskDto =
+        withContext(Dispatchers.IO) {
+            ProtocolJson.parseTask(
+                execute(
+                    Request.Builder()
+                        .url(url("/tasks/$taskId"))
+                        .patch(
+                            ProtocolJson.taskUpdateBody(request)
+                                .toString()
+                                .toRequestBody(JSON_MEDIA_TYPE),
+                        ),
+                ),
+            )
+        }
+
+    suspend fun changeTaskStatus(
+        taskId: String,
+        status: String,
+        comment: String? = null,
+    ): TaskDto = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("status", status)
+        if (!comment.isNullOrBlank()) body.put("comment", comment)
+        ProtocolJson.parseTask(
+            execute(postJson(url("/tasks/$taskId/status"), body)),
+        )
+    }
+
+    suspend fun cancelTask(taskId: String, reason: String? = null): TaskDto =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+            if (!reason.isNullOrBlank()) body.put("reason", reason)
+            ProtocolJson.parseTask(
+                execute(postJson(url("/tasks/$taskId/cancel"), body)),
+            )
+        }
+
+    suspend fun reopenTask(taskId: String, comment: String? = null): TaskDto =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+            if (!comment.isNullOrBlank()) body.put("comment", comment)
+            ProtocolJson.parseTask(
+                execute(postJson(url("/tasks/$taskId/reopen"), body)),
+            )
+        }
+
+    // ---------------------------------------------------------------------
     // Синхронизация
     // ---------------------------------------------------------------------
 
@@ -210,6 +331,10 @@ class ApiClient(
         ProtocolJson.parseSnapshot(json)
     }
 
+    // ---------------------------------------------------------------------
+    // Auth
+    // ---------------------------------------------------------------------
+
     suspend fun login(
         username: String,
         password: String,
@@ -236,6 +361,16 @@ class ApiClient(
         parseAuth(execute(postJson(url("/auth/pairing/redeem"), body)))
     }
 
+    /**
+     * Ротирует refresh-токен. Вызывается только из доверенного single-flight
+     * [SessionManager]; у этого запроса нет Bearer и нет авто-повтора.
+     */
+    suspend fun refreshSession(refreshToken: String): AuthSession =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("refresh_token", refreshToken)
+            parseAuth(execute(postJson(url("/auth/refresh"), body)))
+        }
+
     /** Best-effort отзыв сессии на сервере; локальному выходу не мешает. */
     suspend fun logout(refreshToken: String?) = withContext(Dispatchers.IO) {
         val body = JSONObject().put("all_sessions", false)
@@ -244,9 +379,231 @@ class ApiClient(
         Unit
     }
 
+    // ---------------------------------------------------------------------
+    // Файлы: загрузка
+    // ---------------------------------------------------------------------
+
+    suspend fun startUpload(
+        filename: String,
+        size: Long,
+        sha256: String,
+        mime: String,
+        idempotencyKey: String,
+    ): UploadSessionDto = withContext(Dispatchers.IO) {
+        UploadProtocol.validateFile(size)
+        val body = JSONObject()
+            .put("filename", filename)
+            .put("size", size)
+            .put("sha256", sha256)
+            .put("mime", mime)
+        ProtocolJson.parseUploadSession(
+            execute(
+                postJson(url("/uploads"), body)
+                    .header("Idempotency-Key", idempotencyKey),
+            ),
+        )
+    }
+
+    /** PUT одного чанка. Возвращает `received_bytes` из X-Upload-Received. */
+    suspend fun uploadChunk(
+        uploadId: String,
+        range: UploadChunkRange,
+        totalSize: Long,
+        bytes: ByteArray,
+    ): Long = withContext(Dispatchers.IO) {
+        require(bytes.size.toLong() == range.length) {
+            "Размер чанка не совпадает с Content-Range"
+        }
+        require(totalSize > 0 && range.endExclusive <= totalSize) {
+            "Некорректный диапазон чанка"
+        }
+        val builder = Request.Builder()
+            .url(url("/uploads/$uploadId"))
+            .put(bytes.toRequestBody(BINARY_MEDIA_TYPE))
+            .header("Content-Range", range.contentRange(totalSize))
+        openResponse(builder).use { response ->
+            if (!response.isSuccessful) {
+                throw parseApiError(
+                    response.code,
+                    response.body?.string().orEmpty(),
+                    response.header("Retry-After"),
+                )
+            }
+            response.header("X-Upload-Received")?.toLongOrNull() ?: range.endExclusive
+        }
+    }
+
+    suspend fun uploadProgress(uploadId: String): UploadProgressDto =
+        withContext(Dispatchers.IO) {
+            val request = authenticatedRequest(
+                Request.Builder().url(url("/uploads/$uploadId")).head(),
+                resolveToken(),
+            )
+            responseUse(request, allowRetry = true) { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw parseApiError(
+                        response.code,
+                        text,
+                        response.header("Retry-After"),
+                    )
+                }
+                UploadProgressDto(
+                    receivedBytes = response.header("X-Upload-Received")
+                        ?.toLongOrNull() ?: 0,
+                    size = response.header("X-Upload-Size")?.toLongOrNull() ?: 0,
+                    status = response.header("X-Upload-Status") ?: "active",
+                    expiresAt = ProtocolJson.parseTime(
+                        response.header("X-Upload-Expires-At"),
+                    ),
+                )
+            }
+        }
+
+    suspend fun completeUpload(
+        uploadId: String,
+        sha256: String,
+        idempotencyKey: String = uploadId,
+    ): UploadCompleteDto = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("sha256", sha256)
+        ProtocolJson.parseUploadComplete(
+            execute(
+                postJson(url("/uploads/$uploadId/complete"), body)
+                    .header("Idempotency-Key", idempotencyKey),
+                slow = true,
+            ),
+        )
+    }
+
+    suspend fun cancelUpload(uploadId: String) = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url("/uploads/$uploadId")).delete()
+        openResponse(builder).use { response ->
+            // Идемпотентно: 404/410 тоже означают, что резерв уже освобождён.
+            if (!response.isSuccessful &&
+                response.code != 404 &&
+                response.code != 410
+            ) {
+                throw parseApiError(
+                    response.code,
+                    response.body?.string().orEmpty(),
+                    response.header("Retry-After"),
+                )
+            }
+        }
+        Unit
+    }
+
+    // ---------------------------------------------------------------------
+    // Файлы: скачивание
+    // ---------------------------------------------------------------------
+
+    /**
+     * Скачивает файл в [sink]. Поддерживает Range (включительно [rangeStart],
+     * [rangeEnd] или до конца). Sink не закрывается — управление у вызывающего.
+     */
+    suspend fun downloadFile(
+        attachmentId: String,
+        sink: OutputStream,
+        rangeStart: Long? = null,
+        rangeEnd: Long? = null,
+        onProgress: (Long) -> Unit = {},
+    ): DownloadResult = withContext(Dispatchers.IO) {
+        val builder = Request.Builder().url(url("/files/$attachmentId")).get()
+        if (rangeStart != null) {
+            val range = if (rangeEnd != null) {
+                "bytes=$rangeStart-$rangeEnd"
+            } else {
+                "bytes=$rangeStart-"
+            }
+            builder.header("Range", range)
+        }
+        val response = openResponse(builder, download = true)
+        response.use {
+            if (!response.isSuccessful) {
+                throw parseApiError(
+                    response.code,
+                    response.body?.string().orEmpty(),
+                    response.header("Retry-After"),
+                )
+            }
+            val body = response.body
+                ?: throw ApiException(response.code, "BAD_RESPONSE", "Пустой ответ файла")
+            val input = body.byteStream()
+            val buffer = ByteArray(DOWNLOAD_BUFFER)
+            var copied = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read == 0) continue
+                sink.write(buffer, 0, read)
+                copied += read
+                onProgress(copied)
+            }
+            sink.flush()
+            DownloadResult(
+                statusCode = response.code,
+                bytes = copied,
+                contentType = response.header("Content-Type"),
+                contentRange = response.header("Content-Range"),
+                etag = response.header("ETag"),
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // «Избранное»
+    // ---------------------------------------------------------------------
+
+    suspend fun listSaved(limit: Int = 50, cursor: String? = null): SavedPageDto =
+        withContext(Dispatchers.IO) {
+            val json = execute(
+                Request.Builder()
+                    .url(
+                        url(
+                            "/saved",
+                            "limit" to limit.toString(),
+                            "cursor" to cursor,
+                        ),
+                    )
+                    .get(),
+            )
+            ProtocolJson.parseSavedPage(json)
+        }
+
+    suspend fun saveFile(attachmentId: String): SavedItemDto =
+        withContext(Dispatchers.IO) {
+            ProtocolJson.parseSavedItem(
+                execute(
+                    postJson(url("/files/$attachmentId/save"), JSONObject())
+                        .header("Idempotency-Key", "save-file-$attachmentId"),
+                ),
+            )
+        }
+
+    suspend fun unsave(savedId: String) = withContext(Dispatchers.IO) {
+        execute(Request.Builder().url(url("/saved/$savedId")).delete())
+        Unit
+    }
+
+    suspend fun saveMessage(
+        messageId: String,
+        attachmentIds: List<String> = emptyList(),
+    ): SavedItemsResponseDto = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+        if (attachmentIds.isNotEmpty()) {
+            body.put("attachment_ids", JSONArray(attachmentIds))
+        }
+        ProtocolJson.parseSavedItemsResponse(
+            execute(
+                postJson(url("/messages/$messageId/save"), body)
+                    .header("Idempotency-Key", "save-message-$messageId"),
+            ),
+        )
+    }
+
     /** WebSocket с Bearer access-токеном в заголовке (не в query). */
     fun openWebSocket(listener: WebSocketListener): WebSocket {
-        val token = accessToken?.takeIf { it.isNotBlank() }
+        val token = resolveToken()?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Нет access-токена для WebSocket")
         val request = Request.Builder()
             .url(server.webSocketUrl)
@@ -277,26 +634,101 @@ class ApiClient(
             .url(url)
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
 
-    private fun execute(builder: Request.Builder): JSONObject {
-        val request = builder
-            .header("Accept", "application/json")
-            .header("X-Client-Version", BuildConfig.VERSION_NAME)
-            .header("X-Protocol-Version", PROTOCOL_VERSION)
-            .header("User-Agent", USER_AGENT)
-            .apply {
-                accessToken?.takeIf { it.isNotBlank() }?.let {
-                    header("Authorization", "Bearer $it")
-                }
-            }
-            .build()
+    private fun resolveToken(): String? =
+        sessions?.currentAccessToken() ?: accessToken
 
-        client.newCall(request).execute().use { response ->
+    private fun authenticatedRequest(
+        builder: Request.Builder,
+        token: String?,
+    ): Request = builder
+        .header("Accept", "application/json")
+        .header("X-Client-Version", BuildConfig.VERSION_NAME)
+        .header("X-Protocol-Version", PROTOCOL_VERSION)
+        .header("User-Agent", USER_AGENT)
+        .apply {
+            token?.takeIf { it.isNotBlank() }?.let {
+                header("Authorization", "Bearer $it")
+            }
+        }
+        .build()
+
+    /**
+     * Выполняет запрос; при 401 с SessionManager обновляет токен и повторяет
+     * ровно один раз. Ответ возвращается открытым — вызывающий обязан закрыть.
+     */
+    private suspend fun openResponse(
+        builder: Request.Builder,
+        download: Boolean = false,
+        slow: Boolean = false,
+    ): Response {
+        val token = resolveToken()
+        val http = when {
+            download -> downloadClient
+            slow -> slowClient
+            else -> client
+        }
+        var response = http
+            .newCall(authenticatedRequest(builder, token))
+            .execute()
+
+        if (response.code != 401 || sessions == null) return response
+
+        // Тело первого 401 не нужно: токен всё равно будет заменён.
+        response.close()
+        val refreshed = sessions.refresh(token)
+            ?: throw SessionRejectedException()
+        val retried = http
+            .newCall(authenticatedRequest(builder, refreshed.accessToken))
+            .execute()
+        if (retried.code == 401) {
+            retried.close()
+            sessions.invalidate()
+            throw SessionRejectedException()
+        }
+        return retried
+    }
+
+    private suspend fun <T> responseUse(
+        request: Request,
+        allowRetry: Boolean,
+        block: (Response) -> T,
+    ): T {
+        var response = client.newCall(request).execute()
+        if (allowRetry && response.code == 401 && sessions != null) {
+            response.close()
+            val refreshed = sessions.refresh(resolveToken())
+                ?: throw SessionRejectedException()
+            val retried = client.newCall(
+                request.newBuilder()
+                    .header("Authorization", "Bearer ${refreshed.accessToken}")
+                    .build(),
+            ).execute()
+            if (retried.code == 401) {
+                retried.close()
+                sessions.invalidate()
+                throw SessionRejectedException()
+            }
+            response = retried
+        }
+        return response.use(block)
+    }
+
+    private suspend fun execute(
+        builder: Request.Builder,
+        slow: Boolean = false,
+    ): JSONObject {
+        val response = openResponse(builder, slow = slow)
+        return response.use {
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw parseApiError(response.code, text)
+                throw parseApiError(
+                    response.code,
+                    text,
+                    response.header("Retry-After"),
+                )
             }
-            if (text.isBlank()) return JSONObject()
-            return try {
+            if (text.isBlank()) return@use JSONObject()
+            try {
                 JSONObject(text)
             } catch (e: Exception) {
                 throw ApiException(
@@ -338,31 +770,12 @@ class ApiClient(
         )
     }
 
-    private fun parseApiError(httpCode: Int, text: String): ApiException {
-        val json = runCatching { JSONObject(text) }.getOrNull()
-        val code = json?.optString("code")?.takeIf { it.isNotBlank() } ?: "HTTP_$httpCode"
-        val message = json?.optString("message")?.takeIf { it.isNotBlank() }
-            ?: when (httpCode) {
-                401 -> "Требуется авторизация"
-                403 -> "Доступ запрещён"
-                404 -> "Сервер не найден"
-                409 -> "Конфликт данных"
-                429 -> "Слишком много запросов"
-                503 -> "Сервер временно недоступен"
-                else -> "Ошибка сервера ($httpCode)"
-            }
-        return ApiException(
-            httpCode = httpCode,
-            code = code,
-            message = message,
-            details = json?.optJSONObject("details"),
-        )
-    }
-
     private companion object {
         // Protocol v2: QR v=2, тот же /api/v1; сервер принимает N и N-1.
         const val PROTOCOL_VERSION = "2"
+        const val DOWNLOAD_BUFFER = 64 * 1024
         val USER_AGENT = "LanChat-Android/${BuildConfig.VERSION_NAME}"
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        val BINARY_MEDIA_TYPE = "application/octet-stream".toMediaType()
     }
 }

@@ -6,9 +6,7 @@ import (
 	"syscall"
 )
 
-// Usage contains storage counters used by the admin panel. Files/uploads are
-// implemented in a later workstream; until then used/reserved/protected are
-// normally zero.
+// Usage contains storage counters used by the admin panel.
 type Usage struct {
 	UsedBytes      int64
 	ReservedBytes  int64
@@ -28,10 +26,11 @@ func (s *Store) GetUsage(ctx context.Context, dataDir string) (Usage, error) {
 		return Usage{}, fmt.Errorf("sum used bytes: %w", err)
 	}
 
+	// Completed uploads retain their reservation until the attachment is
+	// linked (or the unlinked-attachment TTL expires).
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(reserved_bytes), 0) FROM upload_sessions
-		WHERE status = 'open' AND expires_at > ?`,
-		Now(),
+		WHERE status IN ('open', 'complete') AND reserved_bytes > 0`,
 	).Scan(&usage.ReservedBytes); err != nil {
 		return Usage{}, fmt.Errorf("sum reserved bytes: %w", err)
 	}

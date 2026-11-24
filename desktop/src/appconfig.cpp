@@ -52,6 +52,28 @@ void AppConfig::setLastUsername(const QString &username)
     m_settings.sync();
 }
 
+QString AppConfig::tlsCaFile() const
+{
+    return m_settings.value(QStringLiteral("tls/caFile")).toString();
+}
+
+void AppConfig::setTlsCaFile(const QString &path)
+{
+    m_settings.setValue(QStringLiteral("tls/caFile"), path);
+    m_settings.sync();
+}
+
+QString AppConfig::tlsFingerprint() const
+{
+    return m_settings.value(QStringLiteral("tls/fingerprint")).toString();
+}
+
+void AppConfig::setTlsFingerprint(const QString &fingerprint)
+{
+    m_settings.setValue(QStringLiteral("tls/fingerprint"), fingerprint);
+    m_settings.sync();
+}
+
 QString AppConfig::cacheServerUrl() const
 {
     return m_settings.value(QStringLiteral("cache/serverUrl")).toString();

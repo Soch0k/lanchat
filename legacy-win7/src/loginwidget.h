@@ -19,6 +19,7 @@ public:
 
     void setBusy(bool busy);
     void showError(const QString &message);
+    void showInfo(const QString &message);
     void resetForm();
     void clearPassword();
     QString serverUrl() const;

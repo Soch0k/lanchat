@@ -1,84 +1,89 @@
 # 12. Статус реализации
 
-Дата: 24.11.2026. Коммиты: `8ea2693` (foundation), `9a049e3` (sync/status), `1975fca` (docs v2), `0a804ea` (initial plan). Текущая итерация: chat + WS + sync + pins (коммит после проверки).
+Дата: 24.11.2026. Коммиты: `8ea2693` (foundation), `9a049e3` (sync/status), `1975fca` (docs v2), `0a804ea` (initial plan), `2171393` (chat/WS), далее — TLS/файлы/задания/админка (коммит после проверки).
 
 ## 1. Что уже работает
 
 ### Server (`server/`)
 
-- Go 1.27, stdlib HTTP, SQLite `modernc.org/sqlite`.
-- WAL, `synchronous=FULL`, `busy_timeout`, foreign keys, embedded migrations.
-- Схема v2: users, sessions, devices, pairing_tokens, settings, audit, chats, messages, events, blobs, attachments, refs, saved, chat_pins, tasks, task_events, uploads, cleanup_runs; `chats.direct_key`, `events.chat_id`, `messages.seq/deleted_by`.
-- Bootstrap первого админа: одноразовый токен, печатается в stdout, инвалидируется.
-- Auth: Argon2id, login/refresh/logout/me, opaque access/refresh, rotation, must_change_password, отзыв сессий при disable.
-- Admin: users list/create/patch, storage Q/E/C get/put/usage, audit.
-- Public: health, server info (protocol 2, Q/E/C, epoch), users directory.
-- Chat: direct идемпотентно, group, saved, список с last/unread/pinned, история, send/reply/edit/delete tombstone, read, pins (max 20), `/sync`, `/snapshot`, WS hub (`hello`, `event`, ping/pong, 4401/4403).
-- Security: timing-equalized login, request id, security headers, JSON limits, no secrets in logs (кроме bootstrap token), IDOR-тесты чатов.
-- Тесты: `go test ./...`, `go test -race ./...`, `go vet ./...` — зелёные; WS/чат тесты.
-- Smoke: bootstrap → login → saved chat → direct → send → list → sync → pin; graceful shutdown.
+- Go 1.27, stdlib HTTP/HTTPS, SQLite `modernc.org/sqlite`, WAL, `synchronous=FULL`, миграции до v4.
+- Auth: Argon2id, login/refresh/logout/me, opaque access/refresh, ротация, must_change_password, отзыв сессий.
+- Bootstrap первого админа; admin users CRUD, reset-password, revoke-sessions, disable/enable, sessions, status, storage Q/E/C, audit.
+- TLS/CA: локальный CA + server cert, HTTPS и HTTP одновременно, fingerprint, `/server/ca`; TLS 1.2+.
+- Android pairing: `/auth/pairing/start|redeem`, одноразовый QR-токен TTL 10 мин.
+- Chat: direct/group/saved, сообщения/reply/edit/delete tombstone, read, pins (max 20), `/sync`, `/snapshot`, WS hub.
+- Files: chunk upload/resume/cancel/complete, SHA-256, attachment linking, Range download, ACL, saved refs, Q+E pressure cleanup, 00:00/catch-up cleanup, disk guard, manual cleanup, cleanup_runs.
+- Tasks: manager/admin create, auto-assignee validation, offline allowed, priority/deadline/urgent, status/cancel/reopen, task cards, task events, task attachments, visibility.
+- RDP: `/admin/users/{id}/support`, `rdp-audit`, `PATCH /me` opt-in; no passwords.
+- Tests: `go test ./...`, `go vet`, `go test -race` — зелёные; chat/WS/files/tasks/TLS/pairing/admin tests.
+- Smoke: TLS bootstrap → login → pairing → chat → file upload/download → task → RDP audit → cleanup.
 
-**Ограничения:** HTTP без TLS; нет rate limit/lockout; нет файлов/uploads/заданий/pairing/RDP API; нет scheduler Q+E; нет backup automation; WS-события хранятся без retention.
+**Ограничения:** нет rate limit/login lockout, нет mDNS, нет backup automation, нет ClamAV/превью, нет 00:00 UI scheduler уведомлений, events без retention.
 
 ### Protocol (`protocol/`)
 
-- `openapi.yaml` — OpenAPI 3.1, 53 paths/66 операций/98 схем, v2.
-- `asyncapi.yaml` — AsyncAPI 3.0, WSS, 18 событий.
-- 8 JSON-фикстур.
-- YAML синтаксис/refs проверены; стандартный линтер не запускался (нет зависимостей).
-- Server foundation синхронизирован: protocol 2, bootstrap без сессии, ServerSummary/ServerInfo, Q/E/C.
+- `openapi.yaml` OpenAPI 3.1, `asyncapi.yaml` AsyncAPI 3.0, fixtures.
+- Версия 2; ключевые endpoints auth/pairing/chats/files/tasks/admin/TLS.
+- Часть новых endpoint'ов (admin reset/status, RDP audit 204, task.reopened, leaf fingerprint) требует финальной сверки с YAML — отмечено в README/коде.
 
 ### Modern desktop (`desktop/`)
 
-- Qt 6.12 Widgets, C++17, qmake; собирается.
-- Логин (server URL/username/password), health, login, me, logout.
-- Реальные чаты: список pinned/unread/last, direct creation, история, composer, send, reply, read, pin/unpin, WS events, reconnect/backoff, SQLite WAL-кэш, outbox в памяти.
-- Трей, close-to-tray, autostart (Windows/Linux), single instance, QSettings.
-- Русский UI; Win7 не поддерживается.
-- Бинарник: `desktop/build/lanchat` (v0.2.0).
-- **Ограничения:** нет файлов, задач, RDP, QR, refresh/secure token store, snapshot recovery, шифрования кэша.
+- Qt 6.12 Widgets/C++17, qmake; собирается.
+- Реальные чаты + WS + SQLite-кэш + outbox; создание direct, ответы, read, pins.
+- Файлы: attach/drag&drop, SHA-256, chunk upload, прогресс/отмена, скачивание, вложения в ленте, «Избранное» с предупреждением (не protected).
+- Задания: контекстное меню, auto-assignee, форма normal/deadline/urgent, карточки, список/фильтры/статусы, уведомления.
+- RDP: admin support/audit + `mstsc`/`xfreeRDP`/`remmina`; пользовательский opt-in в настройках.
+- Админка: users CRUD/reset/disable/sessions, storage Q/E/C + usage + cleanup, audit/status; только admin.
+- Refresh-токен: DPAPI (Windows) / файл 0600 (Linux), refresh на 401/4401, TLS CA/fingerprint.
+- Трей, close-to-tray, autostart, single instance, русский UI; v0.2.0.
+
+**Ограничения:** нет snapshot recovery, шифрования SQLite-кэша, installer/AppImage, Windows-сборка/MSVC не проверялись, `libqrencode` runtime dependency.
 
 ### Legacy Win7 (`legacy-win7/`)
 
-- Qt 5.15 `.pro`, C++17, отдельный installer-план.
-- Логин, список чатов-заглушка, трей, autostart, single instance, TLS pinning через QSettings.
-- Собран против Qt 6.12 для проверки синтаксиса; реальная Qt5/Win7/MSVC2019 сборка не выполнялась.
-- **Ограничения:** feature-limited skeleton; нет WS/файлов/заданий/pins/QR/RDP.
+- Qt 5.15 `.pro`, C++17, отдельный installer-план; syntax-check против Qt 6.12.
+- Реальные чаты/WS, файлы upload/download, saved, tasks, pins, RDP-меню, refresh, TLS CA/pin.
+- Real-server smoke на Qt6: login/refresh/chat/files/tasks/WS/saved/RDP — PASS.
+- **Не проверено:** реальная Qt 5.15.19 + MSVC2019 + Win7 сборка/линковка, installer, balloon/autostart/DPI/AV.
 
 ### Android (`android/`)
 
-- Kotlin/Compose, minSdk 29, target 36, Gradle wrapper 8.11.1.
-- QR pairing screen (ZXing), fallback login, DataStore + AES-GCM token store, TLS pinning.
-- Room v1: chats/messages/sync_state/pins/outbox; snapshot + `/sync` + WS event merge; unread/read; outbox; direct chat creation; ChatList/ChatScreen; pinned.
-- FGS `specialUse`, boot receiver, WorkManager fallback, notification channels, WS reconnect.
-- Debug build + 25 unit tests (Room/merge/outbox) + lint — успешно; debug APK собран.
-- **Ограничения:** нет файлов/заданий/RDP/групп UI/поиска; refresh нет; реальные устройства/OEM/release signing не тестировались; Room не шифрован.
+- Kotlin/Compose, minSdk 29, target 36; QR pairing, fallback login, TLS pinning, FGS `specialUse`.
+- Room v3: chats/messages/tasks/pins/saved/outbox; snapshot + `/sync` + WS merge; unread/read, offline outbox.
+- Files: SAF attach/upload chunks/SHA-256/progress/cancel, download/share, saved warning, 507/503 errors.
+- Tasks: list/create (manager long-press/author auto), priority/date/status, overdue, task notifications, history.
+- Refresh-токен: single-flight, AES-GCM DataStore, 401/4401 handling, logout on 4403.
+- Debug build + **66 unit tests** + assembleDebug — успешно.
+- **Ограничения:** real devices/OEM/release signing/R8 не проверялись; Room не шифрован; нет RDP; групповое создание UI/поиск; нет instrumented/e2e.
 
-## 2. Ближайший порядок работ
+## 2. Ближайший порядок работ до production
 
-1. **TLS/CA + fingerprint + pairing API** на сервере; перевести desktop/legacy на HTTPS.
-2. **Файлы/Q+E/очистка**: upload chunks, refcounts, favorites unprotected, 00:00, force cleanup, disk guard, backup.
-3. **Задания/RDP**: auto-assignee, offline, три цвета, RDP launch + audit.
-4. **Refresh-токен + secure token store** desktop/Android; snapshot recovery.
-5. **Android release APK + GitHub/cloud**, проверка на устройствах/OEM.
-6. **Legacy Win7 Qt5/MSVC2019 build + installer**.
-7. **Security hardening**: rate limit/lockout, bootstrap TTL, TLS, backup/restore, IDOR tests, WS revoke.
+1. **Финальная сверка OpenAPI/AsyncAPI** с реализацией; добавить admin/TLS/CA/RDP/task.reopened.
+2. **Rate limit/lockout**, bootstrap TTL, WS revoke, audit retention.
+3. **Installer'ы**: NSIS Win10+, legacy Win7, AppImage; подпись; GitHub/cloud APK.
+4. **Win7 Qt5/MSVC2019 build** на реальной VM; legacy smoke.
+5. **Android release signing**, проверка на Android 10/13/15/16, OEM, FGS/Doze.
+6. **Backup/restore drill**, disk-full/power-loss, 10GB/Q+E нагрузка.
+7. **Security review**: IDOR, path traversal, TLS pinning, RDP, QR, rate limit.
+8. **Пилот 10–20 сотрудников**, затем раскатка.
 
-## 3. Как проверить сейчас
+## 3. Как проверить
 
 ```bash
 cd server
-LANCHAT_DATA_DIR=/tmp/lanchat-dev LANCHAT_HTTP_ADDR=127.0.0.1:8080 go run ./cmd/lanchat-server
+LANCHAT_DATA_DIR=/tmp/lanchat-dev LANCHAT_HTTP_ADDR=127.0.0.1:8080 LANCHAT_HTTPS_ADDR=127.0.0.1:8443 go run ./cmd/lanchat-server
+# bootstrap token в stdout; CA: /tmp/lanchat-dev/tls/ca.crt
 ```
 
 ```bash
 cd desktop
 qmake6 lanchat.pro && make -j2
 ./build/lanchat
+# https://127.0.0.1:8443, CA: /tmp/.../tls/ca.crt
 ```
 
-Android: `android/README.md`. Legacy: `legacy-win7/README.md` (Windows/MSVC2019).
+Android: `android/README.md` (debug APK). Legacy: `legacy-win7/README.md` (Windows/MSVC2019).
 
 ## 4. Важно
 
-Сервер сейчас **не production-ready**: HTTP без TLS, нет rate limit, нет файлов/заданий/RDP. Текстовый чат/WS уже работают, но в общую LAN без TLS выпускать нельзя. План v2 и ограничения — в `docs/11-v2-changes.md`, `docs/08-risks-and-pitfalls.md`.
+Это уже функциональный MVP, но **не production-ready**: нет rate limit, installer'ов, реальной Win7-сборки, проверки Android на устройствах, backup drill и security review. TLS/CA, чат, файлы, задания, RDP, админка, Android и legacy реализованы в коде; дальше — hardening, упаковка и пилот.

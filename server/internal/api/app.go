@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"time"
 
 	"lanchat/server/internal/chat"
 	"lanchat/server/internal/config"
 	"lanchat/server/internal/security"
+	"lanchat/server/internal/storage"
 	"lanchat/server/internal/store"
 )
 
@@ -20,6 +22,12 @@ type Options struct {
 	Config config.Config
 	Store  *store.Store
 	Logger *slog.Logger
+	// TLS describes the active HTTPS listener. Nil or Enabled=false disables
+	// pairing and the server info TLS block.
+	TLS *TLSInfo
+	// Storage overrides storage service defaults (clock, disk stats, limits).
+	// DB and DataDir are filled from Store/Config.
+	Storage storage.Options
 }
 
 // App owns the HTTP handler and the one-time bootstrap token state.
@@ -28,11 +36,15 @@ type App struct {
 	store  *store.Store
 	logger *slog.Logger
 
-	chats *chat.Service
-	hub   *wsHub
+	chats   *chat.Service
+	storage *storage.Service
+	hub     *wsHub
+	tls     *TLSInfo
 
 	bootstrapMu    sync.Mutex
 	bootstrapToken string
+
+	startedAt time.Time
 
 	dummyPasswordHash string
 	handler           http.Handler
@@ -55,12 +67,29 @@ func New(opts Options) (*App, error) {
 		return nil, fmt.Errorf("api: prepare password verifier: %w", err)
 	}
 
+	storageOpts := opts.Storage
+	storageOpts.DB = opts.Store.DB()
+	storageOpts.DataDir = opts.Config.DataDir
+	if storageOpts.Location == nil {
+		storageOpts.Location = opts.Config.Location
+	}
+	if storageOpts.Logger == nil {
+		storageOpts.Logger = logger
+	}
+	storageService, err := storage.New(storageOpts)
+	if err != nil {
+		return nil, fmt.Errorf("api: storage: %w", err)
+	}
+
 	app := &App{
 		cfg:               opts.Config,
 		store:             opts.Store,
 		logger:            logger,
 		chats:             chat.NewService(opts.Store.DB()),
+		storage:           storageService,
 		hub:               newWSHub(),
+		tls:               opts.TLS,
+		startedAt:         time.Now().UTC(),
 		dummyPasswordHash: dummyHash,
 	}
 	if err := app.store.SetTimezone(context.Background(), opts.Config.Timezone); err != nil {
@@ -73,6 +102,22 @@ func New(opts Options) (*App, error) {
 // Handler returns the root HTTP handler.
 func (a *App) Handler() http.Handler {
 	return a.handler
+}
+
+// Storage exposes the storage service to tests and background wiring.
+func (a *App) Storage() *storage.Service {
+	return a.storage
+}
+
+// StartBackground starts storage retention/expiry jobs. They stop when ctx is
+// cancelled (server graceful shutdown).
+func (a *App) StartBackground(ctx context.Context) {
+	a.storage.StartBackground(ctx)
+}
+
+// WaitBackground waits for storage background jobs to finish.
+func (a *App) WaitBackground(ctx context.Context) error {
+	return a.storage.WaitBackground(ctx)
 }
 
 // BootstrapState describes the one-time administrator bootstrap token.
@@ -117,14 +162,20 @@ func (a *App) buildHandler() http.Handler {
 	// Public endpoints.
 	mux.HandleFunc("GET /api/v1/health", a.handleHealth)
 	mux.HandleFunc("GET /api/v1/server/info", a.handleServerInfo)
+	mux.HandleFunc("GET /api/v1/server/ca", a.handleServerCA)
 	mux.HandleFunc("POST /api/v1/setup/bootstrap", a.handleBootstrap)
 	mux.HandleFunc("POST /api/v1/auth/login", a.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/refresh", a.handleRefresh)
 	mux.HandleFunc("POST /api/v1/auth/logout", a.handleLogout)
+	mux.HandleFunc("POST /api/v1/auth/pairing/redeem", a.handlePairingRedeem)
 
 	// Authenticated user endpoints.
 	mux.Handle("GET /api/v1/me", a.requireAuth(http.HandlerFunc(a.handleMe)))
+	mux.Handle("PATCH /api/v1/me", a.requireAuth(http.HandlerFunc(a.handleUpdateMe)))
 	mux.Handle("POST /api/v1/me/password", a.requireAuth(http.HandlerFunc(a.handleChangePassword)))
+	mux.Handle("GET /api/v1/me/sessions", a.requireAuth(http.HandlerFunc(a.handleListSessions)))
+	mux.Handle("DELETE /api/v1/me/sessions/{id}", a.requireAuth(http.HandlerFunc(a.handleRevokeSession)))
+	mux.Handle("POST /api/v1/auth/pairing/start", a.requireAuth(http.HandlerFunc(a.handlePairingStart)))
 	mux.Handle("GET /api/v1/users", a.requireAuth(http.HandlerFunc(a.handleUsers)))
 
 	// Chats, messages, read receipts, pins and realtime sync.
@@ -139,6 +190,30 @@ func (a *App) buildHandler() http.Handler {
 	mux.Handle("PATCH /api/v1/messages/{id}", a.requireAuth(http.HandlerFunc(a.handleUpdateMessage)))
 	mux.Handle("DELETE /api/v1/messages/{id}", a.requireAuth(http.HandlerFunc(a.handleDeleteMessage)))
 	mux.Handle("POST /api/v1/messages/{id}/read", a.requireAuth(http.HandlerFunc(a.handleReadMessage)))
+	mux.Handle("POST /api/v1/messages/{id}/save", a.requireAuth(http.HandlerFunc(a.handleSaveMessage)))
+	mux.Handle("GET /api/v1/saved", a.requireAuth(http.HandlerFunc(a.handleListSaved)))
+	mux.Handle("DELETE /api/v1/saved/{id}", a.requireAuth(http.HandlerFunc(a.handleDeleteSaved)))
+
+	// Tasks: creation is manager/admin; visibility also includes chat members.
+	mux.Handle("POST /api/v1/tasks", a.requireAuth(http.HandlerFunc(a.handleCreateTask)))
+	mux.Handle("GET /api/v1/tasks", a.requireAuth(http.HandlerFunc(a.handleListTasks)))
+	mux.Handle("GET /api/v1/tasks/{id}", a.requireAuth(http.HandlerFunc(a.handleGetTask)))
+	mux.Handle("PATCH /api/v1/tasks/{id}", a.requireAuth(http.HandlerFunc(a.handleUpdateTask)))
+	mux.Handle("POST /api/v1/tasks/{id}/status", a.requireAuth(http.HandlerFunc(a.handleTaskStatus)))
+	mux.Handle("POST /api/v1/tasks/{id}/cancel", a.requireAuth(http.HandlerFunc(a.handleCancelTask)))
+	mux.Handle("POST /api/v1/tasks/{id}/reopen", a.requireAuth(http.HandlerFunc(a.handleReopenTask)))
+
+	// Files: chunked uploads, downloads, thumbnails and saved-file refs.
+	mux.Handle("POST /api/v1/uploads", a.requireAuth(http.HandlerFunc(a.handleStartUpload)))
+	mux.Handle("PUT /api/v1/uploads/{id}", a.requireAuth(http.HandlerFunc(a.handleUploadChunk)))
+	mux.Handle("HEAD /api/v1/uploads/{id}", a.requireAuth(http.HandlerFunc(a.handleUploadProgress)))
+	mux.Handle("DELETE /api/v1/uploads/{id}", a.requireAuth(http.HandlerFunc(a.handleCancelUpload)))
+	mux.Handle("POST /api/v1/uploads/{id}/complete", a.requireAuth(http.HandlerFunc(a.handleCompleteUpload)))
+	mux.Handle("GET /api/v1/files/{id}", a.requireAuth(http.HandlerFunc(a.handleDownloadFile)))
+	mux.Handle("HEAD /api/v1/files/{id}", a.requireAuth(http.HandlerFunc(a.handleDownloadFile)))
+	mux.Handle("GET /api/v1/files/{id}/thumbnail", a.requireAuth(http.HandlerFunc(a.handleFileThumbnail)))
+	mux.Handle("POST /api/v1/files/{id}/save", a.requireAuth(http.HandlerFunc(a.handleSaveFile)))
+
 	mux.Handle("GET /api/v1/sync", a.requireAuth(http.HandlerFunc(a.handleSync)))
 	mux.Handle("GET /api/v1/snapshot", a.requireAuth(http.HandlerFunc(a.handleSnapshot)))
 	mux.Handle("GET /api/v1/ws", a.requireAuth(http.HandlerFunc(a.handleWS)))
@@ -147,9 +222,19 @@ func (a *App) buildHandler() http.Handler {
 	mux.Handle("GET /api/v1/admin/users", a.requireAdmin(http.HandlerFunc(a.handleAdminListUsers)))
 	mux.Handle("POST /api/v1/admin/users", a.requireAdmin(http.HandlerFunc(a.handleAdminCreateUser)))
 	mux.Handle("PATCH /api/v1/admin/users/{id}", a.requireAdmin(http.HandlerFunc(a.handleAdminPatchUser)))
+	mux.Handle("POST /api/v1/admin/users/{id}/reset-password", a.requireAdmin(http.HandlerFunc(a.handleAdminResetPassword)))
+	mux.Handle("POST /api/v1/admin/users/{id}/revoke-sessions", a.requireAdmin(http.HandlerFunc(a.handleAdminRevokeSessions)))
+	mux.Handle("POST /api/v1/admin/users/{id}/disable", a.requireAdmin(http.HandlerFunc(a.handleAdminDisableUser)))
+	mux.Handle("POST /api/v1/admin/users/{id}/enable", a.requireAdmin(http.HandlerFunc(a.handleAdminEnableUser)))
+	mux.Handle("GET /api/v1/admin/users/{id}/sessions", a.requireAdmin(http.HandlerFunc(a.handleAdminListUserSessions)))
+	mux.Handle("DELETE /api/v1/admin/users/{id}/sessions/{sessionId}", a.requireAdmin(http.HandlerFunc(a.handleAdminRevokeUserSession)))
+	mux.Handle("GET /api/v1/admin/status", a.requireAdmin(http.HandlerFunc(a.handleAdminStatus)))
+	mux.Handle("GET /api/v1/admin/users/{id}/support", a.requireAdmin(http.HandlerFunc(a.handleAdminSupport)))
+	mux.Handle("POST /api/v1/admin/users/{id}/rdp-audit", a.requireAdmin(http.HandlerFunc(a.handleAdminRDPAudit)))
 	mux.Handle("GET /api/v1/admin/storage", a.requireAdmin(http.HandlerFunc(a.handleAdminGetStorage)))
 	mux.Handle("PUT /api/v1/admin/storage", a.requireAdmin(http.HandlerFunc(a.handleAdminPutStorage)))
 	mux.Handle("GET /api/v1/admin/storage/usage", a.requireAdmin(http.HandlerFunc(a.handleAdminStorageUsage)))
+	mux.Handle("POST /api/v1/admin/storage/cleanup", a.requireAdmin(http.HandlerFunc(a.handleAdminStorageCleanup)))
 	mux.Handle("GET /api/v1/admin/audit", a.requireAdmin(http.HandlerFunc(a.handleAdminAudit)))
 
 	var handler http.Handler = mux

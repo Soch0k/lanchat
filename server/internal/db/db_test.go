@@ -19,16 +19,16 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if version != 2 {
-		t.Fatalf("schema version = %d, want 2", version)
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
 	}
 	// Re-running migrations must be a no-op.
 	again, err := Migrate(context.Background(), database)
 	if err != nil {
 		t.Fatalf("Migrate again: %v", err)
 	}
-	if again != 2 {
-		t.Fatalf("second schema version = %d, want 2", again)
+	if again != 4 {
+		t.Fatalf("second schema version = %d, want 4", again)
 	}
 
 	requiredTables := []string{
@@ -84,6 +84,21 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 	}
 	if !tableColumns(t, database, "messages")["deleted_by"] {
 		t.Error("messages missing deleted_by column")
+	}
+	// File lifecycle migration (v3).
+	if !tableColumns(t, database, "upload_sessions")["attachment_id"] {
+		t.Error("upload_sessions missing attachment_id column")
+	}
+	// Task/RDP migration (v4).
+	for _, column := range []string{"task_id"} {
+		if !tableColumns(t, database, "messages")[column] {
+			t.Errorf("messages missing column %q", column)
+		}
+	}
+	for _, column := range []string{"cancelled_at", "idempotency_key", "last_event_seq", "create_event_seq"} {
+		if !tableColumns(t, database, "tasks")[column] {
+			t.Errorf("tasks missing column %q", column)
+		}
 	}
 	// "Saved" must not be protected from cleanup.
 	if tableColumns(t, database, "saved_items")["protected"] {

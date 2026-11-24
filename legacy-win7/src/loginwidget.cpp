@@ -230,6 +230,12 @@ void LoginWidget::showError(const QString &message)
     }
 }
 
+void LoginWidget::showInfo(const QString &message)
+{
+    setBusy(false);
+    setStatus(message, false);
+}
+
 void LoginWidget::resetForm()
 {
     setBusy(false);

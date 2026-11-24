@@ -209,6 +209,7 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	oldStatus := target.Status
+	oldRDPHost, oldRDPPort, oldRDPEnabled := target.RDPHost, target.RDPPort, target.RDPEnabled
 
 	fields := map[string]string{}
 	var changed []string
@@ -281,7 +282,11 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		changed = append(changed, "notes")
 	}
 	if req.RDPHost != nil {
-		target.RDPHost = strings.TrimSpace(*req.RDPHost)
+		value := strings.TrimSpace(*req.RDPHost)
+		if fieldErr := validateRDPHostField(value); fieldErr != "" {
+			fields["rdp_host"] = fieldErr
+		}
+		target.RDPHost = value
 		changed = append(changed, "rdp_host")
 	}
 	if req.RDPPort != nil {
@@ -296,7 +301,11 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 		changed = append(changed, "rdp_enabled")
 	}
 	if req.Hostname != nil {
-		target.Hostname = strings.TrimSpace(*req.Hostname)
+		value := strings.TrimSpace(*req.Hostname)
+		if fieldErr := validateHostnameField(value); fieldErr != "" {
+			fields["hostname"] = fieldErr
+		}
+		target.Hostname = value
 		changed = append(changed, "hostname")
 	}
 
@@ -333,6 +342,18 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 	if req.RDPEnabled != nil {
 		auditDetails["rdp_enabled"] = target.RDPEnabled
 	}
+	if req.RDPHost != nil || req.RDPPort != nil || req.RDPEnabled != nil {
+		auditDetails["rdp_host"] = target.RDPHost
+		auditDetails["rdp_port"] = target.RDPPort
+		auditDetails["rdp"] = map[string]any{
+			"old": map[string]any{
+				"host": oldRDPHost, "port": oldRDPPort, "enabled": oldRDPEnabled,
+			},
+			"new": map[string]any{
+				"host": target.RDPHost, "port": target.RDPPort, "enabled": target.RDPEnabled,
+			},
+		}
+	}
 	audit := a.auditEntry(r, actor.ID, "admin.user_updated", "user", target.ID, auditDetails)
 	if err := a.store.SaveUserAdmin(r.Context(), target, revokeSessions, audit); err != nil {
 		switch {
@@ -349,6 +370,203 @@ func (a *App) handleAdminPatchUser(w http.ResponseWriter, r *http.Request) {
 
 	a.logger.Info("admin updated user",
 		"actor_id", actor.ID, "user_id", target.ID, "fields", strings.Join(changed, ","),
+		"request_id", requestIDFrom(r.Context()),
+	)
+	a.writeJSON(w, r, http.StatusOK, map[string]any{"user": makeAdminUserView(target)})
+}
+
+type adminResetPasswordRequest struct {
+	TemporaryPassword string `json:"temporary_password"`
+	Generate          bool   `json:"generate"`
+}
+
+// handleAdminResetPassword issues a new temporary password, forces a change at
+// the next login, revokes every existing session and records an audit entry
+// without the plaintext password.
+func (a *App) handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {
+	actor, ok := userFrom(r.Context())
+	if !ok {
+		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Требуется авторизация", nil)
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	target, err := a.store.GetUserByID(r.Context(), targetID)
+	if errors.Is(err, store.ErrNotFound) {
+		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	if target.ID == actor.ID {
+		a.writeError(w, r, http.StatusConflict, "CONFLICT",
+			"Нельзя сбросить собственный пароль через админский endpoint; используйте смену пароля в профиле", nil)
+		return
+	}
+
+	var req adminResetPasswordRequest
+	if apiErr := decodeOptionalJSON(w, r, &req); apiErr != nil {
+		a.fail(w, r, apiErr)
+		return
+	}
+	temporaryPassword := req.TemporaryPassword
+	generated := false
+	if req.Generate || temporaryPassword == "" {
+		value, err := security.RandomPassword(16)
+		if err != nil {
+			a.internalError(w, r, err)
+			return
+		}
+		temporaryPassword = value
+		generated = true
+	}
+	if err := security.ValidatePassword(temporaryPassword); err != nil {
+		a.fail(w, r, validationError(map[string]string{"temporary_password": err.Error()}))
+		return
+	}
+
+	passwordHash, err := security.HashPassword(temporaryPassword)
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	audit := a.auditEntry(r, actor.ID, "admin.password_reset", "user", target.ID, map[string]any{
+		"username":             target.Username,
+		"generated":            generated,
+		"must_change_password": true,
+		"sessions_revoked":     true,
+	})
+	if err := a.store.ResetUserPassword(r.Context(), target.ID, passwordHash, audit); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+			return
+		}
+		a.internalError(w, r, err)
+		return
+	}
+	updated, err := a.store.GetUserByID(r.Context(), target.ID)
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+
+	a.logger.Info("admin reset user password",
+		"actor_id", actor.ID, "user_id", target.ID, "generated", generated,
+		"request_id", requestIDFrom(r.Context()),
+	)
+	a.writeJSON(w, r, http.StatusOK, map[string]any{
+		"temporary_password":   temporaryPassword,
+		"must_change_password": true,
+		"user":                 makeAdminUserView(updated),
+	})
+}
+
+// handleAdminRevokeSessions revokes all active sessions of a user. It is
+// idempotent: a user without active sessions still yields 204.
+func (a *App) handleAdminRevokeSessions(w http.ResponseWriter, r *http.Request) {
+	actor, ok := userFrom(r.Context())
+	if !ok {
+		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Требуется авторизация", nil)
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	target, err := a.store.GetUserByID(r.Context(), targetID)
+	if errors.Is(err, store.ErrNotFound) {
+		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+
+	audit := a.auditEntry(r, actor.ID, "admin.sessions_revoked", "user", target.ID, map[string]any{
+		"username": target.Username,
+	})
+	revoked, err := a.store.RevokeAllUserSessions(r.Context(), target.ID, "admin_revoked", audit)
+	if errors.Is(err, store.ErrNotFound) {
+		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+
+	a.logger.Info("admin revoked user sessions",
+		"actor_id", actor.ID, "user_id", target.ID, "revoked", revoked,
+		"request_id", requestIDFrom(r.Context()),
+	)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleAdminDisableUser is the semantic form of PATCH status=disabled. It
+// always revokes active sessions and is idempotent.
+func (a *App) handleAdminDisableUser(w http.ResponseWriter, r *http.Request) {
+	a.setAdminUserStatus(w, r, "disabled")
+}
+
+// handleAdminEnableUser is the semantic form of PATCH status=active.
+func (a *App) handleAdminEnableUser(w http.ResponseWriter, r *http.Request) {
+	a.setAdminUserStatus(w, r, "active")
+}
+
+func (a *App) setAdminUserStatus(w http.ResponseWriter, r *http.Request, status string) {
+	actor, ok := userFrom(r.Context())
+	if !ok {
+		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Требуется авторизация", nil)
+		return
+	}
+	if status != "active" && status != "disabled" {
+		a.internalError(w, r, errors.New("invalid admin status transition"))
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	target, err := a.store.GetUserByID(r.Context(), targetID)
+	if errors.Is(err, store.ErrNotFound) {
+		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	if status == "disabled" && target.ID == actor.ID {
+		a.writeError(w, r, http.StatusConflict, "CONFLICT",
+			"Нельзя отключить собственную учётную запись", nil)
+		return
+	}
+
+	oldStatus := target.Status
+	target.Status = status
+	target.UpdatedAt = store.Now()
+	action := "admin.user_enabled"
+	revokeSessions := false
+	if status == "disabled" {
+		action = "admin.user_disabled"
+		revokeSessions = true
+	}
+	audit := a.auditEntry(r, actor.ID, action, "user", target.ID, map[string]any{
+		"username":   target.Username,
+		"old_status": oldStatus,
+		"new_status": status,
+	})
+	if err := a.store.SaveUserAdmin(r.Context(), target, revokeSessions, audit); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		case errors.Is(err, store.ErrLastAdmin):
+			a.writeError(w, r, http.StatusConflict, "CONFLICT",
+				"Нельзя отключить последнего активного администратора", nil)
+		default:
+			a.internalError(w, r, err)
+		}
+		return
+	}
+
+	a.logger.Info("admin changed user status",
+		"actor_id", actor.ID, "user_id", target.ID, "status", status,
 		"request_id", requestIDFrom(r.Context()),
 	)
 	a.writeJSON(w, r, http.StatusOK, map[string]any{"user": makeAdminUserView(target)})

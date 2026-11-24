@@ -211,6 +211,48 @@ func (s *Store) SaveUserAdmin(ctx context.Context, user User, revokeSessions boo
 	return nil
 }
 
+// UpdateRDPProfile updates the user-owned RDP opt-in fields and hostname. It is
+// used by PATCH /me; role/status and administrative fields stay untouched.
+func (s *Store) UpdateRDPProfile(
+	ctx context.Context,
+	userID string,
+	rdpHost, hostname string,
+	rdpPort int,
+	rdpEnabled bool,
+	audit AuditEntry,
+) (User, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, fmt.Errorf("begin update rdp profile: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := Now()
+	result, err := tx.ExecContext(ctx, `
+		UPDATE users SET rdp_host = ?, rdp_port = ?, rdp_enabled = ?,
+			hostname = ?, updated_at = ?
+		WHERE id = ?`,
+		rdpHost, rdpPort, boolInt(rdpEnabled), hostname, now, userID,
+	)
+	if err != nil {
+		return User{}, fmt.Errorf("update rdp profile: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return User{}, fmt.Errorf("rdp profile rows: %w", err)
+	}
+	if affected == 0 {
+		return User{}, ErrNotFound
+	}
+	if err := insertAudit(ctx, tx, audit); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return User{}, fmt.Errorf("commit rdp profile: %w", err)
+	}
+	return s.GetUserByID(ctx, userID)
+}
+
 // UpdatePassword stores a new password hash, clears must_change_password and
 // revokes all sessions except keepSessionID.
 func (s *Store) UpdatePassword(ctx context.Context, userID, passwordHash, keepSessionID string, audit AuditEntry) error {
@@ -253,6 +295,54 @@ func (s *Store) UpdatePassword(ctx context.Context, userID, passwordHash, keepSe
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit update password: %w", err)
+	}
+	return nil
+}
+
+// ResetUserPassword stores an administrator-issued temporary password. It sets
+// must_change_password, records password_changed_at, revokes every session of
+// the user (including the current one) and writes the audit entry in the same
+// transaction. The plaintext password is never stored.
+func (s *Store) ResetUserPassword(ctx context.Context, userID, passwordHash string, audit AuditEntry) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin reset password: %w", err)
+	}
+	defer tx.Rollback()
+
+	now := Now()
+	result, err := tx.ExecContext(ctx, `
+		UPDATE users
+		SET password_hash = ?, must_change_password = 1,
+		    password_changed_at = ?, updated_at = ?
+		WHERE id = ?`,
+		passwordHash, now, now, userID,
+	)
+	if err != nil {
+		return fmt.Errorf("reset password: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("reset password rows affected: %w", err)
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET revoked_at = ?, revoked_reason = 'password_reset'
+		WHERE user_id = ? AND revoked_at IS NULL`,
+		now, userID,
+	); err != nil {
+		return fmt.Errorf("revoke sessions after password reset: %w", err)
+	}
+
+	if err := insertAudit(ctx, tx, audit); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit reset password: %w", err)
 	}
 	return nil
 }

@@ -2,10 +2,10 @@
   "pairing_start": {
     "pairing_id": "018f4e2a-7c31-7000-8000-000000000601",
     "pairing_token": "pair_7Kx2mQ9vT4rL8sN1",
-    "expires_at": "2026-11-23T09:35:00Z",
-    "qr_payload": "lanchat://192.168.1.10:8443?fp=sha256%3A9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c&pair=pair_7Kx2mQ9vT4rL8sN1&v=2",
+    "expires_at": "2026-11-23T09:41:00.000000Z",
+    "qr_payload": "lanchat://192.168.1.10:8443?fp=9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c&pair=pair_7Kx2mQ9vT4rL8sN1&v=2&uid=018f4e2a-7c31-7000-8000-000000000003",
     "user_id": "018f4e2a-7c31-7000-8000-000000000003",
-    "server_fingerprint": "sha256:9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c"
+    "server_fingerprint": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c"
   },
   "pairing_redeem": {
     "user": {
@@ -13,26 +13,25 @@
       "username": "sidorova",
       "full_name": "Сидорова Анна Петровна",
       "position": "Бухгалтер",
+      "workplace": "Офис, 3 этаж",
+      "department": "Бухгалтерия",
       "role": "employee",
       "status": "active",
-      "avatar_attachment_id": null,
-      "last_seen_at": "2026-11-23T09:31:00Z",
-      "workplace": {
-        "id": "018f4e2a-7c31-7000-8000-000000000201",
-        "name": "Офис, 3 этаж"
-      },
-      "department": {
-        "id": "018f4e2a-7c31-7000-8000-000000000301",
-        "name": "Отдел разработки"
-      },
       "manager_id": "018f4e2a-7c31-7000-8000-000000000002",
-      "email": "sidorova@example.local",
       "phone": "+7 900 000-00-03",
-      "created_at": "2026-10-01T08:05:00Z",
-      "updated_at": "2026-11-20T14:30:00Z"
+      "email": "sidorova@example.local",
+      "rdp_host": "",
+      "rdp_port": 3389,
+      "rdp_enabled": false,
+      "hostname": "DESKTOP-SIDOROVA",
+      "must_change_password": false,
+      "last_login_at": "2026-11-23T09:31:00.000000Z",
+      "last_seen_at": "2026-11-23T09:31:00.000000Z",
+      "created_at": "2026-10-01T08:05:00.000000Z",
+      "updated_at": "2026-11-20T14:30:00.000000Z"
     },
-    "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6ImxhbmdjaGF0In0.pairing.v2.demo",
-    "refresh_token": "rt_018f4e2a7c3170008000000000000511",
+    "access_token": "lanchat_access_pairing_demo_opaque_v2",
+    "refresh_token": "lanchat_refresh_pairing_demo_opaque_v2",
     "token_type": "Bearer",
     "access_expires_in": 900,
     "refresh_expires_in": 2592000,
@@ -41,23 +40,16 @@
       "name": "Office LanChat",
       "version": "2.0.0",
       "protocol": 2,
-      "min_protocol": 2,
+      "server_epoch": "4f2c9a1e7b3d",
       "epoch": "4f2c9a1e7b3d",
-      "fingerprint": "sha256:9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c",
-      "timezone": "Europe/Moscow",
-      "base_url": "https://192.168.1.10:8443/api/v1",
-      "ws_url": "wss://192.168.1.10:8443/api/v1/ws",
-      "features": {
-        "pairing": true,
-        "rdp": true,
-        "chat_pins": true,
-        "daily_extra_quota": true,
-        "saved_forwarding": true,
-        "tasks": true,
-        "presence": true,
-        "typing": true
+      "tls": {
+        "enabled": true,
+        "fingerprint_sha256": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c",
+        "https_port": 8443,
+        "ca_url": "https://192.168.1.10:8443/api/v1/server/ca"
       },
-      "server_time": "2026-11-23T09:31:00Z"
+      "fingerprint": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c",
+      "tls_fingerprint": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c"
     },
     "device_id": "018f4e2a-7c31-7000-8000-000000000502",
     "session": {
@@ -69,9 +61,9 @@
       "app_version": "2.0.0",
       "ip_address": "192.168.1.77",
       "hostname": null,
-      "created_at": "2026-11-23T09:31:00Z",
-      "last_seen_at": "2026-11-23T09:31:00Z",
-      "expires_at": "2026-12-23T09:31:00Z",
+      "created_at": "2026-11-23T09:31:00.000000Z",
+      "last_seen_at": "2026-11-23T09:31:00.000000Z",
+      "expires_at": "2026-12-23T09:31:00.000000Z",
       "revoked_at": null,
       "revoked_reason": null,
       "current": true

@@ -16,8 +16,8 @@ import com.lanchat.android.R
 import com.lanchat.android.data.ApiClient
 import com.lanchat.android.data.ChatRepository
 import com.lanchat.android.data.EventTypes
-import com.lanchat.android.data.PairingStore
 import com.lanchat.android.data.ProtocolJson
+import com.lanchat.android.data.SessionManager
 import com.lanchat.android.data.StoredSession
 import com.lanchat.android.data.nullableString
 import com.lanchat.android.net.LanNetwork
@@ -55,12 +55,12 @@ import kotlin.math.max
 class ChatService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val store by lazy { PairingStore(applicationContext) }
+    private val sessions by lazy { SessionManager.get(applicationContext) }
     private val repository by lazy { ChatRepository(applicationContext) }
     private val syncEngine by lazy { SyncEngine(applicationContext, repository) }
     private var loopJob: Job? = null
     private var webSocket: WebSocket? = null
-    private var authFailed = false
+    private var sessionRejected = false
     @Volatile
     private var lastNotifiedSeq = 0L
 
@@ -100,18 +100,20 @@ class ChatService : Service() {
 
     private fun startLoop() {
         if (loopJob?.isActive == true) return
-        authFailed = false
+        sessionRejected = false
 
         loopJob = scope.launch {
             var attempt = 0
+            var lastConnectedToken: String? = null
             while (isActive) {
-                val stored = store.currentSession()
+                val stored = sessions.current() ?: sessions.load()
                 if (stored == null) {
                     updateServiceNotification(getString(R.string.service_session_expired))
                     delay(2_000)
                     stopEverything()
                     break
                 }
+                lastConnectedToken = stored.session.accessToken
 
                 if (!LanNetwork.isAvailable(this@ChatService)) {
                     updateServiceNotification(getString(R.string.service_waiting_wifi))
@@ -123,8 +125,36 @@ class ChatService : Service() {
                     updateServiceNotification(getString(R.string.service_connecting))
                     connectOnce(stored)
                     attempt = 0
-                } catch (e: SessionExpiredException) {
-                    authFailed = true
+                } catch (e: AccessTokenExpiredException) {
+                    // 4401: access-токен истёк. Refresh и сразу reconnect.
+                    // Если сеть/сервер временно недоступны — токены НЕ чистим.
+                    val refreshed = try {
+                        sessions.refreshNow()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Refresh при 4401 не удался: ${e.message}")
+                        null
+                    }
+                    if (refreshed == null && sessions.currentSession() == null) {
+                        sessionRejected = true
+                        break
+                    }
+                    if (refreshed == null) {
+                        val current = sessions.currentSession()
+                        if (current == null || current.refreshToken.isNullOrBlank()) {
+                            // Refresh-токена нет/сессия уже очищена — нужен вход.
+                            sessionRejected = true
+                            break
+                        }
+                    } else {
+                        // Новый access-токен: reconnect без backoff.
+                        attempt = 0
+                        continue
+                    }
+                } catch (e: SessionRevokedException) {
+                    // 4403: сессия отозвана/пользователь отключён — logout.
+                    sessionRejected = true
                     break
                 } catch (e: CancellationException) {
                     throw e
@@ -132,7 +162,7 @@ class ChatService : Service() {
                     Log.w(TAG, "WebSocket error: ${e.message}")
                 }
 
-                if (authFailed) break
+                if (sessionRejected) break
 
                 attempt += 1
                 updateServiceNotification(getString(R.string.service_reconnecting))
@@ -140,18 +170,22 @@ class ChatService : Service() {
                 delay(seconds * 1000L)
             }
 
-            if (authFailed) {
-                // Refresh-токен в этой версии не реализован: сессию, которую сервер
-                // уже отозвал, хранить бессмысленно. Пользователь войдёт заново.
-                try {
-                    store.clearSession()
+            if (sessionRejected) {
+                // 4403 или отказ refresh: сессию хранить бессмысленно. Старый
+                // сервис не должен стирать новый вход — сверяем access-токен.
+                val cleared = try {
+                    sessions.logoutLocal(lastConnectedToken)
                 } catch (e: Exception) {
                     Log.w(TAG, "Не удалось очистить отозванную сессию", e)
+                    true
                 }
-                ChatSyncWorker.cancel(this@ChatService)
-                notifySessionExpired()
-                updateServiceNotification(getString(R.string.service_session_expired))
-                delay(1_000)
+                if (cleared || sessions.currentSession() == null) {
+                    sessions.notifySessionExpired()
+                    ChatSyncWorker.cancel(this@ChatService)
+                    notifySessionExpired()
+                    updateServiceNotification(getString(R.string.service_session_expired))
+                    delay(1_000)
+                }
                 stopEverything()
             }
         }
@@ -159,13 +193,14 @@ class ChatService : Service() {
 
     /**
      * Одно WS-подключение. Возвращается при закрытии/ошибке; reconnect делает
-     * внешний цикл. Бросает [SessionExpiredException] только при 4401/4403.
+     * внешний цикл. 4401 → AccessTokenExpiredException (refresh), 4403 →
+     * SessionRevokedException (logout).
      */
     private suspend fun connectOnce(stored: StoredSession) = coroutineScope {
         val userId = stored.session.userId
         lastNotifiedSeq = max(lastNotifiedSeq, syncEngine.currentLastSeq())
         val events = Channel<WsEvent>(Channel.UNLIMITED)
-        val api = ApiClient(stored.server, stored.session.accessToken)
+        val api = ApiClient(stored.server, sessions = sessions)
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 events.trySend(WsEvent.Open)
@@ -187,7 +222,7 @@ class ChatService : Service() {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                events.trySend(WsEvent.Failure(t))
+                events.trySend(WsEvent.Failure(t, response?.code))
             }
         }
 
@@ -221,13 +256,20 @@ class ChatService : Service() {
                     }
 
                     is WsEvent.Closed -> {
-                        if (event.code == WS_CLOSE_UNAUTHORIZED || event.code == WS_CLOSE_FORBIDDEN) {
-                            throw SessionExpiredException()
+                        when (event.code) {
+                            WS_CLOSE_UNAUTHORIZED -> throw AccessTokenExpiredException()
+                            WS_CLOSE_FORBIDDEN -> throw SessionRevokedException()
+                            else -> break
                         }
-                        break
                     }
 
                     is WsEvent.Failure -> {
+                        if (event.responseCode == 401) {
+                            throw AccessTokenExpiredException()
+                        }
+                        if (event.responseCode == 403) {
+                            throw SessionRevokedException()
+                        }
                         if (isActive) throw event.cause
                     }
                 }
@@ -293,14 +335,18 @@ class ChatService : Service() {
                 if (result.applied) {
                     when (event.type) {
                         EventTypes.MESSAGE_CREATED -> notifyIncomingMessage(event, userId)
-                        EventTypes.TASK_CREATED -> notify(
-                            channelId = NotificationChannels.TASKS,
-                            notificationId = TASK_NOTIFICATION_ID,
-                            title = getString(R.string.new_task_title),
-                            text = getString(R.string.new_task_text),
-                            category = NotificationCompat.CATEGORY_REMINDER,
-                            priority = NotificationCompat.PRIORITY_HIGH,
+                        EventTypes.TASK_CREATED -> notifyTaskCreated(event, userId)
+                        EventTypes.TASK_STATUS_CHANGED -> notifyTaskStatus(
+                            event,
+                            userId,
+                            reopened = false,
                         )
+                        EventTypes.TASK_REOPENED -> notifyTaskStatus(
+                            event,
+                            userId,
+                            reopened = true,
+                        )
+                        EventTypes.TASK_CANCELLED -> notifyTaskCancelled(event, userId)
                     }
                     lastNotifiedSeq = max(lastNotifiedSeq, event.seq)
                 }
@@ -338,6 +384,71 @@ class ChatService : Service() {
             text = getString(R.string.new_message_text),
             category = NotificationCompat.CATEGORY_MESSAGE,
             priority = NotificationCompat.PRIORITY_DEFAULT,
+        )
+    }
+
+    /**
+     * task.created: уведомляем только исполнителя. Создатель в этом же
+     * приложении не получает «подтверждение» — это был его собственный вызов.
+     * Остальные участники чата видят карточку, но не получают трей-спам.
+     */
+    private fun notifyTaskCreated(event: com.lanchat.android.data.SyncEvent, userId: String) {
+        val taskJson = event.data.optJSONObject("task") ?: return
+        val task = com.lanchat.android.data.ProtocolJson.parseEventTask(taskJson)
+        if (task.assigneeId != userId) return
+        if (task.creatorId == userId) return
+        val title = if (task.priority == com.lanchat.android.data.TaskPriority.URGENT) {
+            getString(R.string.task_notification_urgent)
+        } else {
+            getString(R.string.task_notification_assigned)
+        }
+        notifyTask(title)
+    }
+
+    /** Статус/переоткрытие: уведомляем создателя и исполнителя, кроме автора действия. */
+    private suspend fun notifyTaskStatus(
+        event: com.lanchat.android.data.SyncEvent,
+        userId: String,
+        reopened: Boolean,
+    ) {
+        val taskId = event.data.optString("task_id")
+        if (taskId.isBlank()) return
+        val actor = event.data.optString("actor_id")
+        if (actor == userId) return
+        val task = repository.task(taskId) ?: return
+        if (task.creatorId != userId && task.assigneeId != userId) return
+        notifyTask(
+            getString(
+                if (reopened) {
+                    R.string.task_notification_reopened
+                } else {
+                    R.string.task_notification_status
+                },
+            ),
+        )
+    }
+
+    private suspend fun notifyTaskCancelled(
+        event: com.lanchat.android.data.SyncEvent,
+        userId: String,
+    ) {
+        val taskId = event.data.optString("task_id")
+        if (taskId.isBlank()) return
+        val actor = event.data.optString("actor_id")
+        if (actor == userId) return
+        val task = repository.task(taskId) ?: return
+        if (task.creatorId != userId && task.assigneeId != userId) return
+        notifyTask(getString(R.string.task_notification_cancelled))
+    }
+
+    private fun notifyTask(title: String) {
+        notify(
+            channelId = NotificationChannels.TASKS,
+            notificationId = TASK_NOTIFICATION_ID,
+            title = title,
+            text = getString(R.string.task_notification_open),
+            category = NotificationCompat.CATEGORY_REMINDER,
+            priority = NotificationCompat.PRIORITY_HIGH,
         )
     }
 
@@ -464,10 +575,14 @@ class ChatService : Service() {
         data object Open : WsEvent
         data class Message(val text: String) : WsEvent
         data class Closed(val code: Int) : WsEvent
-        data class Failure(val cause: Throwable) : WsEvent
+        data class Failure(val cause: Throwable, val responseCode: Int? = null) : WsEvent
     }
 
-    private class SessionExpiredException : Exception()
+    /** WS 4401: access истёк, нужен refresh. */
+    private class AccessTokenExpiredException : Exception()
+
+    /** WS 4403: сессия отозвана/пользователь отключён. */
+    private class SessionRevokedException : Exception()
 
     companion object {
         const val ACTION_START = "com.lanchat.android.action.START"

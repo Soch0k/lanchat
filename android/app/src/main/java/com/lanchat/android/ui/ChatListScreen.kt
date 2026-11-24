@@ -53,8 +53,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.lanchat.android.AppUiState
 import com.lanchat.android.BuildConfig
+import com.lanchat.android.MainTab
 import com.lanchat.android.R
+import com.lanchat.android.data.TaskStatus
 import com.lanchat.android.data.db.ChatListRow
+import com.lanchat.android.data.db.TaskEntity
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -71,9 +74,19 @@ fun ChatListScreen(
     onShowNewChat: () -> Unit,
     onDismissNewChat: () -> Unit,
     onSelectNewChatUser: (String) -> Unit,
+    onShowSaved: () -> Unit,
+    onShowTasks: () -> Unit,
+    onCreateTaskForUser: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
     var actionChat by remember { mutableStateOf<ChatListRow?>(null) }
+    val canCreateTask = com.lanchat.android.data.TaskPermissions.canCreate(
+        state.session?.role.orEmpty(),
+    )
+    val myUserId = state.session?.userId.orEmpty()
+    val newTasksCount = state.tasks.count {
+        it.assigneeId == myUserId && it.status == TaskStatus.NEW
+    }
     val openNotificationSettings: () -> Unit = {
         val appContext = context.applicationContext
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -129,10 +142,21 @@ fun ChatListScreen(
                     IconButton(onClick = onShowNewChat) {
                         Icon(Icons.Default.Add, contentDescription = stringResource(R.string.chats_new_direct))
                     }
+                    IconButton(onClick = onShowSaved) {
+                        Icon(Icons.Default.Star, contentDescription = stringResource(R.string.saved_title))
+                    }
                     IconButton(onClick = onLogout) {
                         Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = stringResource(R.string.chats_logout))
                     }
                 },
+            )
+        },
+        bottomBar = {
+            MainNavigationBar(
+                selected = MainTab.Chats,
+                newTasksCount = newTasksCount,
+                onSelectChats = {},
+                onSelectTasks = onShowTasks,
             )
         },
     ) { innerPadding ->
@@ -155,6 +179,14 @@ fun ChatListScreen(
 
             state.syncError?.let { error ->
                 item { ErrorBanner(error) }
+            }
+
+            state.taskActionError?.let { error ->
+                item { ErrorBanner(error) }
+            }
+
+            state.statusMessage?.let { message ->
+                item { InfoBanner(message) }
             }
 
             if (state.session?.mustChangePassword == true) {
@@ -242,6 +274,7 @@ fun ChatListScreen(
                     ChatRow(
                         row = row,
                         myUserId = state.session?.userId.orEmpty(),
+                        tasks = state.tasks,
                         onClick = { onOpenChat(row.chat.id) },
                         onLongClick = { actionChat = row },
                         onPinClick = { onTogglePin(row.chat.id) },
@@ -313,8 +346,10 @@ fun ChatListScreen(
     if (state.newChatVisible) {
         NewChatDialog(
             state = state,
+            canCreateTask = canCreateTask,
             onDismiss = onDismissNewChat,
             onSelectUser = onSelectNewChatUser,
+            onCreateTaskForUser = onCreateTaskForUser,
         )
     }
 }
@@ -324,6 +359,7 @@ fun ChatListScreen(
 private fun ChatRow(
     row: ChatListRow,
     myUserId: String,
+    tasks: List<TaskEntity>,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onPinClick: () -> Unit,
@@ -390,7 +426,7 @@ private fun ChatRow(
                     )
                 }
                 Text(
-                    text = chatPreview(chat, myUserId),
+                    text = chatPreview(chat, myUserId, tasks),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -462,8 +498,10 @@ private fun EmptyChatsCard(onShowNewChat: () -> Unit) {
 @Composable
 private fun NewChatDialog(
     state: AppUiState,
+    canCreateTask: Boolean,
     onDismiss: () -> Unit,
     onSelectUser: (String) -> Unit,
+    onCreateTaskForUser: (String, String) -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = {
@@ -477,6 +515,19 @@ private fun NewChatDialog(
                     .heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (canCreateTask) {
+                    Text(
+                        text = stringResource(
+                            if (state.taskDialogOpening) {
+                                R.string.task_opening_chat
+                            } else {
+                                R.string.task_participants_hint
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 if (state.newChatBusy) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -511,7 +562,13 @@ private fun NewChatDialog(
                                 .fillMaxWidth()
                                 .combinedClickable(
                                     onClick = { onSelectUser(user.id) },
-                                    onLongClick = { onSelectUser(user.id) },
+                                    onLongClick = {
+                                        if (canCreateTask) {
+                                            onCreateTaskForUser(user.id, user.displayName)
+                                        } else {
+                                            onSelectUser(user.id)
+                                        }
+                                    },
                                 )
                                 .padding(vertical = 10.dp),
                         ) {
@@ -541,10 +598,17 @@ private fun NewChatDialog(
     )
 }
 
-private fun chatPreview(chat: com.lanchat.android.data.db.ChatEntity, myUserId: String): String {
+private fun chatPreview(
+    chat: com.lanchat.android.data.db.ChatEntity,
+    myUserId: String,
+    tasks: List<TaskEntity>,
+): String {
+    val task = chat.lastMessageTaskId?.let { id -> tasks.firstOrNull { it.id == id } }
     val text = when {
         chat.lastMessageId == null -> ""
         chat.lastMessageDeleted -> "Сообщение удалено"
+        task != null -> "Задание: ${task.title}"
+        chat.lastMessageTaskId != null -> "Задание"
         chat.lastMessageText.isNullOrBlank() -> "Вложение"
         else -> chat.lastMessageText
     }

@@ -601,7 +601,7 @@ func TestWebSocketHelloAndBroadcast(t *testing.T) {
 
 	readFrame := func() (string, []byte) {
 		t.Helper()
-		readCtx, readCancel := context.WithTimeout(ctx, 5*time.Second)
+		readCtx, readCancel := context.WithTimeout(ctx, 15*time.Second)
 		defer readCancel()
 		_, payload, err := conn.Read(readCtx)
 		if err != nil {

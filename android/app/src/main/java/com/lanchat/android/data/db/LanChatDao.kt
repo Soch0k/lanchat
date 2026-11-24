@@ -190,6 +190,105 @@ interface LanChatDao {
     suspend fun pinCount(): Int
 
     // ---------------------------------------------------------------------
+    // «Избранное» (только метаданные, байты не кэшируются)
+    // ---------------------------------------------------------------------
+
+    @Query("SELECT * FROM saved_items ORDER BY created_at DESC")
+    fun observeSavedItems(): Flow<List<SavedItemEntity>>
+
+    @Query("SELECT * FROM saved_items ORDER BY created_at DESC")
+    suspend fun savedItems(): List<SavedItemEntity>
+
+    @Upsert
+    suspend fun upsertSavedItems(items: List<SavedItemEntity>)
+
+    @Upsert
+    suspend fun upsertSavedItem(item: SavedItemEntity)
+
+    @Query("DELETE FROM saved_items WHERE id = :savedId")
+    suspend fun deleteSavedItem(savedId: String)
+
+    @Query("DELETE FROM saved_items WHERE attachment_id = :attachmentId")
+    suspend fun deleteSavedItemsByAttachment(attachmentId: String)
+
+    @Query("DELETE FROM saved_items")
+    suspend fun deleteAllSavedItems()
+
+    @Query(
+        """
+        SELECT * FROM messages
+        WHERE attachments_json LIKE '%' || :needle || '%'
+        """,
+    )
+    suspend fun messagesContainingAttachment(needle: String): List<MessageEntity>
+
+    // ---------------------------------------------------------------------
+    // Задания
+    // ---------------------------------------------------------------------
+
+    @Query(
+        """
+        SELECT * FROM tasks
+        ORDER BY
+            CASE
+                WHEN priority = 'urgent' AND status IN ('new', 'in_progress') THEN 0
+                WHEN overdue = 1 AND status IN ('new', 'in_progress') THEN 1
+                WHEN due_date IS NOT NULL THEN 2
+                ELSE 3
+            END,
+            due_date ASC,
+            created_at DESC,
+            id DESC
+        """,
+    )
+    fun observeTasks(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks WHERE id = :taskId")
+    fun observeTask(taskId: String): Flow<TaskEntity?>
+
+    @Query("SELECT * FROM tasks ORDER BY created_at DESC")
+    suspend fun tasks(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE id = :taskId")
+    suspend fun task(taskId: String): TaskEntity?
+
+    @Upsert
+    suspend fun upsertTask(task: TaskEntity)
+
+    @Upsert
+    suspend fun upsertTasks(tasks: List<TaskEntity>)
+
+    @Query("DELETE FROM tasks")
+    suspend fun deleteAllTasks()
+
+    @Query("DELETE FROM task_events WHERE task_id = :taskId")
+    suspend fun deleteTaskEvents(taskId: String)
+
+    @Query("DELETE FROM task_events WHERE task_id NOT IN (SELECT id FROM tasks)")
+    suspend fun deleteOrphanTaskEvents()
+
+    @Query(
+        """
+        SELECT * FROM task_events
+        WHERE task_id = :taskId
+        ORDER BY created_at ASC, id ASC
+        """,
+    )
+    fun observeTaskEvents(taskId: String): Flow<List<TaskEventEntity>>
+
+    @Query("SELECT * FROM task_events WHERE task_id = :taskId ORDER BY created_at ASC")
+    suspend fun taskEvents(taskId: String): List<TaskEventEntity>
+
+    @Upsert
+    suspend fun upsertTaskEvents(events: List<TaskEventEntity>)
+
+    @Upsert
+    suspend fun upsertTaskEvent(event: TaskEventEntity)
+
+    @Query("DELETE FROM task_events")
+    suspend fun deleteAllTaskEvents()
+
+    // ---------------------------------------------------------------------
     // Sync state
     // ---------------------------------------------------------------------
 

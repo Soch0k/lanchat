@@ -81,6 +81,18 @@ func (s *Store) CreateLogin(ctx context.Context, device Device, sess Session, au
 	}
 	defer tx.Rollback()
 
+	if err := insertDeviceSession(ctx, tx, device, sess, audit); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit login: %w", err)
+	}
+	return nil
+}
+
+// insertDeviceSession inserts a device, its session, updates the user's login
+// metadata and writes the audit entry. The caller owns the transaction.
+func insertDeviceSession(ctx context.Context, tx *sql.Tx, device Device, sess Session, audit AuditEntry) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO devices
 			(id, user_id, name, platform, app_version, last_ip, created_at, last_seen_at)
@@ -113,13 +125,7 @@ func (s *Store) CreateLogin(ctx context.Context, device Device, sess Session, au
 		return fmt.Errorf("update login metadata: %w", err)
 	}
 
-	if err := insertAudit(ctx, tx, audit); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit login: %w", err)
-	}
-	return nil
+	return insertAudit(ctx, tx, audit)
 }
 
 // GetSessionByAccessHash finds a session by the hash of its access token.
@@ -200,4 +206,167 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID, reason, keepSess
 		return fmt.Errorf("revoke user sessions: %w", err)
 	}
 	return nil
+}
+
+// RevokeAllUserSessions revokes every active session of a user and records an
+// audit entry in the same transaction. It returns the number of sessions that
+// were active before the call. ErrNotFound is returned for an unknown user.
+func (s *Store) RevokeAllUserSessions(ctx context.Context, userID, reason string, audit AuditEntry) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin revoke all sessions: %w", err)
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT 1 FROM users WHERE id = ?`, userID,
+	).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	} else if err != nil {
+		return 0, fmt.Errorf("load user for session revoke: %w", err)
+	}
+
+	result, err := tx.ExecContext(ctx, `
+		UPDATE sessions
+		SET revoked_at = ?, revoked_reason = ?
+		WHERE user_id = ? AND revoked_at IS NULL`,
+		Now(), reason, userID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("revoke all user sessions: %w", err)
+	}
+	revoked, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("revoke all user sessions rows: %w", err)
+	}
+	if audit.Action != "" {
+		if err := insertAudit(ctx, tx, audit); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit revoke all sessions: %w", err)
+	}
+	return revoked, nil
+}
+
+// SessionDetail is a session joined with its device description for the
+// /me/sessions listing.
+type SessionDetail struct {
+	Session
+	DeviceName       string
+	Platform         string
+	AppVersion       string
+	DeviceLastSeenAt *string
+}
+
+// ListUserSessions returns the user's sessions newest first, including revoked
+// ones so clients can display history and revocation reason.
+func (s *Store) ListUserSessions(ctx context.Context, userID string) ([]SessionDetail, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT s.id, s.user_id, s.device_id, s.access_token_hash,
+		       s.refresh_token_hash, s.access_expires_at, s.refresh_expires_at,
+		       s.created_at, s.last_used_at, s.ip, s.user_agent, s.revoked_at,
+		       s.revoked_reason,
+		       d.name, d.platform, d.app_version, d.last_seen_at
+		FROM sessions s
+		LEFT JOIN devices d ON d.id = s.device_id
+		WHERE s.user_id = ?
+		ORDER BY s.created_at DESC, s.id DESC
+		LIMIT 200`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list user sessions: %w", err)
+	}
+	defer rows.Close()
+
+	details := make([]SessionDetail, 0)
+	for rows.Next() {
+		var (
+			detail       SessionDetail
+			deviceID     sql.NullString
+			lastUsedAt   sql.NullString
+			revokedAt    sql.NullString
+			deviceName   sql.NullString
+			platform     sql.NullString
+			appVersion   sql.NullString
+			deviceLastAt sql.NullString
+		)
+		if err := rows.Scan(
+			&detail.ID, &detail.UserID, &deviceID, &detail.AccessTokenHash,
+			&detail.RefreshTokenHash, &detail.AccessExpiresAt,
+			&detail.RefreshExpiresAt, &detail.CreatedAt, &lastUsedAt,
+			&detail.IP, &detail.UserAgent, &revokedAt, &detail.RevokedReason,
+			&deviceName, &platform, &appVersion, &deviceLastAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan user session: %w", err)
+		}
+		if deviceID.Valid {
+			value := deviceID.String
+			detail.DeviceID = &value
+		}
+		if lastUsedAt.Valid {
+			value := lastUsedAt.String
+			detail.LastUsedAt = &value
+		}
+		if revokedAt.Valid {
+			value := revokedAt.String
+			detail.RevokedAt = &value
+		}
+		if deviceLastAt.Valid {
+			value := deviceLastAt.String
+			detail.DeviceLastSeenAt = &value
+		}
+		detail.DeviceName = deviceName.String
+		detail.Platform = platform.String
+		detail.AppVersion = appVersion.String
+		details = append(details, detail)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate user sessions: %w", err)
+	}
+	return details, nil
+}
+
+// RevokeUserSession revokes one session owned by userID. It returns false when
+// the session does not exist or belongs to another user, and is idempotent for
+// already revoked sessions.
+func (s *Store) RevokeUserSession(ctx context.Context, userID, sessionID, reason string, audit AuditEntry) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin revoke session: %w", err)
+	}
+	defer tx.Rollback()
+
+	var revokedAt sql.NullString
+	err = tx.QueryRowContext(ctx,
+		`SELECT revoked_at FROM sessions WHERE id = ? AND user_id = ?`,
+		sessionID, userID,
+	).Scan(&revokedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("load session for revoke: %w", err)
+	}
+
+	if !revokedAt.Valid {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE sessions
+			SET revoked_at = ?, revoked_reason = ?
+			WHERE id = ? AND user_id = ? AND revoked_at IS NULL`,
+			Now(), reason, sessionID, userID,
+		); err != nil {
+			return false, fmt.Errorf("revoke session: %w", err)
+		}
+		if audit.Action != "" {
+			if err := insertAudit(ctx, tx, audit); err != nil {
+				return false, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit revoke session: %w", err)
+	}
+	return true, nil
 }

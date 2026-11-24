@@ -125,7 +125,7 @@ object ProtocolJson {
         chatId = json.optString("chat_id"),
         seq = json.optLong("seq", 0),
         senderId = json.nullableString("sender_id"),
-        type = json.optString("type").ifBlank { "text" },
+        type = json.optString("type").ifBlank { json.optString("kind") }.ifBlank { "text" },
         text = json.nullableString("text"),
         clientMsgId = json.nullableString("client_msg_id"),
         createdAt = parseTime(json.opt("created_at")) ?: 0,
@@ -134,6 +134,29 @@ object ProtocolJson {
         replyToId = json.nullableString("reply_to_id"),
         forwardedFromId = json.nullableString("forwarded_from_message_id")
             ?: json.nullableString("forwarded_from_id"),
+        attachments = json.optJSONArray("attachments").objectList().map(::parseAttachment),
+        taskId = json.nullableString("task_id"),
+        task = json.optJSONObject("task")?.let(::parseTask),
+    )
+
+    fun parseAttachment(json: JSONObject): AttachmentDto = AttachmentDto(
+        id = json.optString("id"),
+        messageId = json.nullableString("message_id"),
+        filename = json.optString("filename"),
+        mime = json.optString("mime").ifBlank { "application/octet-stream" },
+        size = json.optLong("size", 0),
+        sha256 = json.optString("sha256"),
+        kind = json.optString("kind").ifBlank { "file" },
+        thumbnailAvailable = json.optBoolean("thumbnail_available", false),
+        uploadedBy = json.nullableString("uploaded_by"),
+        createdAt = parseTime(json.opt("created_at")) ?: 0,
+        deletedAt = parseTime(json.opt("deleted_at")),
+        deletedReason = json.nullableString("deleted_reason"),
+        protected = json.optBoolean("protected", false),
+        savedReference = json.optBoolean("saved_reference", false),
+        width = json.nullableInt("width"),
+        height = json.nullableInt("height"),
+        durationSeconds = json.nullableDouble("duration_seconds"),
     )
 
     fun parseMessagePage(json: JSONObject): MessagePageDto = MessagePageDto(
@@ -183,6 +206,7 @@ object ProtocolJson {
         chats = json.optJSONArray("chats").objectList().map(::parseChat),
         messages = json.optJSONArray("messages").objectList().map(::parseMessage),
         messageLimitPerChat = json.optInt("message_limit_per_chat", 0),
+        tasks = json.optJSONArray("tasks").objectList().map(::parseTask),
     )
 
     fun parseChatPin(json: JSONObject): ChatPinDto = ChatPinDto(
@@ -204,6 +228,185 @@ object ProtocolJson {
 
     /** Сообщение из WS-события message.created/updated (EventMessage). */
     fun parseEventMessage(json: JSONObject): MessageDto = parseMessage(json)
+
+    // ---------------------------------------------------------------------
+    // Задания
+    // ---------------------------------------------------------------------
+
+    fun parseTask(json: JSONObject): TaskDto = TaskDto(
+        id = json.optString("id"),
+        chatId = json.optString("chat_id"),
+        sourceMessageId = json.nullableString("source_message_id"),
+        creatorId = json.optString("creator_id"),
+        assigneeId = json.optString("assignee_id"),
+        title = json.optString("title"),
+        description = json.nullableString("description"),
+        priority = json.optString("priority").ifBlank { TaskPriority.NORMAL },
+        dueDate = json.nullableString("due_date"),
+        status = json.optString("status").ifBlank { TaskStatus.NEW },
+        createdAt = parseTime(json.opt("created_at")) ?: 0,
+        updatedAt = parseTime(json.opt("updated_at")) ?: 0,
+        completedAt = parseTime(json.opt("completed_at")),
+        cancelledAt = parseTime(json.opt("cancelled_at")),
+        overdue = json.optBoolean("overdue", false),
+        taskCardMessageId = json.nullableString("task_card_message_id"),
+        lastEventSeq = json.optLong("last_event_seq", 0),
+        attachments = json.optJSONArray("attachments").objectList().map(::parseAttachment),
+        events = json.optJSONArray("events").objectList().map(::parseTaskEvent),
+    )
+
+    fun parseTaskPage(json: JSONObject): TaskPageDto = TaskPageDto(
+        items = json.optJSONArray("items").objectList().map(::parseTask),
+        hasMore = json.optBoolean("has_more", false),
+        nextCursor = json.nullableString("next_cursor"),
+    )
+
+    fun parseTaskEvent(json: JSONObject): TaskEventDto = TaskEventDto(
+        id = json.optString("id"),
+        taskId = json.optString("task_id"),
+        actorId = json.nullableString("actor_id"),
+        type = json.optString("type"),
+        fromStatus = json.nullableString("from_status"),
+        toStatus = json.nullableString("to_status"),
+        payload = when (val payload = json.opt("payload")) {
+            null, JSONObject.NULL -> "{}"
+            is JSONObject -> payload.toString()
+            else -> payload.toString()
+        },
+        createdAt = parseTime(json.opt("created_at")) ?: 0,
+    )
+
+    fun parseTaskCreateResponse(json: JSONObject): TaskCreateResponseDto {
+        val task = parseTask(json.optJSONObject("task") ?: JSONObject())
+        return TaskCreateResponseDto(
+            task = task,
+            message = json.optJSONObject("message")?.let(::parseMessage),
+            seq = json.optLong("seq", 0),
+        )
+    }
+
+    /** Задание из WS-события task.created/updated (EventTask). */
+    fun parseEventTask(json: JSONObject): TaskDto = parseTask(json)
+
+    fun taskCreateBody(request: TaskCreateRequest): JSONObject {
+        val body = JSONObject()
+            .put("chat_id", request.chatId)
+            .put("assignee_id", request.assigneeId)
+            .put("title", request.title)
+            .put("priority", request.priority)
+        request.sourceMessageId?.takeIf { it.isNotBlank() }?.let {
+            body.put("source_message_id", it)
+        }
+        if (request.description.isNullOrBlank()) {
+            body.put("description", JSONObject.NULL)
+        } else {
+            body.put("description", request.description)
+        }
+        if (request.dueDate.isNullOrBlank()) {
+            body.put("due_date", JSONObject.NULL)
+        } else {
+            body.put("due_date", request.dueDate)
+        }
+        return body
+    }
+
+    fun taskUpdateBody(request: TaskUpdateRequest): JSONObject = JSONObject()
+        .put("title", request.title)
+        .put(
+            "description",
+            if (request.description.isNullOrBlank()) JSONObject.NULL else request.description,
+        )
+        .put("priority", request.priority)
+        .put(
+            "due_date",
+            if (request.dueDate.isNullOrBlank()) JSONObject.NULL else request.dueDate,
+        )
+
+    // ---------------------------------------------------------------------
+    // Files / uploads / «Избранное»
+    // ---------------------------------------------------------------------
+
+    fun parseUploadSession(json: JSONObject): UploadSessionDto = UploadSessionDto(
+        id = json.optString("id").ifBlank { json.optString("upload_id") },
+        size = json.optLong("size", 0),
+        chunkSize = json.optLong("chunk_size", UploadProtocol.DEFAULT_CHUNK_BYTES)
+            .takeIf { it > 0 } ?: UploadProtocol.DEFAULT_CHUNK_BYTES,
+        receivedBytes = json.optLong("received_bytes", 0),
+        status = json.optString("status").ifBlank { "active" },
+        expiresAt = parseTime(json.opt("expires_at")),
+        attachmentId = json.nullableString("attachment_id"),
+        quota = json.optJSONObject("quota")?.let(::parseUploadQuota),
+    )
+
+    fun parseUploadQuota(json: JSONObject): UploadQuotaDto = UploadQuotaDto(
+        quotaBytes = json.optLong("quota_bytes", 0),
+        dailyExtraQuotaBytes = json.optLong("daily_extra_quota_bytes", 0),
+        effectiveToday = json.optLong("quota_effective_today", 0),
+        cleanupBytes = json.optLong("cleanup_bytes", 0),
+        usedBytes = json.optLong("used_bytes", 0),
+        reservedBytes = json.optLong("reserved_bytes", 0),
+        forceCleanupPerformed = json.optBoolean("force_cleanup_performed", false),
+        freedBytes = json.optLong("freed_bytes", 0),
+    )
+
+    fun parseUploadComplete(json: JSONObject): UploadCompleteDto {
+        val attachmentJson = json.optJSONObject("attachment")
+        val attachment = attachmentJson?.let(::parseAttachment)
+            ?: AttachmentDto(
+                id = json.optString("attachment_id"),
+                messageId = null,
+                filename = "",
+                mime = "application/octet-stream",
+                size = 0,
+                sha256 = "",
+                kind = "file",
+                thumbnailAvailable = false,
+                uploadedBy = null,
+                createdAt = 0,
+            )
+        return UploadCompleteDto(
+            session = json.optJSONObject("upload")?.let(::parseUploadSession)
+                ?: UploadSessionDto(
+                    id = "",
+                    size = attachment.size,
+                    chunkSize = UploadProtocol.DEFAULT_CHUNK_BYTES,
+                    receivedBytes = attachment.size,
+                    status = "completed",
+                    expiresAt = null,
+                    attachmentId = attachment.id,
+                ),
+            attachment = attachment,
+            reservationRetainedUntil = parseTime(json.opt("reservation_retained_until")),
+        )
+    }
+
+    fun parseSavedItem(json: JSONObject): SavedItemDto = SavedItemDto(
+        id = json.optString("id"),
+        userId = json.optString("user_id"),
+        messageId = json.nullableString("message_id"),
+        attachmentId = json.nullableString("attachment_id"),
+        createdAt = parseTime(json.opt("created_at")) ?: 0,
+        message = json.optJSONObject("message")?.let(::parseMessage),
+        attachment = json.optJSONObject("attachment")?.let(::parseAttachment),
+        protected = json.optBoolean("protected", false),
+        retentionNotice = json.optString("retention_notice")
+            .ifBlank { SavedRetention.NOTICE },
+    )
+
+    fun parseSavedPage(json: JSONObject): SavedPageDto = SavedPageDto(
+        items = json.optJSONArray("items").objectList().map(::parseSavedItem),
+        hasMore = json.optBoolean("has_more", false),
+        nextCursor = json.nullableString("next_cursor"),
+        retentionNotice = json.optString("retention_notice")
+            .ifBlank { SavedRetention.NOTICE },
+    )
+
+    fun parseSavedItemsResponse(json: JSONObject): SavedItemsResponseDto =
+        SavedItemsResponseDto(
+            items = json.optJSONArray("items").objectList().map(::parseSavedItem),
+            retentionNotice = json.optString("retention_notice")
+                .ifBlank { SavedRetention.NOTICE },
+        )
 
     // ---------------------------------------------------------------------
     // Helpers
@@ -253,4 +456,14 @@ fun JSONObject.nullableString(key: String): String? {
 fun JSONObject.nullableLong(key: String): Long? {
     if (!has(key) || isNull(key)) return null
     return optLong(key, 0)
+}
+
+fun JSONObject.nullableInt(key: String): Int? {
+    if (!has(key) || isNull(key)) return null
+    return optInt(key, 0)
+}
+
+fun JSONObject.nullableDouble(key: String): Double? {
+    if (!has(key) || isNull(key)) return null
+    return optDouble(key, 0.0)
 }

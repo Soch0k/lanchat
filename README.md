@@ -1,6 +1,6 @@
 # LAN Messenger / «Месенджер»
 
-**Статус:** план v2 согласован, идёт реализация. Уже работают: server foundation, текстовый чат, WebSocket, sync, pins, modern desktop с SQLite-кэшем, Android Room/sync. Windows 7 вынесена в отдельный legacy-клиент.
+**Статус:** функциональный MVP в коде. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh), legacy Win7. Дальше — hardening, installer'ы, реальные Win7/Android проверки и пилот.
 
 ## Что это
 
@@ -70,12 +70,16 @@
 
 ## Быстрый старт (dev)
 
-Сервер (HTTP only, TLS ещё не реализован):
+Сервер (HTTP dev + HTTPS):
 
 ```bash
 cd server
-LANCHAT_DATA_DIR=/tmp/lanchat-dev LANCHAT_HTTP_ADDR=127.0.0.1:8080 go run ./cmd/lanchat-server
-# в stdout будет one-time bootstrap token
+LANCHAT_DATA_DIR=/tmp/lanchat-dev \
+LANCHAT_HTTP_ADDR=127.0.0.1:8080 \
+LANCHAT_HTTPS_ADDR=127.0.0.1:8443 \
+LANCHAT_PUBLIC_HOST=127.0.0.1 \
+go run ./cmd/lanchat-server
+# bootstrap token в stdout; CA: /tmp/lanchat-dev/tls/ca.crt
 ```
 
 Modern desktop (Qt 6.8+):
@@ -84,19 +88,19 @@ Modern desktop (Qt 6.8+):
 cd desktop
 qmake6 lanchat.pro && make -j2
 ./build/lanchat
-# сервер: http://127.0.0.1:8080, логин/пароль созданного admin
+# https://127.0.0.1:8443, CA: /tmp/lanchat-dev/tls/ca.crt, логин/пароль admin
 ```
 
-Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
+Для телефона `LANCHAT_PUBLIC_HOST` должен быть LAN-IP сервера, а не `127.0.0.1`. Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
 
-**Важно:** текстовый чат/WS/sync уже работают, но сервер пока без TLS, файлов, заданий и RDP. В общую LAN в таком виде не выпускать; следующий этап — TLS/CA.
+**Важно:** это MVP, не production: нет rate limit, installer'ов, реальной проверки Win7 и Android-устройств, backup drill и security review. Не выпускать в общую LAN до hardening.
 
 ## Ближайшие шаги
 
-1. Ответить на оставшиеся детали в `docs/11-v2-changes.md` §5 (RDP opt-in, TTL QR, end-of-support Win7).
-2. Собрать фундамент: Go-сервер, SQLite-схема, bootstrap/login, OpenAPI.
-3. Параллельно: Qt 6 modern skeleton, Qt 5 Win7 legacy skeleton, Android skeleton.
-4. Затем файлы/квота, задания, закрепление чатов, RDP, Android QR.
+1. Финальная сверка OpenAPI/AsyncAPI с реализацией.
+2. Rate limit/lockout, bootstrap TTL, audit retention, backup/restore drill.
+3. Installer'ы: Win10+, legacy Win7, AppImage; подпись; GitHub/cloud APK.
+4. Реальные проверки Win7 Qt5/MSVC2019, Android 10/13/15/16 и OEM.
 5. Пилот на 10–20 сотрудниках, затем раскатка.
 
 ## Главное предупреждение

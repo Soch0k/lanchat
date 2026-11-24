@@ -1,0 +1,58 @@
+{
+  "task": {
+    "id": "018f4e2a-7c31-7000-8000-000000000301",
+    "chat_id": "018f4e2a-7c31-7000-8000-000000000101",
+    "source_message_id": "018f4e2a-7c31-7000-8000-000000000201",
+    "creator_id": "018f4e2a-7c31-7000-8000-000000000002",
+    "assignee_id": "018f4e2a-7c31-7000-8000-000000000003",
+    "title": "Подготовить квартальный отчёт",
+    "description": "Свести цифры за Q4 и приложить PDF в этот чат.",
+    "priority": "deadline",
+    "due_date": "2026-11-30",
+    "status": "new",
+    "created_at": "2026-11-23T09:20:00.000000Z",
+    "updated_at": "2026-11-23T09:20:00.000000Z",
+    "completed_at": null,
+    "cancelled_at": null,
+    "overdue": false,
+    "task_card_message_id": "018f4e2a-7c31-7000-8000-000000000202",
+    "attachments": [],
+    "last_event_seq": 184010,
+    "events": [
+      {
+        "id": "018f4e2a-7c31-7000-8000-000000000801",
+        "task_id": "018f4e2a-7c31-7000-8000-000000000301",
+        "actor_id": "018f4e2a-7c31-7000-8000-000000000002",
+        "type": "created",
+        "from_status": null,
+        "to_status": "new",
+        "payload": {
+          "assignee_id": "018f4e2a-7c31-7000-8000-000000000003",
+          "priority": "deadline",
+          "due_date": "2026-11-30",
+          "source_message_id": "018f4e2a-7c31-7000-8000-000000000201",
+          "attachment_ids": []
+        },
+        "created_at": "2026-11-23T09:20:00.000000Z"
+      }
+    ]
+  },
+  "message": {
+    "id": "018f4e2a-7c31-7000-8000-000000000202",
+    "chat_id": "018f4e2a-7c31-7000-8000-000000000101",
+    "seq": 184010,
+    "sender_id": "018f4e2a-7c31-7000-8000-000000000002",
+    "type": "task",
+    "text": null,
+    "reply_to_id": null,
+    "attachments": [],
+    "task_id": "018f4e2a-7c31-7000-8000-000000000301",
+    "client_msg_id": null,
+    "created_at": "2026-11-23T09:20:00.000000Z",
+    "edited_at": null,
+    "deleted_at": null,
+    "deleted_by": null,
+    "forwarded_from_message_id": null
+  },
+  "seq": 184010
+}

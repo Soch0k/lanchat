@@ -1,5 +1,7 @@
 #include "wsclient.h"
 
+#include "tlsconfig.h"
+
 #include <QAbstractSocket>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -7,6 +9,8 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QNetworkRequest>
+#include <QSslError>
+#include <QSslSocket>
 #include <QTimer>
 #include <QWebSocket>
 #include <QWebSocketProtocol>
@@ -23,7 +27,11 @@ WsClient::WsClient(QObject *parent)
     , m_reconnectTimer(new QTimer(this))
     , m_heartbeatTimer(new QTimer(this))
     , m_helloTimeout(new QTimer(this))
+    , m_sslConfiguration(QSslConfiguration::defaultConfiguration())
 {
+    m_sslConfiguration.setPeerVerifyMode(QSslSocket::VerifyPeer);
+    m_sslConfiguration.setProtocol(QSsl::TlsV1_2OrLater);
+
     m_reconnectTimer->setSingleShot(true);
     m_heartbeatTimer->setSingleShot(false);
     m_helloTimeout->setSingleShot(true);
@@ -52,10 +60,34 @@ WsClient::WsClient(QObject *parent)
 
     connect(m_socket, &QWebSocket::connected, this, [this]() {
         m_lastError.clear();
+
+        if (webSocketUrl().scheme() == QStringLiteral("wss")
+            && !m_tlsFingerprint.isEmpty()) {
+            QString fingerprintError;
+            if (!TlsConfig::verifyPeerFingerprint(m_socket->sslConfiguration(),
+                                                  m_tlsFingerprint,
+                                                  &fingerprintError)) {
+                m_lastError = fingerprintError;
+                m_tlsFailed = true;
+                emit errorOccurred(m_lastError);
+                m_socket->abort();
+                setState(State::Disconnected);
+                return;
+            }
+        }
+
         setState(State::Connecting);
         m_helloReceived = false;
         m_helloTimeout->start();
     });
+    connect(m_socket, &QWebSocket::sslErrors, this,
+            [this](const QList<QSslError> &errors) {
+                // Проверка TLS не отключается: ignoreSslErrors() не вызываем.
+                m_tlsFailed = true;
+                m_lastError =
+                    TlsConfig::describeSslErrors(errors, m_tlsFingerprint);
+                emit errorOccurred(m_lastError);
+            });
     connect(m_socket, &QWebSocket::textMessageReceived, this,
             &WsClient::handleTextMessage);
     connect(m_socket, &QWebSocket::disconnected, this,
@@ -89,11 +121,19 @@ QString WsClient::serverUrl() const
     return m_serverUrl;
 }
 
+void WsClient::setTlsConfiguration(const QSslConfiguration &configuration,
+                                   const QByteArray &fingerprint)
+{
+    m_sslConfiguration = configuration;
+    m_tlsFingerprint = fingerprint;
+}
+
 void WsClient::open(const QString &accessToken)
 {
     m_accessToken = accessToken;
     m_manualClose = false;
     m_authFailed = false;
+    m_tlsFailed = false;
     m_reconnectAttempt = 0;
     m_lastError.clear();
     m_helloReceived = false;
@@ -123,6 +163,11 @@ void WsClient::open(const QString &accessToken)
     }
 
     openInternal();
+}
+
+void WsClient::setAccessToken(const QString &accessToken)
+{
+    m_accessToken = accessToken;
 }
 
 void WsClient::close()
@@ -188,6 +233,12 @@ void WsClient::openInternal()
     request.setRawHeader("X-Client-Version",
                          QCoreApplication::applicationVersion().toUtf8());
     request.setRawHeader("Accept", "application/json");
+    if (url.scheme() == QStringLiteral("wss")) {
+        // QWebSocket применяет конфигурацию сокета; request.setSslConfiguration
+        // одного недостаточно (проверено на Qt 6.12).
+        m_socket->setSslConfiguration(m_sslConfiguration);
+        request.setSslConfiguration(m_sslConfiguration);
+    }
 
     setState(State::Connecting);
     m_socket->open(request);
@@ -195,7 +246,7 @@ void WsClient::openInternal()
 
 void WsClient::scheduleReconnect()
 {
-    if (m_manualClose || m_authFailed) {
+    if (m_manualClose || m_authFailed || m_tlsFailed) {
         setState(State::Disconnected);
         return;
     }
@@ -335,7 +386,7 @@ void WsClient::handleDisconnected()
     stopTimers();
     m_helloReceived = false;
 
-    if (m_manualClose) {
+    if (m_manualClose || m_tlsFailed) {
         setState(State::Disconnected);
         return;
     }

@@ -6,6 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
+
+	"lanchat/server/internal/storage"
+	"lanchat/server/internal/store"
 )
 
 // SendMessage stores a text message and its message.created event in one
@@ -15,14 +19,22 @@ import (
 func (s *Service) SendMessage(
 	ctx context.Context,
 	userID, chatID, text, clientMsgID, replyToID string,
+	attachmentIDs []string,
 ) (Message, []Event, bool, error) {
 	if !validUUID(strings.TrimSpace(clientMsgID)) {
 		return Message{}, nil, false, validation("client_msg_id", "client_msg_id должен быть UUID")
 	}
 	clientMsgID = strings.TrimSpace(clientMsgID)
-	normalizedText, err := normalizeText(text)
-	if err != nil {
-		return Message{}, nil, false, err
+	rawText := strings.TrimSpace(text)
+	if rawText == "" && len(attachmentIDs) == 0 {
+		return Message{}, nil, false, validation("text", "текст сообщения обязателен")
+	}
+	normalizedText := rawText
+	if utf8.RuneCountInString(normalizedText) > MaxMessageRunes {
+		return Message{}, nil, false, validation("text", "текст не должен превышать 10000 символов")
+	}
+	if len(attachmentIDs) > storage.MaxAttachmentsPerMessage {
+		return Message{}, nil, false, validation("attachment_ids", "не более 10 вложений на сообщение")
 	}
 	replyToID = strings.TrimSpace(replyToID)
 	if replyToID != "" && !validUUID(replyToID) {
@@ -43,7 +55,10 @@ func (s *Service) SendMessage(
 		SELECT `+messageColumns+` FROM messages
 		WHERE sender_id = ? AND client_msg_id = ?`, userID, clientMsgID))
 	if err == nil {
-		if !sameMessageContent(existing, chatID, normalizedText, replyToID) {
+		if attachErr := attachToMessages(ctx, tx, []*Message{&existing}); attachErr != nil {
+			return Message{}, nil, false, attachErr
+		}
+		if !sameMessageContent(existing, chatID, normalizedText, replyToID, attachmentIDs) {
 			return Message{}, nil, false, ErrIdempotencyMismatch
 		}
 		if err := commit(tx); err != nil {
@@ -70,6 +85,10 @@ func (s *Service) SendMessage(
 
 	ts := now()
 	messageID := generateID()
+	kind := "text"
+	if len(attachmentIDs) > 0 {
+		kind = "file"
+	}
 	var reply any
 	if replyToID != "" {
 		reply = replyToID
@@ -77,8 +96,8 @@ func (s *Service) SendMessage(
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO messages
 			(id, chat_id, sender_id, kind, text, client_msg_id, reply_to_id, created_at)
-		VALUES (?, ?, ?, 'text', ?, ?, ?, ?)`,
-		messageID, chatID, userID, normalizedText, clientMsgID, reply, ts,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		messageID, chatID, userID, kind, normalizedText, clientMsgID, reply, ts,
 	); err != nil {
 		if isUniqueViolation(err) {
 			// The same client_msg_id was inserted concurrently. The request is
@@ -91,17 +110,32 @@ func (s *Service) SendMessage(
 					WHERE sender_id = ? AND client_msg_id = ?`, userID, clientMsgID)
 				msg, scanErr := scanMessage(row)
 				existing = msg
-				return scanErr
+				if scanErr != nil {
+					return scanErr
+				}
+				return attachToMessages(ctx, s.db, []*Message{&existing})
 			}()
 			if scanErr != nil {
 				return Message{}, nil, false, ErrConflict
 			}
-			if !sameMessageContent(existing, chatID, normalizedText, replyToID) {
+			if !sameMessageContent(existing, chatID, normalizedText, replyToID, attachmentIDs) {
 				return Message{}, nil, false, ErrIdempotencyMismatch
 			}
 			return existing, nil, false, nil
 		}
 		return Message{}, nil, false, fmt.Errorf("insert message: %w", err)
+	}
+
+	if len(attachmentIDs) > 0 {
+		nowTime, parseErr := store.ParseTime(ts)
+		if parseErr != nil {
+			return Message{}, nil, false, fmt.Errorf("parse message timestamp: %w", parseErr)
+		}
+		if _, err := storage.LinkAttachmentsToMessage(
+			ctx, tx, userID, messageID, attachmentIDs, nowTime,
+		); err != nil {
+			return Message{}, nil, false, err
+		}
 	}
 
 	seq, err := insertEvent(ctx, tx, "message.created", userID, chatID, ts)
@@ -146,18 +180,37 @@ func (s *Service) SendMessage(
 	return message, []Event{event}, true, nil
 }
 
-func sameMessageContent(message Message, chatID, text, replyToID string) bool {
+func sameMessageContent(message Message, chatID, text, replyToID string, attachmentIDs []string) bool {
 	if message.ChatID != chatID || message.DeletedAt != nil {
 		return false
 	}
-	if message.Text == nil || *message.Text != text {
+	existingText := ""
+	if message.Text != nil {
+		existingText = *message.Text
+	}
+	if existingText != text {
 		return false
 	}
 	existingReply := ""
 	if message.ReplyToID != nil {
 		existingReply = *message.ReplyToID
 	}
-	return existingReply == replyToID
+	if existingReply != replyToID {
+		return false
+	}
+	want := make(map[string]bool, len(attachmentIDs))
+	for _, attachmentID := range attachmentIDs {
+		want[strings.TrimSpace(attachmentID)] = true
+	}
+	if len(want) != len(message.Attachments) {
+		return false
+	}
+	for _, attachment := range message.Attachments {
+		if !want[attachment.ID] {
+			return false
+		}
+	}
+	return true
 }
 
 // ListChatMessages returns a newest-first page of chat history. Tombstones are
@@ -200,6 +253,9 @@ func (s *Service) UpdateMessage(
 	}
 	if message.SenderID == nil || *message.SenderID != userID {
 		return Message{}, nil, ErrForbidden
+	}
+	if message.Type == "task" {
+		return Message{}, nil, ErrConflict
 	}
 	if message.DeletedAt != nil {
 		return Message{}, nil, ErrConflict
@@ -268,6 +324,10 @@ func (s *Service) DeleteMessage(ctx context.Context, userID, messageID string) (
 	default:
 		return nil, ErrForbidden
 	}
+	if message.Type == "task" {
+		// Task cards are cancelled through the task API, never tombstoned.
+		return nil, ErrConflict
+	}
 
 	if message.DeletedAt != nil {
 		if err := commit(tx); err != nil {
@@ -281,6 +341,13 @@ func (s *Service) DeleteMessage(ctx context.Context, userID, messageID string) (
 		`UPDATE messages SET text = '', deleted_at = ?, deleted_by = ? WHERE id = ?`,
 		ts, userID, messageID); err != nil {
 		return nil, fmt.Errorf("tombstone message: %w", err)
+	}
+	nowTime, err := store.ParseTime(ts)
+	if err != nil {
+		return nil, fmt.Errorf("parse delete timestamp: %w", err)
+	}
+	if err := storage.RevokeMessageAttachmentRefs(ctx, tx, messageID, nowTime); err != nil {
+		return nil, err
 	}
 	recipients, err := chatRecipients(ctx, tx, message.ChatID)
 	if err != nil {

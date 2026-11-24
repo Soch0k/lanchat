@@ -7,11 +7,17 @@ import com.lanchat.android.data.ApiException
 import com.lanchat.android.data.ChatDto
 import com.lanchat.android.data.ChatPinDto
 import com.lanchat.android.data.ChatRepository
-import com.lanchat.android.data.PairingStore
+import com.lanchat.android.data.SessionManager
 import com.lanchat.android.data.SnapshotDto
+import com.lanchat.android.data.StoredSession
 import com.lanchat.android.data.SyncEvent
 import com.lanchat.android.data.SyncResponseDto
+import com.lanchat.android.data.TaskCreateRequest
+import com.lanchat.android.data.TaskCreateResponseDto
+import com.lanchat.android.data.TaskDto
+import com.lanchat.android.data.TaskUpdateRequest
 import com.lanchat.android.data.UserDto
+import com.lanchat.android.data.attachmentIdsFromJson
 import com.lanchat.android.data.toUserMessage
 import com.lanchat.android.net.LanNetwork
 import kotlinx.coroutines.CancellationException
@@ -34,13 +40,19 @@ import kotlin.math.max
 class SyncEngine(
     context: Context,
     private val repository: ChatRepository = ChatRepository(context),
-    private val store: PairingStore = PairingStore(context),
 ) {
     private val appContext = context.applicationContext
+    private val sessions = SessionManager.get(context)
     private val mutex = GLOBAL_MUTEX
 
+    private suspend fun currentStored(): StoredSession? =
+        sessions.current() ?: sessions.load()
+
+    private fun apiFor(stored: StoredSession): ApiClient =
+        ApiClient(stored.server, sessions = sessions)
+
     suspend fun onHello(serverSeq: Long, serverEpoch: String?): HelloResult {
-        val stored = store.currentSession() ?: return HelloResult(0, false)
+        val stored = currentStored() ?: return HelloResult(0, false)
         val userId = stored.session.userId
         repository.ensureAccount(userId)
         val state = repository.syncState()
@@ -84,39 +96,39 @@ class SyncEngine(
     suspend fun syncNow(): SyncReport = mutex.withLock { syncLocked() }
 
     suspend fun pushReadsNow(): Boolean = mutex.withLock {
-        val stored = store.currentSession() ?: return@withLock false
+        val stored = currentStored() ?: return@withLock false
         if (!LanNetwork.isAvailable(appContext)) return@withLock false
-        val api = ApiClient(stored.server, stored.session.accessToken)
+        val api = apiFor(stored)
         repository.ensureAccount(stored.session.userId)
         flushReads(api, stored.session.userId)
         true
     }
 
     suspend fun sendPendingNow(): Boolean = mutex.withLock {
-        val stored = store.currentSession() ?: return@withLock false
+        val stored = currentStored() ?: return@withLock false
         if (!LanNetwork.isAvailable(appContext)) return@withLock false
-        val api = ApiClient(stored.server, stored.session.accessToken)
+        val api = apiFor(stored)
         repository.ensureAccount(stored.session.userId)
         flushOutbox(api, stored.session.userId)
         true
     }
 
     suspend fun loadUsers(query: String? = null): List<UserDto> {
-        val stored = store.currentSession() ?: return emptyList()
+        val stored = currentStored() ?: return emptyList()
         if (!LanNetwork.isAvailable(appContext)) {
             throw IOException("Нет Wi-Fi/LAN")
         }
-        val api = ApiClient(stored.server, stored.session.accessToken)
+        val api = apiFor(stored)
         return api.getUsers(query = query, limit = 100).items
     }
 
     suspend fun startDirectChat(userId: String): ChatDto {
-        val stored = store.currentSession()
+        val stored = currentStored()
             ?: throw IOException("Требуется повторный вход")
         if (!LanNetwork.isAvailable(appContext)) {
             throw IOException("Нет Wi-Fi/LAN")
         }
-        val api = ApiClient(stored.server, stored.session.accessToken)
+        val api = apiFor(stored)
         val chat = api.createDirectChat(userId)
         repository.ensureAccount(stored.session.userId)
         repository.upsertChats(listOf(chat), stored.session.userId)
@@ -132,12 +144,12 @@ class SyncEngine(
     }
 
     suspend fun setPinned(chatId: String, pinned: Boolean) {
-        val stored = store.currentSession()
+        val stored = currentStored()
             ?: throw IOException("Требуется повторный вход")
         if (!LanNetwork.isAvailable(appContext)) {
             throw IOException("Нет Wi-Fi/LAN")
         }
-        val api = ApiClient(stored.server, stored.session.accessToken)
+        val api = apiFor(stored)
         repository.ensureAccount(stored.session.userId)
         if (pinned) {
             val pin: ChatPinDto = api.pinChat(chatId)
@@ -154,14 +166,102 @@ class SyncEngine(
     }
 
     // ---------------------------------------------------------------------
+    // Задания
+    // ---------------------------------------------------------------------
+
+    /** Первая/следующие страницы /tasks для выбранной роли; кэш только дополняется. */
+    suspend fun loadTasks(role: String): List<TaskDto> {
+        val stored = currentStored() ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) throw IOException("Нет Wi-Fi/LAN")
+        val api = apiFor(stored)
+        repository.ensureAccount(stored.session.userId)
+        val result = ArrayList<TaskDto>()
+        var cursor: String? = null
+        var pages = 0
+        while (pages < MAX_TASK_PAGES) {
+            pages += 1
+            val page = api.listTasks(role = role, limit = 100, cursor = cursor)
+            result.addAll(page.items)
+            repository.upsertTasks(page.items)
+            if (!page.hasMore) break
+            cursor = page.nextCursor ?: break
+        }
+        return result
+    }
+
+    /** Детали задания с аудитом; заменяет локальные sync-заглушки истории. */
+    suspend fun loadTask(taskId: String): TaskDto {
+        val stored = currentStored() ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) throw IOException("Нет Wi-Fi/LAN")
+        val api = apiFor(stored)
+        repository.ensureAccount(stored.session.userId)
+        val task = api.getTask(taskId)
+        repository.upsertTask(task, replaceEvents = task.events.isNotEmpty())
+        return task
+    }
+
+    suspend fun createTask(
+        request: TaskCreateRequest,
+        idempotencyKey: String,
+    ): TaskCreateResponseDto {
+        val stored = currentStored() ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) throw IOException("Нет Wi-Fi/LAN")
+        val api = apiFor(stored)
+        repository.ensureAccount(stored.session.userId)
+        val response = api.createTask(request, idempotencyKey)
+        repository.confirmTaskCreated(response, stored.session.userId)
+        return response
+    }
+
+    suspend fun updateTask(taskId: String, request: TaskUpdateRequest): TaskDto {
+        val stored = currentStored() ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) throw IOException("Нет Wi-Fi/LAN")
+        val api = apiFor(stored)
+        repository.ensureAccount(stored.session.userId)
+        val task = api.updateTask(taskId, request)
+        repository.upsertTask(task, replaceEvents = task.events.isNotEmpty())
+        return task
+    }
+
+    suspend fun changeTaskStatus(taskId: String, status: String, comment: String? = null): TaskDto {
+        val stored = currentStored() ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) throw IOException("Нет Wi-Fi/LAN")
+        val api = apiFor(stored)
+        repository.ensureAccount(stored.session.userId)
+        val task = api.changeTaskStatus(taskId, status, comment)
+        repository.upsertTask(task, replaceEvents = task.events.isNotEmpty())
+        return task
+    }
+
+    suspend fun cancelTask(taskId: String, reason: String? = null): TaskDto {
+        val stored = currentStored() ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) throw IOException("Нет Wi-Fi/LAN")
+        val api = apiFor(stored)
+        repository.ensureAccount(stored.session.userId)
+        val task = api.cancelTask(taskId, reason)
+        repository.upsertTask(task, replaceEvents = task.events.isNotEmpty())
+        return task
+    }
+
+    suspend fun reopenTask(taskId: String, comment: String? = null): TaskDto {
+        val stored = currentStored() ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) throw IOException("Нет Wi-Fi/LAN")
+        val api = apiFor(stored)
+        repository.ensureAccount(stored.session.userId)
+        val task = api.reopenTask(taskId, comment)
+        repository.upsertTask(task, replaceEvents = task.events.isNotEmpty())
+        return task
+    }
+
+    // ---------------------------------------------------------------------
     // Внутренняя синхронизация
     // ---------------------------------------------------------------------
 
     private suspend fun syncLocked(): SyncReport {
-        val stored = store.currentSession() ?: return SyncReport.NoSession
+        val stored = currentStored() ?: return SyncReport.NoSession
         if (!LanNetwork.isAvailable(appContext)) return SyncReport.Offline
         val userId = stored.session.userId
-        val api = ApiClient(stored.server, stored.session.accessToken)
+        val api = apiFor(stored)
         repository.ensureAccount(userId)
 
         var state = repository.syncState()
@@ -173,7 +273,7 @@ class SyncEngine(
             return SyncReport.Fallback(state.lastSeq)
         }
         if (state == null || state.serverEpoch.isNullOrBlank()) {
-            val snapshot = trySnapshot(api, userId)
+            val snapshot = trySnapshot(api, userId, stored.session.role)
             if (snapshot == null) {
                 flushReads(api, userId)
                 flushOutbox(api, userId)
@@ -197,7 +297,7 @@ class SyncEngine(
         } catch (e: SnapshotRequired) {
             Log.i(TAG, "SNAPSHOT_REQUIRED: сбрасываем кэш и делаем snapshot")
             repository.resetForSnapshot(userId)
-            val snapshot = trySnapshot(api, userId)
+            val snapshot = trySnapshot(api, userId, stored.session.role)
             if (snapshot == null) {
                 flushReads(api, userId)
                 flushOutbox(api, userId)
@@ -223,7 +323,11 @@ class SyncEngine(
      * @return SnapshotDto при успехе; null, если /snapshot недоступен и кэш
      *         собран fallback-путём /chats + /messages.
      */
-    private suspend fun trySnapshot(api: ApiClient, userId: String): SnapshotDto? {
+    private suspend fun trySnapshot(
+        api: ApiClient,
+        userId: String,
+        role: String,
+    ): SnapshotDto? {
         return try {
             val snapshot = api.snapshot(messageLimitPerChat = 50)
             repository.replaceWithSnapshot(snapshot, userId)
@@ -231,7 +335,7 @@ class SyncEngine(
         } catch (e: ApiException) {
             if (e.httpCode == 404 || e.httpCode == 405 || e.code == "NOT_FOUND") {
                 Log.w(TAG, "GET /snapshot недоступен, fallback на /chats + /messages")
-                populateFallback(api, userId)
+                populateFallback(api, userId, role)
                 null
             } else {
                 throw e
@@ -240,7 +344,7 @@ class SyncEngine(
     }
 
     /** Fallback-первичная загрузка, пока сервер не реализовал /snapshot. */
-    private suspend fun populateFallback(api: ApiClient, userId: String) {
+    private suspend fun populateFallback(api: ApiClient, userId: String, role: String) {
         val chats = ArrayList<ChatDto>()
         var cursor: String? = null
         var guard = 0
@@ -264,6 +368,33 @@ class SyncEngine(
         }
         val epoch = runCatching { api.serverInfo().serverEpoch }.getOrNull()
         repository.markFallback(userId, epoch)
+        loadTasksForFallback(api, userId, role)
+    }
+
+    private suspend fun loadTasksForFallback(api: ApiClient, userId: String, role: String) {
+        val roles = buildList {
+            add("assignee")
+            if (role == "manager" || role == "admin") add("creator")
+            if (role == "admin") add("all")
+        }
+        for (taskRole in roles) {
+            var cursor: String? = null
+            var pages = 0
+            while (pages < MAX_TASK_PAGES) {
+                pages += 1
+                val page = try {
+                    api.listTasks(role = taskRole, limit = 100, cursor = cursor)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Fallback /tasks ($taskRole) недоступен: ${e.message}")
+                    break
+                }
+                repository.upsertTasks(page.items)
+                if (!page.hasMore) break
+                cursor = page.nextCursor ?: break
+            }
+        }
     }
 
     private suspend fun catchUp(api: ApiClient, userId: String) {
@@ -330,13 +461,19 @@ class SyncEngine(
     private suspend fun flushOutbox(api: ApiClient, userId: String) {
         for (message in repository.pendingOutbox()) {
             val clientMsgId = message.clientMsgId ?: continue
-            val text = message.text ?: continue
+            val text = message.text
+            val attachmentIds = attachmentIdsFromJson(message.attachmentIdsJson)
+            if (text.isNullOrBlank() && attachmentIds.isEmpty()) {
+                repository.markOutboxFailed(message.id, "Сообщение пустое")
+                continue
+            }
             repository.markSending(message.id)
             try {
                 val dto = api.sendMessage(
                     chatId = message.chatId,
                     clientMsgId = clientMsgId,
                     text = text,
+                    attachmentIds = attachmentIds,
                 )
                 repository.confirmSent(dto, userId, clientMsgId)
             } catch (e: CancellationException) {
@@ -385,6 +522,7 @@ class SyncEngine(
         private const val TAG = "SyncEngine"
         private const val MAX_CHAT_PAGES = 50
         private const val MAX_SYNC_PAGES = 200
+        private const val MAX_TASK_PAGES = 10
 
         /** Один процесс — один курсор: UI, FGS и WorkManager не идут в /sync параллельно. */
         private val GLOBAL_MUTEX = Mutex()

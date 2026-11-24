@@ -31,7 +31,8 @@ public:
     void setUnreadCount(int count);
 
 public slots:
-    void notify(const QString &title, const QString &message);
+    void notify(const QString &title, const QString &message,
+                bool critical = false);
 
 signals:
     void openRequested();

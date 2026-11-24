@@ -1,6 +1,7 @@
 #include "traycontroller.h"
 
 #include <QAction>
+#include <QFont>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
@@ -9,7 +10,7 @@
 
 namespace {
 
-QPixmap renderIcon(int size)
+QPixmap renderIcon(int size, int badgeCount)
 {
     QPixmap pixmap(size, size);
     pixmap.fill(Qt::transparent);
@@ -39,6 +40,27 @@ QPixmap renderIcon(int size)
     for (int index = -1; index <= 1; ++index) {
         painter.drawEllipse(QPointF(size * 0.5 + index * size * 0.18, dotY),
                             dotRadius, dotRadius);
+    }
+
+    if (badgeCount > 0) {
+        const qreal badgeDiameter = size * 0.46;
+        const QRectF badgeRect(size - badgeDiameter - size * 0.02,
+                               size - badgeDiameter - size * 0.02,
+                               badgeDiameter, badgeDiameter);
+        painter.setPen(QPen(QColor(255, 255, 255), qMax(1.0, size * 0.04)));
+        painter.setBrush(QColor(0xD9, 0x30, 0x25));
+        painter.drawEllipse(badgeRect);
+
+        if (size >= 24) {
+            QFont font = painter.font();
+            font.setBold(true);
+            font.setPixelSize(qMax(8, static_cast<int>(size * 0.30)));
+            painter.setFont(font);
+            painter.setPen(Qt::white);
+            const QString text = badgeCount > 99 ? QStringLiteral("99+")
+                                                 : QString::number(badgeCount);
+            painter.drawText(badgeRect, Qt::AlignCenter, text);
+        }
     }
     painter.end();
 
@@ -127,6 +149,18 @@ void TrayController::setAutostart(bool enabled)
     m_autostartAction->setChecked(enabled);
 }
 
+void TrayController::setBadgeCount(int count)
+{
+    m_badgeCount = qMax(0, count);
+    m_tray->setToolTip(
+        m_badgeCount > 0
+            ? QStringLiteral("LanChat — Modern client · активных заданий: %1")
+                  .arg(m_badgeCount)
+            : QStringLiteral("LanChat — Modern client"));
+    m_icon = createIcon(m_badgeCount);
+    m_tray->setIcon(m_icon);
+}
+
 void TrayController::showMessage(const QString &title, const QString &text,
                                  QSystemTrayIcon::MessageIcon icon, int timeoutMs)
 {
@@ -136,11 +170,11 @@ void TrayController::showMessage(const QString &title, const QString &text,
     m_tray->showMessage(title, text, icon, timeoutMs);
 }
 
-QIcon TrayController::createIcon()
+QIcon TrayController::createIcon(int badgeCount)
 {
     QIcon icon;
     for (int size : {16, 20, 24, 32, 48, 64, 128}) {
-        icon.addPixmap(renderIcon(size));
+        icon.addPixmap(renderIcon(size, badgeCount));
     }
     return icon;
 }

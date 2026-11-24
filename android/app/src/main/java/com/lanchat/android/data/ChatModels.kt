@@ -53,6 +53,11 @@ data class MessageDto(
     val deletedAt: Long?,
     val replyToId: String?,
     val forwardedFromId: String?,
+    val attachments: List<AttachmentDto> = emptyList(),
+    /** Карточка задания: message.type == "task". */
+    val taskId: String? = null,
+    /** Опционально сервер может вложить полную карточку задания. */
+    val task: TaskDto? = null,
 )
 
 data class ChatPageDto(
@@ -89,6 +94,7 @@ data class SnapshotDto(
     val chats: List<ChatDto>,
     val messages: List<MessageDto>,
     val messageLimitPerChat: Int,
+    val tasks: List<TaskDto> = emptyList(),
 )
 
 data class ChatPinDto(
@@ -130,6 +136,11 @@ object EventTypes {
     const val CHAT_UNPINNED = "chat.unpinned"
     const val READ_UPDATED = "read.updated"
     const val TASK_CREATED = "task.created"
+    const val TASK_UPDATED = "task.updated"
+    const val TASK_STATUS_CHANGED = "task.status_changed"
+    const val TASK_CANCELLED = "task.cancelled"
+    /** Сервер v2 фактически присылает task.reopened (см. server/internal/chat/tasks.go). */
+    const val TASK_REOPENED = "task.reopened"
     const val FILE_DELETED = "file.deleted"
     const val ATTACHMENT_DELETED = "attachment.deleted"
 }

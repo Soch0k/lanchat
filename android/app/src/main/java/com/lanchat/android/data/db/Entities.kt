@@ -39,6 +39,8 @@ data class ChatEntity(
     @ColumnInfo(name = "last_message_at") val lastMessageAt: Long? = null,
     @ColumnInfo(name = "last_message_seq") val lastMessageSeq: Long = 0,
     @ColumnInfo(name = "last_message_deleted") val lastMessageDeleted: Boolean = false,
+    /** Если последнее сообщение — карточка задания, здесь её task_id. */
+    @ColumnInfo(name = "last_message_task_id") val lastMessageTaskId: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
 ) {
@@ -90,6 +92,15 @@ data class MessageEntity(
     @ColumnInfo(name = "forwarded_from_id") val forwardedFromId: String? = null,
     @ColumnInfo(name = "local_status") val localStatus: String = STATUS_SENT,
     @ColumnInfo(name = "error_message") val errorMessage: String? = null,
+    /**
+     * Метаданные вложений (JSON). Сами байты в Room не хранятся: файл лежит
+     * на сервере или во временном SAF-потоке.
+     */
+    @ColumnInfo(name = "attachments_json") val attachmentsJson: String? = null,
+    /** attachment_id для исходящего outbox: что привязать при отправке. */
+    @ColumnInfo(name = "attachment_ids_json") val attachmentIdsJson: String? = null,
+    /** task_id карточки задания (message.type == "task"). */
+    @ColumnInfo(name = "task_id") val taskId: String? = null,
 ) {
     val isPending: Boolean get() = localStatus == STATUS_PENDING || localStatus == STATUS_SENDING
     val isFailed: Boolean get() = localStatus == STATUS_FAILED
@@ -138,6 +149,38 @@ data class PinEntity(
     val position: Int = 0,
 )
 
+/**
+ * Метаданные элемента «Избранного» (id + имя/размер/MIME, без байтов).
+ * `protected=false` всегда: сервер не защищает saved-файлы от автоочистки.
+ */
+@Entity(
+    tableName = "saved_items",
+    indices = [
+        Index(value = ["created_at"]),
+        Index(value = ["attachment_id"]),
+        Index(value = ["message_id"]),
+    ],
+)
+data class SavedItemEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "user_id") val userId: String,
+    @ColumnInfo(name = "message_id") val messageId: String?,
+    @ColumnInfo(name = "attachment_id") val attachmentId: String?,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "protected") val isProtected: Boolean = false,
+    @ColumnInfo(name = "retention_notice") val retentionNotice: String,
+    @ColumnInfo(name = "filename") val filename: String?,
+    @ColumnInfo(name = "mime") val mime: String?,
+    @ColumnInfo(name = "size") val size: Long?,
+    @ColumnInfo(name = "kind") val kind: String?,
+    @ColumnInfo(name = "message_text") val messageText: String?,
+) {
+    val displayName: String
+        get() = filename?.takeIf { it.isNotBlank() }
+            ?: messageText?.takeIf { it.isNotBlank() }
+            ?: "Сохранённый элемент"
+}
+
 /** Строка списка чатов: чат + данные закрепления из LEFT JOIN. */
 data class ChatListRow(
     @Embedded val chat: ChatEntity,
@@ -146,3 +189,67 @@ data class ChatListRow(
 ) {
     val isPinned: Boolean get() = pinnedAt != null
 }
+
+/**
+ * Задание из /snapshot, /tasks и WS-событий. Названия участников не хранятся:
+ * подставляются из кэша чатов, чтобы не дублировать справочник пользователей.
+ */
+@Entity(
+    tableName = "tasks",
+    indices = [
+        Index("chat_id"),
+        Index("assignee_id"),
+        Index("creator_id"),
+        Index("status"),
+        Index("due_date"),
+        Index("updated_at"),
+    ],
+)
+data class TaskEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "chat_id") val chatId: String,
+    @ColumnInfo(name = "source_message_id") val sourceMessageId: String?,
+    @ColumnInfo(name = "creator_id") val creatorId: String,
+    @ColumnInfo(name = "assignee_id") val assigneeId: String,
+    val title: String,
+    val description: String?,
+    val priority: String = "normal",
+    /** ISO DATE `YYYY-MM-DD`, только для priority=deadline. */
+    @ColumnInfo(name = "due_date") val dueDate: String? = null,
+    val status: String = "new",
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    @ColumnInfo(name = "completed_at") val completedAt: Long? = null,
+    @ColumnInfo(name = "cancelled_at") val cancelledAt: Long? = null,
+    /** Серверный флаг (TZ компании); клиент дополнительно считает локально. */
+    val overdue: Boolean = false,
+    @ColumnInfo(name = "task_card_message_id") val taskCardMessageId: String? = null,
+    @ColumnInfo(name = "attachments_json") val attachmentsJson: String? = null,
+    @ColumnInfo(name = "last_event_seq") val lastEventSeq: Long = 0,
+) {
+    val isActive: Boolean get() = status == "new" || status == "in_progress"
+
+    fun isOverdue(today: String): Boolean =
+        dueDate != null && isActive && dueDate < today
+
+    fun isOverdueNow(): Boolean = isOverdue(java.time.LocalDate.now().toString())
+}
+
+/** Локальный кэш task_events: аудит из GET /tasks/{id} и последние sync-события. */
+@Entity(
+    tableName = "task_events",
+    indices = [
+        Index("task_id"),
+        Index("created_at"),
+    ],
+)
+data class TaskEventEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "task_id") val taskId: String,
+    @ColumnInfo(name = "actor_id") val actorId: String?,
+    val type: String,
+    @ColumnInfo(name = "from_status") val fromStatus: String? = null,
+    @ColumnInfo(name = "to_status") val toStatus: String? = null,
+    val payload: String = "{}",
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)

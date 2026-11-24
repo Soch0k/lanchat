@@ -1,7 +1,7 @@
 {
   "seq": 184003,
   "type": "message.created",
-  "ts": "2026-11-23T09:12:30Z",
+  "ts": "2026-11-23T09:12:30.000000Z",
   "data": {
     "message": {
       "id": "018f4e2a-7c31-7000-8000-000000000201",
@@ -25,8 +25,8 @@
           "duration_seconds": null,
           "thumbnail_available": false,
           "uploaded_by": "018f4e2a-7c31-7000-8000-000000000003",
-          "linked_at": "2026-11-23T09:12:30Z",
-          "created_at": "2026-11-23T09:12:10Z",
+          "linked_at": "2026-11-23T09:12:30.000000Z",
+          "created_at": "2026-11-23T09:12:10.000000Z",
           "deleted_at": null,
           "deleted_reason": null,
           "protected": false,
@@ -35,7 +35,7 @@
       ],
       "task_id": null,
       "client_msg_id": "018f4e2a-7c31-7000-8000-000000000901",
-      "created_at": "2026-11-23T09:12:30Z",
+      "created_at": "2026-11-23T09:12:30.000000Z",
       "edited_at": null,
       "deleted_at": null,
       "deleted_by": null,

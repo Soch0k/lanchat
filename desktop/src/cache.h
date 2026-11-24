@@ -32,6 +32,12 @@ public:
     QVector<Message> loadMessages(const QString &chatId, int limit = 50,
                                   qint64 beforeSeq = 0);
     bool tombstoneMessage(const QString &messageId, qint64 deletedAtMs);
+    bool removeMessage(const QString &messageId);
+
+    // Метаданные «Избранного» (без файлов). Файлы на диск кэша не пишутся.
+    bool saveSavedItems(const QVector<SavedItem> &items);
+    QVector<SavedItem> loadSavedItems();
+    bool removeSavedItem(const QString &savedId);
 
     bool saveUsers(const QVector<UserSummary> &users);
     QVector<UserSummary> loadUsers();

@@ -14,7 +14,36 @@
 
 namespace {
 
-constexpr int kSchemaVersion = 2;
+constexpr int kSchemaVersion = 3;
+
+QString attachmentsToJson(const QVector<Attachment> &attachments)
+{
+    QJsonArray array;
+    for (const Attachment &attachment : attachments) {
+        array.append(attachment.toJson());
+    }
+    return QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+
+QVector<Attachment> attachmentsFromJson(const QString &json)
+{
+    QVector<Attachment> attachments;
+    const QJsonDocument document = QJsonDocument::fromJson(json.toUtf8());
+    if (!document.isArray()) {
+        return attachments;
+    }
+    const QJsonArray array = document.array();
+    attachments.reserve(array.size());
+    for (const QJsonValue &value : array) {
+        if (value.isObject()) {
+            const Attachment attachment = Attachment::fromJson(value.toObject());
+            if (attachment.isValid()) {
+                attachments.append(attachment);
+            }
+        }
+    }
+    return attachments;
+}
 
 QString membersToJson(const QVector<ChatMember> &members)
 {
@@ -268,6 +297,28 @@ bool Cache::migrate()
         }
     }
 
+    if (currentVersion < 3) {
+        const QStringList statements = {
+            QStringLiteral(
+                "ALTER TABLE messages ADD COLUMN attachments_json "
+                "TEXT NOT NULL DEFAULT '[]'"),
+            QStringLiteral(
+                "CREATE TABLE IF NOT EXISTS saved_items ("
+                "id TEXT PRIMARY KEY NOT NULL,"
+                "user_id TEXT NOT NULL DEFAULT '',"
+                "message_id TEXT NOT NULL DEFAULT '',"
+                "attachment_id TEXT NOT NULL DEFAULT '',"
+                "created_at_ms INTEGER NOT NULL DEFAULT 0,"
+                "item_json TEXT NOT NULL DEFAULT '{}')"),
+            QStringLiteral(
+                "CREATE INDEX IF NOT EXISTS idx_saved_message "
+                "ON saved_items(message_id)"),
+        };
+        if (!runMigration(3, statements)) {
+            return false;
+        }
+    }
+
     return true;
 }
 
@@ -448,8 +499,9 @@ bool Cache::saveMessage(const Message &message)
     query.prepare(QStringLiteral(
         "INSERT OR REPLACE INTO messages ("
         "id, chat_id, seq, sender_id, type, text, reply_to_id, client_msg_id,"
-        "created_at_ms, edited_at_ms, deleted_at_ms, attachment_count) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        "created_at_ms, edited_at_ms, deleted_at_ms, attachment_count,"
+        "attachments_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
     query.addBindValue(message.id);
     query.addBindValue(message.chatId);
     query.addBindValue(message.seq);
@@ -462,6 +514,7 @@ bool Cache::saveMessage(const Message &message)
     query.addBindValue(message.editedAtMs);
     query.addBindValue(message.deletedAtMs);
     query.addBindValue(message.attachmentCount);
+    query.addBindValue(attachmentsToJson(message.attachments));
     if (!query.exec()) {
         setError(QStringLiteral("Не удалось сохранить сообщение: %1")
                      .arg(query.lastError().text()));
@@ -485,8 +538,9 @@ bool Cache::saveMessages(const QVector<Message> &messages)
     query.prepare(QStringLiteral(
         "INSERT OR REPLACE INTO messages ("
         "id, chat_id, seq, sender_id, type, text, reply_to_id, client_msg_id,"
-        "created_at_ms, edited_at_ms, deleted_at_ms, attachment_count) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+        "created_at_ms, edited_at_ms, deleted_at_ms, attachment_count,"
+        "attachments_json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"));
 
     for (const Message &message : messages) {
         if (message.id.isEmpty()) {
@@ -504,6 +558,7 @@ bool Cache::saveMessages(const QVector<Message> &messages)
         query.bindValue(9, message.editedAtMs);
         query.bindValue(10, message.deletedAtMs);
         query.bindValue(11, message.attachmentCount);
+        query.bindValue(12, attachmentsToJson(message.attachments));
         if (!query.exec()) {
             setError(QStringLiteral("Не удалось сохранить сообщение: %1")
                          .arg(query.lastError().text()));
@@ -534,7 +589,7 @@ QVector<Message> Cache::loadMessages(const QString &chatId, int limit,
     QString sql = QStringLiteral(
         "SELECT id, chat_id, seq, sender_id, type, text, reply_to_id,"
         "client_msg_id, created_at_ms, edited_at_ms, deleted_at_ms,"
-        "attachment_count FROM messages WHERE chat_id = ?");
+        "attachment_count, attachments_json FROM messages WHERE chat_id = ?");
     if (beforeSeq > 0) {
         sql += QStringLiteral(" AND seq < ?");
     }
@@ -568,6 +623,10 @@ QVector<Message> Cache::loadMessages(const QString &chatId, int limit,
         message.editedAtMs = query.value(9).toLongLong();
         message.deletedAtMs = query.value(10).toLongLong();
         message.attachmentCount = query.value(11).toInt();
+        message.attachments = attachmentsFromJson(query.value(12).toString());
+        if (!message.attachments.isEmpty()) {
+            message.attachmentCount = message.attachments.size();
+        }
         messages.append(message);
     }
 
@@ -588,6 +647,115 @@ bool Cache::tombstoneMessage(const QString &messageId, qint64 deletedAtMs)
     query.addBindValue(messageId);
     if (!query.exec()) {
         setError(QStringLiteral("Не удалось обновить удалённое сообщение: %1")
+                     .arg(query.lastError().text()));
+        return false;
+    }
+    return true;
+}
+
+bool Cache::removeMessage(const QString &messageId)
+{
+    if (!isOpen() || messageId.isEmpty()) {
+        return false;
+    }
+
+    QSqlQuery query(m_database);
+    query.prepare(QStringLiteral("DELETE FROM messages WHERE id = ?"));
+    query.addBindValue(messageId);
+    if (!query.exec()) {
+        setError(QStringLiteral("Не удалось удалить сообщение из кэша: %1")
+                     .arg(query.lastError().text()));
+        return false;
+    }
+    return true;
+}
+
+bool Cache::saveSavedItems(const QVector<SavedItem> &items)
+{
+    if (!isOpen()) {
+        return false;
+    }
+    if (!m_database.transaction()) {
+        setError(QStringLiteral("Не удалось начать запись «Избранного»: %1")
+                     .arg(m_database.lastError().text()));
+        return false;
+    }
+
+    QSqlQuery query(m_database);
+    query.prepare(QStringLiteral(
+        "INSERT OR REPLACE INTO saved_items ("
+        "id, user_id, message_id, attachment_id, created_at_ms, item_json) "
+        "VALUES (?, ?, ?, ?, ?, ?)"));
+    for (const SavedItem &item : items) {
+        if (!item.isValid()) {
+            continue;
+        }
+        query.bindValue(0, item.id);
+        query.bindValue(1, item.userId);
+        query.bindValue(2, item.messageId);
+        query.bindValue(3, item.attachmentId);
+        query.bindValue(4, item.createdAtMs);
+        query.bindValue(5, QString::fromUtf8(
+            QJsonDocument(item.toJson()).toJson(QJsonDocument::Compact)));
+        if (!query.exec()) {
+            setError(QStringLiteral("Не удалось сохранить элемент «Избранного»: %1")
+                         .arg(query.lastError().text()));
+            m_database.rollback();
+            return false;
+        }
+        query.finish();
+    }
+
+    if (!m_database.commit()) {
+        setError(QStringLiteral("Не удалось сохранить «Избранное»: %1")
+                     .arg(m_database.lastError().text()));
+        m_database.rollback();
+        return false;
+    }
+    return true;
+}
+
+QVector<SavedItem> Cache::loadSavedItems()
+{
+    QVector<SavedItem> items;
+    if (!isOpen()) {
+        return items;
+    }
+
+    QSqlQuery query(m_database);
+    query.prepare(QStringLiteral(
+        "SELECT item_json FROM saved_items ORDER BY created_at_ms DESC"));
+    if (!query.exec()) {
+        setError(QStringLiteral("Не удалось прочитать «Избранное» из кэша: %1")
+                     .arg(query.lastError().text()));
+        return items;
+    }
+
+    while (query.next()) {
+        const QJsonDocument document =
+            QJsonDocument::fromJson(query.value(0).toString().toUtf8());
+        if (!document.isObject()) {
+            continue;
+        }
+        const SavedItem item = SavedItem::fromJson(document.object());
+        if (item.isValid()) {
+            items.append(item);
+        }
+    }
+    return items;
+}
+
+bool Cache::removeSavedItem(const QString &savedId)
+{
+    if (!isOpen() || savedId.isEmpty()) {
+        return false;
+    }
+
+    QSqlQuery query(m_database);
+    query.prepare(QStringLiteral("DELETE FROM saved_items WHERE id = ?"));
+    query.addBindValue(savedId);
+    if (!query.exec()) {
+        setError(QStringLiteral("Не удалось удалить элемент из кэша «Избранного»: %1")
                      .arg(query.lastError().text()));
         return false;
     }
@@ -726,6 +894,7 @@ bool Cache::clearChatData()
     for (const QString &statement : {
              QStringLiteral("DELETE FROM messages"),
              QStringLiteral("DELETE FROM chats"),
+             QStringLiteral("DELETE FROM saved_items"),
              QStringLiteral("DELETE FROM sync_state"),
          }) {
         if (!query.exec(statement)) {

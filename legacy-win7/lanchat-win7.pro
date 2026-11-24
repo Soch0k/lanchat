@@ -2,12 +2,16 @@
 # Build: Qt 5.15.19-lts-lgpl, MSVC 2019 (v142), C++17, x64 by default.
 # This project intentionally uses Qt Widgets only: Win7 has no reliable
 # OpenGL/QML stack and the client must stay feature-frozen and small.
+#
+# Qt 5.15 is the only supported release toolchain. The optional
+# CONFIG+=qt6_syntax_check switch exists solely to compile-check the sources
+# against a newer Qt on CI/Linux; it must never be used for a Win7 artifact.
 
-QT += widgets network
+QT += widgets network websockets sql concurrent
 
 TEMPLATE = app
 TARGET = LanChatWin7
-VERSION = 0.1.0
+VERSION = 0.2.0
 
 CONFIG += c++17 warn_on
 CONFIG -= app_bundle
@@ -28,13 +32,29 @@ SOURCES += \
     src/mainwindow.cpp \
     src/loginwidget.cpp \
     src/apiclient.cpp \
-    src/traycontroller.cpp
+    src/wsclient.cpp \
+    src/traycontroller.cpp \
+    src/chatpage.cpp \
+    src/savedpage.cpp \
+    src/taskspage.cpp \
+    src/taskdialog.cpp \
+    src/taskutils.cpp \
+    src/format.cpp \
+    src/rdpcontroller.cpp
 
 HEADERS += \
     src/mainwindow.h \
     src/loginwidget.h \
     src/apiclient.h \
-    src/traycontroller.h
+    src/wsclient.h \
+    src/traycontroller.h \
+    src/chatpage.h \
+    src/savedpage.h \
+    src/taskspage.h \
+    src/taskdialog.h \
+    src/taskutils.h \
+    src/format.h \
+    src/rdpcontroller.h
 
 msvc {
     # Russian UI strings are stored as UTF-8 in the source files.
@@ -49,4 +69,11 @@ win32 {
     QMAKE_TARGET_PRODUCT = "LanChat for Windows 7"
     QMAKE_TARGET_DESCRIPTION = "LanChat legacy client (Windows 7)"
     QMAKE_TARGET_COPYRIGHT = "LanChat"
+}
+
+# Temporary syntax-check build only: allows a Qt 6 host Qt to compile the
+# sources. main.cpp refuses Qt 6 unless this define is present. Never ship it.
+qt6_syntax_check {
+    DEFINES += LANCHAT_QT6_SYNTAX_CHECK
+    message("LanChat: Qt 6 syntax-check mode; Win7 release must use Qt 5.15")
 }

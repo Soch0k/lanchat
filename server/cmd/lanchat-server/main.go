@@ -3,13 +3,16 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // embed IANA zoneinfo for minimal Linux images
@@ -18,6 +21,7 @@ import (
 	"lanchat/server/internal/config"
 	"lanchat/server/internal/db"
 	"lanchat/server/internal/store"
+	"lanchat/server/internal/tlsca"
 	"lanchat/server/internal/version"
 )
 
@@ -54,10 +58,25 @@ func run() error {
 		return fmt.Errorf("migrate database: %w", err)
 	}
 
+	tlsState, err := setupTLS(cfg, logger)
+	if err != nil {
+		return err
+	}
+	var tlsOptions *api.TLSInfo
+	if tlsState != nil {
+		tlsOptions = &api.TLSInfo{
+			Enabled:           true,
+			FingerprintSHA256: tlsca.Fingerprint(tlsState.material.ServerCert),
+			HTTPSPort:         config.AddrPort(cfg.HTTPSAddr, 8443),
+			CAPEM:             tlsState.material.CACertPEM,
+		}
+	}
+
 	app, err := api.New(api.Options{
 		Config: cfg,
 		Store:  store.New(database),
 		Logger: logger,
+		TLS:    tlsOptions,
 	})
 	if err != nil {
 		return err
@@ -71,10 +90,26 @@ func run() error {
 		"version", version.Version,
 		"protocol", version.Protocol,
 		"http_addr", cfg.HTTPAddr,
+		"https_addr", cfg.HTTPSAddr,
+		"tls_mode", cfg.TLSMode,
+		"tls_enabled", tlsOptions != nil,
 		"data_dir", cfg.DataDir,
 		"timezone", cfg.Timezone,
 		"schema_version", schemaVersion,
 	)
+	if tlsState != nil {
+		logger.Info("https certificate ready",
+			"https_addr", cfg.HTTPSAddr,
+			"fingerprint_sha256", tlsOptions.FingerprintSHA256,
+			"ca_file", filepath.Join(cfg.TLSDir, "ca.crt"),
+			"cert_file", filepath.Join(cfg.TLSDir, "server.crt"),
+			"reused", tlsState.material.Reused,
+		)
+	} else if cfg.TLSMode == "off" {
+		logger.Info("tls disabled by configuration")
+	} else {
+		logger.Warn("tls disabled: automatic setup failed; pairing unavailable")
+	}
 
 	switch {
 	case !bootstrap.Enabled:
@@ -96,27 +131,36 @@ func run() error {
 		logger.Info("bootstrap enabled with token from LANCHAT_BOOTSTRAP_TOKEN")
 	}
 
-	server := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           app.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
+	httpServer := newHTTPServer(cfg.HTTPAddr, app.Handler())
+	var httpsServer *http.Server
+	if tlsState != nil {
+		httpsServer = newHTTPServer(cfg.HTTPSAddr, app.Handler())
 	}
 
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	serveErr := make(chan error, 1)
+	// Retention cleanup, startup catch-up and the 15-minute expired-upload
+	// scan stop when the signal context is cancelled.
+	app.StartBackground(signalCtx)
+
+	serveErr := make(chan error, 2)
 	go func() {
 		logger.Info("http server listening", "addr", cfg.HTTPAddr)
-		serveErr <- server.ListenAndServe()
+		serveErr <- httpServer.ListenAndServe()
 	}()
+	if httpsServer != nil {
+		go func() {
+			logger.Info("https server listening", "addr", cfg.HTTPSAddr)
+			serveErr <- httpsServer.Serve(tlsState.listener)
+		}()
+	}
 
 	select {
 	case err := <-serveErr:
+		shutdownServers(httpServer, httpsServer)
+		stop()
+		waitBackground(app, logger)
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("http server: %w", err)
 		}
@@ -125,12 +169,94 @@ func run() error {
 		logger.Info("shutdown signal received")
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		_ = server.Close()
+	if err := shutdownServers(httpServer, httpsServer); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
+	waitBackground(app, logger)
 	logger.Info("server stopped gracefully")
 	return nil
+}
+
+func waitBackground(app *api.App, logger *slog.Logger) {
+	waitCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := app.WaitBackground(waitCtx); err != nil {
+		logger.Warn("storage background jobs did not stop in time", "error", err)
+	}
+}
+
+type tlsRuntime struct {
+	material *tlsca.Material
+	listener net.Listener
+}
+
+func setupTLS(cfg config.Config, logger *slog.Logger) (*tlsRuntime, error) {
+	if cfg.TLSMode == "off" {
+		return nil, nil
+	}
+	extraHosts := append([]string{cfg.PublicHost}, cfg.TLSHosts...)
+	material, err := tlsca.Ensure(cfg.TLSDir, extraHosts)
+	if err != nil {
+		if cfg.TLSMode == "on" {
+			return nil, fmt.Errorf("tls: %w", err)
+		}
+		logger.Warn("tls certificate setup failed", "error", err)
+		return nil, nil
+	}
+	listener, err := net.Listen("tcp", cfg.HTTPSAddr)
+	if err != nil {
+		if cfg.TLSMode == "on" {
+			return nil, fmt.Errorf("listen https %s: %w", cfg.HTTPSAddr, err)
+		}
+		logger.Warn("https listen failed", "addr", cfg.HTTPSAddr, "error", err)
+		return nil, nil
+	}
+	return &tlsRuntime{
+		material: material,
+		listener: tls.NewListener(listener, material.TLSConfig()),
+	}, nil
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		// A 2 GiB chunked upload/download is a long-lived body stream. Keep a
+		// generous body deadline; headers and idle connections remain bounded.
+		ReadTimeout:    time.Hour,
+		WriteTimeout:   time.Hour,
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 1 << 20,
+	}
+}
+
+func shutdownServers(servers ...*http.Server) error {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	for _, server := range servers {
+		if server == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(server *http.Server) {
+			defer wg.Done()
+			if err := server.Shutdown(shutdownCtx); err != nil {
+				_ = server.Close()
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+			}
+		}(server)
+	}
+	wg.Wait()
+	return firstErr
 }

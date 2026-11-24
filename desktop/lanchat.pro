@@ -1,4 +1,4 @@
-QT += widgets network websockets sql
+QT += widgets network websockets sql concurrent
 
 CONFIG += c++17 warn_on utf8_source
 CONFIG -= qml quick
@@ -27,7 +27,17 @@ SOURCES += \
     src/models.cpp \
     src/cache.cpp \
     src/wsclient.cpp \
-    src/chatpage.cpp
+    src/chatpage.cpp \
+    src/securestore.cpp \
+    src/tlsconfig.cpp \
+    src/taskutils.cpp \
+    src/taskdialog.cpp \
+    src/taskspage.cpp \
+    src/rdpcontroller.cpp \
+    src/rdpsettings.cpp \
+    src/rdpsettingsdialog.cpp \
+    src/adminutils.cpp \
+    src/adminpage.cpp
 
 HEADERS += \
     src/mainwindow.h \
@@ -38,7 +48,25 @@ HEADERS += \
     src/models.h \
     src/cache.h \
     src/wsclient.h \
-    src/chatpage.h
+    src/chatpage.h \
+    src/securestore.h \
+    src/tlsconfig.h \
+    src/taskutils.h \
+    src/taskdialog.h \
+    src/taskspage.h \
+    src/rdpcontroller.h \
+    src/rdpsettings.h \
+    src/rdpsettingsdialog.h \
+    src/adminutils.h \
+    src/adminpage.h
+
+# Необязательный QR-рендер для пейринга Android. Без libqrencode клиент
+# собирается и показывает payload текстом, а не «нарисованный» QR.
+packagesExist(libqrencode) {
+    DEFINES += LANCHAT_HAVE_QRENCODE
+    CONFIG += link_pkgconfig
+    PKGCONFIG += libqrencode
+}
 
 unix:!macx {
     target.path = /usr/local/bin
@@ -50,4 +78,8 @@ win32 {
     QMAKE_TARGET_DESCRIPTION = "LanChat modern desktop client"
     QMAKE_TARGET_COMPANY = "LanChat"
     QMAKE_TARGET_COPYRIGHT = "LanChat"
+
+    # DPAPI для SecureStore.
+    win32-msvc*: LIBS += crypt32.lib
+    win32-g++: LIBS += -lcrypt32
 }

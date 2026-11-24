@@ -26,10 +26,11 @@ info:
     | 401 | `AUTH_INVALID`, `AUTH_EXPIRED`, `SESSION_REVOKED`, `BOOTSTRAP_TOKEN_INVALID` |
     | 403 | `FORBIDDEN`, `USER_DISABLED`, `PASSWORD_CHANGE_REQUIRED` |
     | 404 | `NOT_FOUND` |
-    | 409 | `CONFLICT`, `IDEMPOTENCY_MISMATCH`, `PIN_LIMIT_REACHED`, `TASK_INVALID_TRANSITION`, `SNAPSHOT_REQUIRED`, `OFFSET_MISMATCH`, `UPLOAD_INCOMPLETE`, `PROTECTED_FILE`, `PAIRING_ALREADY_REDEEMED`, `RDP_DISABLED`, `RDP_NOT_CONFIGURED`, `CLEANUP_IN_PROGRESS` |
-    | 410 | `PAIRING_EXPIRED`, `UPLOAD_EXPIRED`, `FILE_GONE`, `TASK_GONE` |
-    | 413 | `CHUNK_TOO_LARGE`, `FILE_TOO_LARGE` |
-    | 422 | `VALIDATION`, `TASK_ASSIGNEE_DISABLED`, `TASK_ASSIGNEE_CONTEXT_MISMATCH`, `TASK_PRIORITY_DATE_CONFLICT`, `TASK_DUE_DATE_IN_PAST`, `STORAGE_SETTINGS_INVALID` |
+    | 405 | `METHOD_NOT_ALLOWED` |
+    | 409 | `CONFLICT`, `IDEMPOTENCY_MISMATCH`, `PIN_LIMIT_REACHED`, `TASK_INVALID_TRANSITION`, `SNAPSHOT_REQUIRED`, `OFFSET_MISMATCH`, `UPLOAD_INCOMPLETE`, `PROTECTED_FILE`, `PAIRING_ALREADY_REDEEMED`, `RDP_DISABLED`, `RDP_NOT_CONFIGURED`, `CLEANUP_IN_PROGRESS`, `TLS_DISABLED` |
+    | 410 | `PAIRING_EXPIRED`, `UPLOAD_EXPIRED`, `GONE`, `FILE_GONE`, `TASK_GONE` |
+    | 413 | `CHUNK_TOO_LARGE`, `FILE_TOO_LARGE`, `PAYLOAD_TOO_LARGE` |
+    | 422 | `VALIDATION`, `TASK_ASSIGNEE_DISABLED`, `TASK_ASSIGNEE_CONTEXT_MISMATCH`, `TASK_PRIORITY_DATE_CONFLICT`, `TASK_DUE_DATE_IN_PAST`, `RDP_TARGET_MISMATCH`, `STORAGE_SETTINGS_INVALID` |
     | 426 | `VERSION_UNSUPPORTED` |
     | 429 | `RATE_LIMITED` |
     | 500 | `INTERNAL` |
@@ -41,10 +42,10 @@ info:
     - `client_msg_id` (UUID, уникален в рамках отправителя) — для
       `POST /chats/{chatId}/messages` и `POST /messages/{messageId}/forward`.
       Повтор возвращает существующее сообщение (`200`) и не создаёт дубль.
-    - `Idempotency-Key` — для создания пользователя, создания задания,
-      старта/завершения загрузки, сохранения/пересылки и ручной очистки.
-      Повтор с тем же телом возвращает исходный результат (`200`/`201`),
-      повтор с другим телом — `409 IDEMPOTENCY_MISMATCH`.
+    - `Idempotency-Key` — текущей реализацией поддерживается только для
+      создания задания (`POST /tasks`, scope: creator). Повтор с тем же телом
+      возвращает исходный результат (`200`), другое тело —
+      `409 IDEMPOTENCY_MISMATCH`. Остальные endpoint'ы его не обрабатывают.
     - `PUT /uploads/{uploadId}` идемпотентен по offset: повтор чанка — `204`,
       запись за `declared_size` отклоняется.
     - Изменение статуса задания идемпотентно: повтор возвращает текущее
@@ -76,16 +77,22 @@ info:
     `rdp_enabled` — пользовательский opt-in (default `false`), `rdp_port` default
     `3389`. Сервер не хранит RDP-пароли, не проксирует и не записывает трафик.
     Клиент admin запускает системный RDP-клиент и фиксирует запуск через
-    `POST /admin/users/{userId}/rdp-audit`. Без `rdp_enabled` — `409 RDP_DISABLED`.
+    `POST /admin/users/{userId}/rdp-audit` (ответ `204`). Без `rdp_enabled` —
+    `409 RDP_DISABLED`, без `rdp_host` — `409 RDP_NOT_CONFIGURED`, адрес не
+    совпал с настройками пользователя — `422 RDP_TARGET_MISMATCH`.
     Подробности — `GET /admin/users/{userId}/support`.
 
     ## Задания
 
     Исполнитель не выбирается в форме: `assignee_id` обязателен, но клиент
     подставляет его из контекста (автор сообщения, профиль, собеседник 1:1).
-    Сервер проверяет соответствие контексту. Offline-исполнитель допустим,
-    `disabled` — `422 TASK_ASSIGNEE_DISABLED`. `urgent`/`normal` не имеют
-    `due_date`, `deadline` требует дату не в прошлом.
+    Сервер проверяет соответствие контексту: direct — собеседник (или сам
+    создатель), группа — автор `source_message_id` (источник обязателен),
+    `saved` — сам создатель. Несовпадение —
+    `422 TASK_ASSIGNEE_CONTEXT_MISMATCH` (короткий alias
+    `ASSIGNEE_CONTEXT_MISMATCH` в старых черновиках). Offline-исполнитель
+    допустим, `disabled` — `422 TASK_ASSIGNEE_DISABLED`. `urgent`/`normal` не
+    имеют `due_date`, `deadline` требует дату не в прошлом.
 servers:
   - url: https://{host}:8443
     description: LAN-сервер (порт по умолчанию 8443)
@@ -120,17 +127,13 @@ x-policies:
     client_msg_id_fields:
       - client_msg_id
     endpoints:
-      - POST /api/v1/admin/users
-      - PUT /api/v1/admin/storage
-      - POST /api/v1/admin/storage/cleanup
       - POST /api/v1/tasks
-      - POST /api/v1/uploads
-      - POST /api/v1/uploads/{uploadId}/complete
-      - POST /api/v1/messages/{messageId}/forward
-      - POST /api/v1/messages/{messageId}/save
-      - POST /api/v1/files/{attachmentId}/save
-    replay_status: 200_or_original_2xx
+    replay_status: 200
     mismatch_code: IDEMPOTENCY_MISMATCH
+    notes:
+      - 'Idempotency-Key реализован только для POST /api/v1/tasks (scope: creator).'
+      - 'POST /chats/{chatId}/messages идемпотентен по client_msg_id (sender-scope).'
+      - 'Uploads/save/admin endpoints не используют Idempotency-Key в текущей реализации.'
   quota:
     base_bytes: quota_bytes
     daily_extra_bytes: daily_extra_quota_bytes
@@ -221,7 +224,7 @@ paths:
       operationId: getServerInfo
       summary: Информация о сервере
       description: |
-        Имя, версия, fingerprint CA, epoch и поддерживаемые фичи. Используется
+        Имя, версия, fingerprint сертификата (leaf), epoch и поддерживаемые фичи. Используется
         для discovery/диагностики до входа; секретов не содержит.
       security: []
       responses:
@@ -233,6 +236,49 @@ paths:
                 $ref: '#/components/schemas/ServerInfo'
         '426':
           $ref: '#/components/responses/VersionUnsupported'
+  /api/v1/server/ca:
+    get:
+      tags: [Server]
+      operationId: getServerCA
+      summary: Сертификат локального CA (PEM)
+      description: |
+        Публичный endpoint для импорта CA в desktop/Android. Возвращает PEM
+        (`application/x-pem-file`) с `Content-Disposition: attachment;
+        filename="lanchat-ca.crt"`. Тот же URL приходит в `tls.ca_url` и в
+        `/server/info`. Если TLS выключен — `409 TLS_DISABLED`.
+      security: []
+      responses:
+        '200':
+          description: CA certificate (PEM)
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              example: attachment; filename="lanchat-ca.crt"
+            X-Content-Type-Options:
+              schema:
+                type: string
+              example: nosniff
+          content:
+            application/x-pem-file:
+              schema:
+                type: string
+                description: Один или несколько PEM-блоков `CERTIFICATE`
+              example: |
+                -----BEGIN CERTIFICATE-----
+                MIIB...CA...
+                -----END CERTIFICATE-----
+        '409':
+          description: TLS выключен, CA недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: TLS_DISABLED
+                message: TLS не включён
+                details: {}
+                request_id: req_ca_01
   /api/v1/setup/bootstrap:
     post:
       tags: [Auth]
@@ -263,8 +309,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
-                code: BOOTSTRAP_TOKEN_INVALID
-                message: Bootstrap-токен недействителен или истёк
+                code: AUTH_INVALID
+                message: Недействительный bootstrap-токен
                 details: {}
                 request_id: req_bootstrap_01
         '409':
@@ -309,18 +355,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/LoginResponse'
         '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          description: Пользователь отключён
+          description: Неверный логин/пароль или учётная запись отключена
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                code: USER_DISABLED
-                message: Учётная запись отключена
-                details: {}
-                request_id: req_login_01
+              examples:
+                invalid:
+                  value:
+                    code: AUTH_INVALID
+                    message: Неверный логин или пароль
+                    details: {}
+                    request_id: req_login_01
+                disabled:
+                  value:
+                    code: AUTH_INVALID
+                    message: Учётная запись отключена
+                    details: {}
+                    request_id: req_login_02
         '426':
           $ref: '#/components/responses/VersionUnsupported'
         '429':
@@ -357,8 +409,11 @@ paths:
       operationId: logout
       summary: Выход и отзыв сессии
       description: |
-        Без тела отзывает текущую сессию. `all_sessions=true` — все сессии
-        пользователя; открытые WS закрываются кодом `4403`.
+        Без тела, с `Authorization: Bearer` или с `{"refresh_token": "..."}`
+        отзывает текущую сессию. Другие сессии не затрагиваются; для «везде»
+        используйте `POST /admin/users/{userId}/revoke-sessions` (admin).
+        Повторный logout идемпотентен (`204`).
+      security: []
       requestBody:
         required: false
         content:
@@ -376,10 +431,14 @@ paths:
       operationId: startPairing
       summary: Начать Android QR-пейринг
       description: |
-        Вызывается из desktop-клиента после входа сотрудника. Создаёт
-        одноразовый pairing-токен TTL 10 минут (60–600 секунд) и payload QR.
-        QR содержит адрес сервера, fingerprint CA, user_id и pairing-токен;
-        пароль в QR не попадает. Админ в сценарии не участвует.
+        Вызывается из desktop-клиента после входа сотрудника. Работает только
+        по HTTPS (`r.TLS != nil`); на HTTP-порту или при `LANCHAT_TLS=off` —
+        `409 TLS_DISABLED`. Создаёт одноразовый pairing-токен TTL 10 минут
+        (60–600 секунд, default 600) и payload QR. QR содержит адрес сервера,
+        leaf SHA-256 fingerprint, user_id и pairing-токен
+        (`lanchat://host:port?fp=<64 hex>&pair=<token>&v=2&uid=<user_id>`);
+        пароль в QR не попадает. В БД хранится только SHA-256 токена.
+        Админ в сценарии не участвует; CA доступен по `tls.ca_url`.
       requestBody:
         required: true
         content:
@@ -393,8 +452,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PairingStart'
-        '403':
-          $ref: '#/components/responses/Forbidden'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Pairing запрещён без HTTPS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: TLS_DISABLED
+                message: Pairing доступен только через HTTPS
+                details: {}
+                request_id: req_pair_tls_01
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/auth/pairing/redeem:
@@ -404,9 +476,10 @@ paths:
       summary: Обменять pairing-токен на сессию
       description: |
         Вызывается Android-клиентом после сканирования QR, когда телефон
-        подключился к нужной сети. Токен одноразовый; после успеха
-        инвалидируется и устройство появляется в сессиях пользователя.
-        Если Wi-Fi ещё нет, клиент показывает инструкцию и повторяет запрос.
+        подключился к нужной сети. Работает только по HTTPS; на HTTP-порту —
+        `409 TLS_DISABLED`. Токен одноразовый; после успеха инвалидируется и
+        устройство появляется в сессиях пользователя. Если Wi-Fi ещё нет,
+        клиент показывает инструкцию и повторяет запрос.
       security: []
       parameters:
         - $ref: '#/components/parameters/XClientVersion'
@@ -424,6 +497,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PairingRedeemResponse'
+        '401':
+          description: Пользователь отключён или недействителен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: AUTH_INVALID
+                message: Учётная запись отключена
+                details: {}
+                request_id: req_pair_04
         '400':
           description: Неверный или неизвестный pairing-токен
           content:
@@ -436,17 +520,25 @@ paths:
                 details: {}
                 request_id: req_pair_01
         '409':
-          description: Токен уже использован
+          description: Токен уже использован или pairing запрещён без HTTPS
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                code: PAIRING_ALREADY_REDEEMED
-                message: Pairing-токен уже использован
-                details:
-                  redeemed_at: '2026-11-23T12:05:00Z'
-                request_id: req_pair_02
+              examples:
+                redeemed:
+                  value:
+                    code: PAIRING_ALREADY_REDEEMED
+                    message: Pairing-токен уже использован
+                    details:
+                      redeemed_at: '2026-11-23T12:05:00Z'
+                    request_id: req_pair_02
+                tls_disabled:
+                  value:
+                    code: TLS_DISABLED
+                    message: Pairing доступен только через HTTPS
+                    details: {}
+                    request_id: req_pair_tls_02
         '410':
           description: Pairing-токен истёк
           content:
@@ -459,6 +551,8 @@ paths:
                 details:
                   expires_at: '2026-11-23T12:10:00Z'
                 request_id: req_pair_03
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /api/v1/me:
@@ -468,21 +562,24 @@ paths:
       summary: Текущий профиль
       responses:
         '200':
-          description: Профиль
+          description: Профиль (обёртка `user`)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Me'
+                $ref: '#/components/schemas/MeResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
     patch:
       tags: [Users]
       operationId: updateMe
-      summary: Изменить свой профиль
+      summary: Изменить свой профиль (RDP opt-in + hostname)
       description: |
-        Разрешены только контактные поля, аватар и RDP opt-in. Роль, статус,
-        username и руководитель меняются только администратором. Если
-        `rdp_enabled=true`, требуется `rdp_host` (или ранее сохранённый адрес).
+        Сервер принимает только `rdp_host`, `rdp_port`, `rdp_enabled` и
+        `hostname`. Роль, статус, username, контакты и руководитель меняются
+        только администратором; неизвестные поля игнорируются, тело без
+        разрешённых полей — `422`. Если `rdp_enabled=true`, требуется непустой
+        `rdp_host` (или ранее сохранённый адрес). Ответ — обёртка `user`, как
+        у `GET /me`.
       requestBody:
         required: true
         content:
@@ -495,7 +592,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Me'
+                $ref: '#/components/schemas/MeResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '422':
@@ -570,7 +667,10 @@ paths:
       tags: [Users]
       operationId: listUsers
       summary: Справочник сотрудников
-      description: Краткие поля; скрывает RDP-настройки, hostname и IP.
+      description: |
+        Краткие активные профили. Сервер возвращает до 500 записей и не
+        отдаёт RDP-настройки, hostname, IP, контакты и email. Фильтр — только
+        `query` (username, ФИО, должность, подразделение).
       parameters:
         - name: query
           in: query
@@ -579,24 +679,13 @@ paths:
           schema:
             type: string
             maxLength: 200
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
-          in: query
-          schema:
-            type: string
       responses:
         '200':
-          description: Страница справочника
+          description: Справочник (обёртка `users`)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UserPage'
+                $ref: '#/components/schemas/DirectoryResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
   /api/v1/users/{userId}:
@@ -604,6 +693,10 @@ paths:
       tags: [Users]
       operationId: getUser
       summary: Профиль сотрудника (краткий)
+      description: |
+        Запланировано, в текущей реализации сервер этот маршрут не
+        регистрирует (клиент получает `404`). Используйте `GET /users`.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/UserId'
       responses:
@@ -612,7 +705,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/BriefUser'
         '404':
           $ref: '#/components/responses/NotFound'
   /api/v1/admin/users:
@@ -629,28 +722,26 @@ paths:
           in: query
           schema:
             $ref: '#/components/schemas/UserStatus'
-        - name: role
-          in: query
-          schema:
-            $ref: '#/components/schemas/Role'
         - name: limit
           in: query
           schema:
             type: integer
             minimum: 1
-            maximum: 100
-            default: 50
-        - name: cursor
+            maximum: 500
+            default: 200
+        - name: offset
           in: query
           schema:
-            type: string
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         '200':
-          description: Страница пользователей
+          description: Страница пользователей (`users`, `total`, `limit`, `offset`)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UserPage'
+                $ref: '#/components/schemas/AdminUserPage'
         '403':
           $ref: '#/components/responses/Forbidden'
     post:
@@ -658,12 +749,12 @@ paths:
       operationId: adminCreateUser
       summary: Создать пользователя
       description: |
-        Пароль задаётся `temporary_password` или генерируется сервером.
-        Показывается один раз, `must_change_password=true`. Plaintext не хранится.
-        Повтор с тем же `Idempotency-Key` и телом возвращает созданного
-        пользователя и тот же одноразовый пароль (`200`).
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+        Пароль задаётся `temporary_password` (минимум 10 символов) или
+        генерируется сервером (16 символов). Показывается один раз,
+        `must_change_password=true`. Plaintext не хранится; Argon2id-хеш.
+        `workplace`/`department` — строки, не объекты. Неизвестный
+        `manager_id` — `422`. Заголовок `Idempotency-Key` текущей реализацией
+        не обрабатывается: повтор создаёт `409 CONFLICT` по username.
       requestBody:
         required: true
         content:
@@ -671,12 +762,6 @@ paths:
             schema:
               $ref: '#/components/schemas/AdminUserCreateRequest'
       responses:
-        '200':
-          description: Пользователь уже создан (идемпотентный повтор)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AdminUserCreateResponse'
         '201':
           description: Пользователь создан
           content:
@@ -686,7 +771,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: Username уже существует или Idempotency-Key конфликтует
+          description: Username уже существует
           content:
             application/json:
               schema:
@@ -698,6 +783,10 @@ paths:
       tags: [Admin]
       operationId: adminGetUser
       summary: Пользователь (admin)
+      description: |
+        Запланировано; текущая реализация не регистрирует `GET` для этого
+        пути (возвращается `404`). Используйте `GET /admin/users?query=`.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/UserId'
       responses:
@@ -706,7 +795,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/AdminUser'
         '404':
           $ref: '#/components/responses/NotFound'
     patch:
@@ -714,8 +803,10 @@ paths:
       operationId: adminUpdateUser
       summary: Изменить пользователя
       description: |
-        Роль, статус, ФИО, должность, подразделение, руководитель. RDP-настройки
-        пользователя меняет только сам пользователь через `PATCH /me`.
+        Меняет профиль, роль, статус, руководителя, заметки и RDP-поля.
+        Отключение (`status=disabled`) отзывает сессии. Нельзя отключить или
+        понизить последнего активного администратора и снять роль/отключить
+        самого себя — `409 CONFLICT`. Ответ — обёртка `user`.
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody:
@@ -730,11 +821,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/AdminUserResponse'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
   /api/v1/admin/users/{userId}/reset-password:
@@ -743,9 +836,12 @@ paths:
       operationId: adminResetPassword
       summary: Сбросить пароль
       description: |
-        Устанавливает временный пароль. Если тело не передано или
-        `generate=true`, сервер генерирует пароль и возвращает его один раз.
-        Отзывает все сессии пользователя.
+        Устанавливает временный пароль. Если тело не передано,
+        `temporary_password` пуст или `generate=true`, сервер генерирует
+        16-символьный пароль и возвращает его один раз. Устанавливает
+        `must_change_password=true`, отзывает все сессии пользователя, пишет
+        `admin.password_reset`. Сбросить собственный пароль через этот endpoint
+        нельзя — `409 CONFLICT` (используйте `POST /me/password`).
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody:
@@ -756,7 +852,7 @@ paths:
               $ref: '#/components/schemas/ResetPasswordRequest'
       responses:
         '200':
-          description: Пароль сброшен
+          description: Пароль сброшен; `user` содержит актуальное состояние
           content:
             application/json:
               schema:
@@ -765,6 +861,17 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Попытка сбросить собственный пароль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: CONFLICT
+                message: Нельзя сбросить собственный пароль через админский endpoint
+                details: {}
+                request_id: req_reset_01
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
   /api/v1/admin/users/{userId}/revoke-sessions:
@@ -772,22 +879,15 @@ paths:
       tags: [Admin]
       operationId: adminRevokeSessions
       summary: Разлогинить пользователя везде
-      description: Отзывает refresh-токены и закрывает WS-соединения (`4403`).
+      description: |
+        Отзывает все активные refresh-токены, закрывает WS-соединения (`4403`),
+        пишет `admin.sessions_revoked`. Идемпотентно: пользователь без сессий
+        тоже даёт `204`. Тело не требуется и не используется.
       parameters:
         - $ref: '#/components/parameters/UserId'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RevokeSessionsRequest'
       responses:
-        '200':
+        '204':
           description: Сессии отозваны
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RevokeSessionsResponse'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -800,25 +900,108 @@ paths:
       description: |
         Отзывает сессии, закрывает WS, запрещает вход и новые задания
         исполнителю. Существующие задания сохраняются. Идемпотентно.
+        Ответ — `200` с обёрткой `user` (фактическое поведение реализации).
+        Нельзя отключить себя или последнего активного администратора — `409`.
       parameters:
         - $ref: '#/components/parameters/UserId'
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DisableUserRequest'
       responses:
         '200':
           description: Пользователь отключён
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/AdminUserResponse'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/admin/users/{userId}/enable:
+    post:
+      tags: [Admin]
+      operationId: adminEnableUser
+      summary: Включить пользователя
+      description: |
+        Возвращает `status=active`. Идемпотентно; отозванные сессии не
+        восстанавливаются. Ответ — `200` с обёрткой `user`.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Пользователь включён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /api/v1/admin/users/{userId}/sessions:
+    get:
+      tags: [Admin]
+      operationId: adminListUserSessions
+      summary: Сессии пользователя (admin)
+      description: |
+        История устройств/сессий, включая отозванные, чтобы администратор
+        видел причину и время выхода. Ответ: `{user_id, items}`; поля сессии —
+        как в `/me/sessions`, `current` всегда `false` для чужой сессии.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Сессии пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSessionListResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/users/{userId}/sessions/{sessionId}:
+    delete:
+      tags: [Admin]
+      operationId: adminRevokeUserSession
+      summary: Отозвать одну сессию пользователя (admin)
+      description: |
+        Отзывает только сессию, принадлежащую `userId`. Если сессия принадлежит
+        другому пользователю, возвращается `404` (защита от перебора IDOR).
+        Идемпотентность не гарантируется: повтор уже отозванной сессии — `404`.
+        Пишет `admin.session_revoked`.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '204':
+          description: Сессия отозвана
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/admin/status:
+    get:
+      tags: [Admin]
+      operationId: adminGetStatus
+      summary: Сводка состояния сервера (admin)
+      description: |
+        Агрегированное состояние для админ-панели: версия, протокол, epoch,
+        uptime, проверки БД/хранилища, диск, счётчики, очистка и TLS. Секретов,
+        ключей и токенов нет; TLS-блок содержит только публичный fingerprint
+        листового сертификата и `ca_url`. `status=degraded`, если не прошла
+        хотя бы одна проверка.
+      responses:
+        '200':
+          description: Состояние сервера
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStatus'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/admin/users/{userId}/support:
     get:
       tags: [Admin]
@@ -847,9 +1030,14 @@ paths:
       operationId: adminRecordRdpLaunch
       summary: Зафиксировать запуск RDP
       description: |
-        Вызывается admin-клиентом перед/после запуска системного RDP-клиента.
-        Сервер проверяет `rdp_enabled` и пишет аудит: кто, к кому, когда, адрес,
-        тип клиента. Пароли не передаются. При `rdp_enabled=false` — `409 RDP_DISABLED`.
+        Вызывается admin-клиентом перед запуском системного RDP-клиента.
+        Сервер проверяет `rdp_enabled`, `rdp_host` и совпадение target с
+        настройками, пишет аудит `support.rdp_launched`: кто, к кому, когда,
+        адрес, тип клиента. Пароли не передаются. При `rdp_enabled=false` —
+        `409 RDP_DISABLED`, без хоста — `409 RDP_NOT_CONFIGURED`, другой
+        host/port — `422 RDP_TARGET_MISMATCH`. Успех — `204 No Content`.
+        Принимаются оба набора полей: `target_host`/`target_port` (канон) и
+        legacy-alias `host`/`port`.
       parameters:
         - $ref: '#/components/parameters/UserId'
       requestBody:
@@ -859,12 +1047,8 @@ paths:
             schema:
               $ref: '#/components/schemas/RdpAuditRequest'
       responses:
-        '201':
-          description: Запуск зафиксирован
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RdpAuditEntry'
+        '204':
+          description: Запуск зафиксирован (тела нет)
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -890,6 +1074,21 @@ paths:
                     details:
                       rdp_host: null
                     request_id: req_rdp_02
+        '422':
+          description: Адрес не совпал с настройками пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: RDP_TARGET_MISMATCH
+                message: Адрес не совпадает с настройками пользователя
+                details:
+                  target_host: 192.168.1.51
+                  target_port: 3389
+                  support_host: 192.168.1.50
+                  support_port: 3389
+                request_id: req_rdp_03
   /api/v1/admin/storage:
     get:
       tags: [Admin]
@@ -912,8 +1111,7 @@ paths:
         Полная замена изменяемых полей. Валидация: Q+E ≤ 80% тома, E 0–10 ГиБ,
         0 < C ≤ Q, max_file ≤ Q. Если Q+E уменьшены ниже `used`, настройки
         сохраняются, но новые загрузки блокируются до очистки; UI предупреждает.
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+        Idempotency-Key не используется.
       requestBody:
         required: true
         content:
@@ -969,11 +1167,11 @@ paths:
       summary: Запустить очистку вручную
       description: |
         Тот же алгоритм, что в 00:00, с `trigger=manual`; protected-файлы не
-        удаляются. Может идти дольше запроса — возвращается запуск, прогресс
-        виден в `CleanupRun`. Если очистка уже идёт — `409 CLEANUP_IN_PROGRESS`.
-        Повтор с тем же `Idempotency-Key` возвращает существующий запуск (`200`).
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+        удаляются. Может идти дольше запроса — возвращается запуск (`202`) и
+        прогресс виден в `CleanupRun`/`/admin/status`. `dry_run=true` пока не
+        поддерживается — `422 VALIDATION`. Если очистка уже идёт —
+        `409 CLEANUP_IN_PROGRESS`. Idempotency-Key текущей реализацией не
+        обрабатывается; каждый вызов создаёт новый запуск.
       requestBody:
         required: false
         content:
@@ -981,12 +1179,6 @@ paths:
             schema:
               $ref: '#/components/schemas/CleanupRequest'
       responses:
-        '200':
-          description: Запуск уже создан (идемпотентный повтор)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CleanupRun'
         '202':
           description: Очистка запущена
           content:
@@ -1007,6 +1199,8 @@ paths:
                 details:
                   run_id: 018f4e2a-7c31-7000-8000-0000000000aa
                 request_id: req_cleanup_01
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
   /api/v1/admin/audit:
     get:
       tags: [Admin]
@@ -1023,39 +1217,26 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: target_user_id
-          in: query
-          schema:
-            type: string
-            format: uuid
-        - name: from
-          in: query
-          schema:
-            type: string
-            format: date-time
-        - name: to
-          in: query
-          schema:
-            type: string
-            format: date-time
         - name: limit
           in: query
           schema:
             type: integer
             minimum: 1
-            maximum: 200
-            default: 50
-        - name: cursor
+            maximum: 500
+            default: 100
+        - name: offset
           in: query
           schema:
-            type: string
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         '200':
-          description: Страница аудита
+          description: '`{items, limit, offset}` (newest first)'
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AuditPage'
+                $ref: '#/components/schemas/AuditListResponse'
         '403':
           $ref: '#/components/responses/Forbidden'
   /api/v1/admin/protected/{attachmentId}/remove:
@@ -1064,9 +1245,10 @@ paths:
       operationId: adminRemoveProtectedAttachment
       summary: Снять защиту и удалить protected-вложение
       description: |
-        Аварийная операция: снимает защиту активного задания и удаляет blob,
-        возможна только admin, с `reason`, аудитом и уведомлением владельца.
-        Для «Избранного» не нужна — оно не protected.
+        Запланировано; текущая реализация не регистрирует этот маршрут
+        (`404`). «Избранное» не protected и удаляется обычным
+        `DELETE /saved/{savedId}`/очисткой.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/AttachmentId'
       requestBody:
@@ -1128,9 +1310,8 @@ paths:
         `direct` — ровно один собеседник; повторный запрос возвращает
         существующий direct-чат (`200`) вместо создания дубля.
         `group` — название и участники. `saved` создаётся сервером и через
-        API не создаётся. Идемпотентность группы — через `Idempotency-Key`.
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
+        API не создаётся. Idempotency-Key не используется; direct-чат
+        идемпотентен по канонической паре участников.
       requestBody:
         required: true
         content:
@@ -1174,7 +1355,10 @@ paths:
       tags: [Chats]
       operationId: updateChat
       summary: Изменить чат
-      description: Название/аватар группового чата; владелец или admin.
+      description: |
+        Запланировано; в текущей реализации `PATCH /chats/{id}` не
+        зарегистрирован (`404`). Название задаётся только при создании группы.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/ChatId'
       requestBody:
@@ -1200,8 +1384,9 @@ paths:
       operationId: addChatMembers
       summary: Добавить участников
       description: |
-        Только владелец группы или admin. Новый участник видит историю группы
-        (v1); disabled-пользователь — `422`.
+        Запланировано; текущая реализация не регистрирует этот маршрут
+        (`404`). Участники задаются только при создании чата.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/ChatId'
       requestBody:
@@ -1228,7 +1413,10 @@ paths:
       tags: [Chats]
       operationId: removeChatMember
       summary: Удалить участника
-      description: Сообщения остаются; доступ к новым и истории чата теряется.
+      description: |
+        Запланировано; текущая реализация не регистрирует этот маршрут
+        (`404`). Выход из группы через API пока не поддерживается.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/ChatId'
         - $ref: '#/components/parameters/UserId'
@@ -1252,6 +1440,12 @@ paths:
         - name: before_id
           in: query
           description: Вернуть сообщения старее указанного
+          schema:
+            type: string
+            format: uuid
+        - name: before
+          in: query
+          description: Alias `before_id`
           schema:
             type: string
             format: uuid
@@ -1285,7 +1479,6 @@ paths:
         переходит в `used`. В `saved` другого пользователя писать нельзя.
       parameters:
         - $ref: '#/components/parameters/ChatId'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1318,7 +1511,10 @@ paths:
       tags: [Messages]
       operationId: searchChatMessages
       summary: Поиск по чату
-      description: Полнотекстовый поиск в пределах доступного пользователю чата.
+      description: |
+        Запланировано; текущая реализация не регистрирует `/search` (`404`).
+        Поиск по истории клиент может делать локально по загруженной истории.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/ChatId'
         - name: q
@@ -1488,13 +1684,12 @@ paths:
       operationId: forwardMessage
       summary: Переслать сообщение
       description: |
-        Проверяет доступ к исходному сообщению и целевому чату. Вложения
-        переиспользуют blob и получают новые `attachment_refs`; квота не
-        удваивается, если blob тот же. Повтор с тем же `client_msg_id`
-        возвращает созданное сообщение.
+        Запланировано; текущая реализация не регистрирует `/forward` (`404`).
+        Используйте `POST /messages/{id}/save` + новое сообщение с
+        `attachment_ids`, если нужен сценарий «переслать» в текущем этапе.
+      x-implemented: false
       parameters:
         - $ref: '#/components/parameters/MessageId'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1531,7 +1726,6 @@ paths:
         выбранные вложения. Идемпотентно по паре message/attachment.
       parameters:
         - $ref: '#/components/parameters/MessageId'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: false
         content:
@@ -1611,7 +1805,6 @@ paths:
         Как и сохранение сообщения, файл **не protected**.
       parameters:
         - $ref: '#/components/parameters/AttachmentId'
-        - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '200':
           description: Файл уже сохранён
@@ -1635,14 +1828,17 @@ paths:
       operationId: startUpload
       summary: Начать загрузку
       description: |
-        Проверяет тип, лимит файла и квоту. При `used + reserved + size > Q + E`
-        запускает force cleanup старейших незащищённых blob'ов. Если не удалось —
-        `507 QUOTA_EXCEEDED`; если мало диска — `507 DISK_FULL`; если очистка
-        идёт дольше 10 секунд — `503 CLEANUP_IN_PROGRESS` + `Retry-After`.
-        Создаёт `upload_session`, резервирует `size` на TTL 24 часа.
-        Повтор с тем же `Idempotency-Key` возвращает существующую сессию (`200`).
+        Проверяет имя (UTF-8, 1–255 runes, без `\\ / CR LF NUL`), MIME,
+        sha256 (64 hex), лимит файла (`min(2 ГиБ, Q)`) и квоту. При
+        `used + reserved + size > Q + E` запускает force cleanup старейших
+        незащищённых blob'ов. Если не удалось — `507 QUOTA_EXCEEDED`; если
+        мало диска (учитывается резерв `max(1 ГиБ, 10% тома)` и активные
+        резервы) — `507 DISK_FULL`; если очистка идёт дольше 10 секунд —
+        `503 CLEANUP_IN_PROGRESS` + `Retry-After`. Создаёт upload-сессию
+        (`status=active`) и резервирует `size` на TTL 24 часа.
+        `Idempotency-Key` текущей реализацией не обрабатывается: повтор
+        создаёт новую сессию.
       parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/XClientVersion'
       requestBody:
         required: true
@@ -1651,12 +1847,6 @@ paths:
             schema:
               $ref: '#/components/schemas/UploadStartRequest'
       responses:
-        '200':
-          description: Сессия уже создана (идемпотентный повтор)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadSession'
         '201':
           description: Сессия загрузки создана
           content:
@@ -1784,10 +1974,12 @@ paths:
         Проверяет размер и SHA-256, атомарно переносит temp в blobs и создаёт
         attachment (`linked_at=null`). Резерв сохраняется до привязки к
         сообщению/заданию; непривязанное вложение удаляется через 24 часа.
-        Неверный хеш — `422 VALIDATION`; неполная загрузка — `409 UPLOAD_INCOMPLETE`.
+        Повторный вызов для уже завершённой сессии возвращает то же вложение
+        (`200`). Неверный хеш — `422 VALIDATION`; неполная загрузка —
+        `409 UPLOAD_INCOMPLETE`; истёкшая/отменённая сессия — `410`.
+        `Idempotency-Key` не требуется: идемпотентность по `uploadId`.
       parameters:
         - $ref: '#/components/parameters/UploadId'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: false
         content:
@@ -1871,6 +2063,35 @@ paths:
               schema:
                 type: string
                 format: binary
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '410':
+          $ref: '#/components/responses/Gone'
+    head:
+      tags: [Files]
+      operationId: getFileMetadata
+      summary: Метаданные файла (HEAD)
+      description: |
+        Тот же ACL и те же заголовки (`ETag`, `Content-Length`,
+        `Content-Disposition`, `Content-Type`), без тела. `410` для tombstone.
+      parameters:
+        - $ref: '#/components/parameters/AttachmentId'
+      responses:
+        '200':
+          description: Заголовки файла без тела
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Content-Length:
+              schema:
+                type: integer
+                format: int64
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -1982,15 +2203,19 @@ paths:
       summary: Создать задание
       description: |
         Только `manager`/`admin`; `employee` — `403 FORBIDDEN`.
-        `assignee_id` обязателен, но в UI read-only: сервер проверяет контекст.
-        Правила: в direct-чате исполнитель — собеседник; в группе обязателен
-        `source_message_id`, а исполнитель — автор этого сообщения. Создание
-        из профиля/«+» означает, что клиент сначала идемпотентно открывает
-        direct-чат с выбранным сотрудником. Без валидного контекста — `422`.
-        Offline допустим, disabled — `422 TASK_ASSIGNEE_DISABLED`.
-        Приоритет: `normal`/`urgent` — `due_date` запрещён, `deadline` —
-        обязателен, не в прошлом. Создаёт карточку-сообщение, `task_events`,
-        событие и уведомления. Ответ содержит `task`, `message`, `seq`.
+        `assignee_id` обязателен и остаётся в контракте, но в UI read-only:
+        сервер проверяет контекст. В direct-чате допустим собеседник **или сам
+        создатель**; в группе обязателен `source_message_id`, а исполнитель —
+        автор этого сообщения; в `saved` — только сам создатель. Создание из
+        профиля/«+» означает, что клиент сначала идемпотентно открывает
+        direct-чат с выбранным сотрудником. Без валидного контекста —
+        `422 TASK_ASSIGNEE_CONTEXT_MISMATCH` (alias
+        `ASSIGNEE_CONTEXT_MISMATCH`). Offline допустим, disabled —
+        `422 TASK_ASSIGNEE_DISABLED`. Приоритет: `normal`/`urgent` —
+        `due_date` запрещён, `deadline` — обязателен, не в прошлом. Создаёт
+        карточку-сообщение (`messages.kind=task`, `task_id`), `task_events`,
+        событие `task.created` и уведомления. Ответ содержит `task`,
+        `message`, `seq`; повтор с тем же `Idempotency-Key` — `200` без дубля.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -2208,7 +2433,10 @@ paths:
       summary: Переоткрыть задание
       description: |
         Только creator/admin; `done → in_progress` с аудитом. Для отменённого
-        задания не применяется. Событие `task.status_changed`.
+        задания не применяется. Событие `task.reopened` (данные содержат
+        `task`, `task_id`, `chat_id`, `previous_status=done`,
+        `status=in_progress`, `actor_id`, `comment`, `at`). Повтор для
+        не-done статуса — `409 TASK_INVALID_TRANSITION`.
       parameters:
         - $ref: '#/components/parameters/TaskId'
       requestBody:
@@ -2230,6 +2458,26 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/v1/ws:
+    get:
+      tags: [Sync]
+      operationId: openWebSocket
+      summary: WebSocket для realtime-событий
+      description: |
+        Upgrade до WebSocket. Требуется `Authorization: Bearer <access_token>`
+        в заголовке (не в query). Кадры и события описаны в `asyncapi.yaml`:
+        сначала `hello`, затем `event`, heartbeat `ping`/`pong`, опционально
+        `subscribe`/`subscribed`. При истечении access-токена — close `4401`,
+        при отзыве сессии/disable — `4403`.
+      security:
+        - bearerAuth: []
+      responses:
+        '101':
+          description: Switching Protocols (WebSocket)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '426':
+          $ref: '#/components/responses/VersionUnsupported'
   /api/v1/sync:
     get:
       tags: [Sync]
@@ -2237,9 +2485,15 @@ paths:
       summary: Догон событий
       description: |
         Возвращает события строго после `since_seq` (с учётом прав). `next_seq` —
-        максимальный просмотренный seq, даже если доступных событий не было.
-        Слишком старый `since_seq`, `since_seq > current_seq` или другой
-        `server_epoch` — `409 SNAPSHOT_REQUIRED`: клиент делает snapshot.
+        максимальный просмотренный seq: при непустой странице — seq последнего
+        прочитанного события, при пустой — текущий `MAX(seq)`; клиент всегда
+        сдвигает курсор на `next_seq`, иначе застрянет на пустых страницах.
+        Недоступные события не расширяют `event`-список, но `next_seq` всё
+        равно двигается. Слишком старый `since_seq` (`< min_available_seq - 1`),
+        `since_seq > current_seq` или другой `server_epoch` — `409
+        SNAPSHOT_REQUIRED`: клиент делает snapshot. `snapshot_seq` в ответе
+        сейчас всегда `null`; граница полной синхронизации берётся из
+        `/snapshot`. `server_epoch` — обязательный для клиента якорь кэша.
       parameters:
         - name: since_seq
           in: query
@@ -2291,21 +2545,16 @@ paths:
       operationId: getSnapshot
       summary: Полный снапшот
       description: |
-        Фиксирует `snapshot_seq` и отдаёт чаты, задания, пользователей и
+        Фиксирует `snapshot_seq` (текущий `MAX(events.seq)`) в одной read-
+        транзакции и отдаёт чаты/участников, задания, пользователей и
         ограниченную историю сообщений на этой границе. Клиент сохраняет
         `snapshot_seq` и догоняет через `/sync?since_seq=snapshot_seq`.
-        Изменения во время снапшота не теряются.
+        Изменения во время снапшота не теряются (попадут в `/sync`).
+        Параметр `since_seq` в текущей реализации не используется.
       parameters:
-        - name: since_seq
-          in: query
-          description: Желаемая нижняя граница; сервер возвращает актуальную snapshot_seq
-          schema:
-            type: integer
-            format: int64
-            minimum: 0
         - name: message_limit_per_chat
           in: query
-          description: Сколько последних сообщений на чат включать
+          description: Сколько последних сообщений на чат включать (0–100)
           schema:
             type: integer
             minimum: 0
@@ -2320,6 +2569,8 @@ paths:
                 $ref: '#/components/schemas/SnapshotResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
 components:
   securitySchemes:
     bearerAuth:
@@ -2523,7 +2774,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
           example:
-            code: FILE_GONE
+            code: GONE
             message: Файл удалён
             details:
               reason: cleanup
@@ -2643,23 +2894,23 @@ components:
             quota:
               value:
                 code: QUOTA_EXCEEDED
-                message: Недостаточно места в хранилище
+                message: Недостаточно места в квоте
                 details:
-                  quota_bytes: 10737418240
-                  daily_extra_quota_bytes: 3221225472
-                  quota_effective_today: 13958643712
-                  cleanup_bytes: 1073741824
                   used_bytes: 13950000000
                   reserved_bytes: 104857600
-                  requested_bytes: 104857600
+                  size: 104857600
+                  quota_effective: 13958643712
+                  protected_bytes: 2147483648
                 request_id: req_quota_01
             disk:
               value:
                 code: DISK_FULL
                 message: Недостаточно свободного места на диске
                 details:
-                  disk_free_bytes: 524288000
-                  disk_reserve_bytes: 1073741824
+                  disk_free: 524288000
+                  size: 104857600
+                  reserve: 1073741824
+                  reserved: 104857600
                 request_id: req_quota_02
   schemas:
     ErrorCode:
@@ -2674,11 +2925,14 @@ components:
         - PAIRING_INVALID
         - PAIRING_EXPIRED
         - PAIRING_ALREADY_REDEEMED
+        - TLS_DISABLED
         - FORBIDDEN
         - USER_DISABLED
         - PASSWORD_CHANGE_REQUIRED
         - NOT_FOUND
+        - METHOD_NOT_ALLOWED
         - RDP_NOT_CONFIGURED
+        - RDP_TARGET_MISMATCH
         - CONFLICT
         - IDEMPOTENCY_MISMATCH
         - PIN_LIMIT_REACHED
@@ -2690,7 +2944,9 @@ components:
         - RDP_DISABLED
         - CLEANUP_IN_PROGRESS
         - UPLOAD_EXPIRED
+        - PAYLOAD_TOO_LARGE
         - FILE_GONE
+        - GONE
         - TASK_GONE
         - CHUNK_TOO_LARGE
         - FILE_TOO_LARGE
@@ -2731,7 +2987,9 @@ components:
       enum: [active, disabled]
     Platform:
       type: string
-      enum: [windows, linux, android, unknown]
+      maxLength: 64
+      description: Свободная строка, обычно `windows`, `linux`, `android`.
+      examples: [windows, linux, android]
     Workplace:
       type: object
       required: [id, name]
@@ -2752,6 +3010,7 @@ components:
           type: string
     UserSummary:
       type: object
+      description: Публичный краткий профиль в участниках чата/снапшоте.
       required: [id, username, full_name, role, status]
       properties:
         id:
@@ -2767,45 +3026,80 @@ components:
           $ref: '#/components/schemas/Role'
         status:
           $ref: '#/components/schemas/UserStatus'
-        avatar_attachment_id:
-          type: [string, 'null']
-          format: uuid
         last_seen_at:
           type: [string, 'null']
           format: date-time
-    User:
-      allOf:
-        - $ref: '#/components/schemas/UserSummary'
-        - type: object
-          properties:
-            workplace:
-              oneOf:
-                - $ref: '#/components/schemas/Workplace'
-                - type: 'null'
-            department:
-              oneOf:
-                - $ref: '#/components/schemas/Department'
-                - type: 'null'
-            manager_id:
-              type: [string, 'null']
-              format: uuid
-            email:
-              type: [string, 'null']
-              format: email
-            phone:
-              type: [string, 'null']
-            created_at:
-              type: string
-              format: date-time
-            updated_at:
-              type: string
-              format: date-time
-    RdpPreference:
+    BriefUser:
       type: object
+      description: Элемент публичного справочника `GET /users`.
+      required: [id, username, full_name, role, position, workplace, department]
       properties:
-        rdp_host:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        full_name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        position:
+          type: string
+        workplace:
+          type: string
+        department:
+          type: string
+    User:
+      type: object
+      description: |
+        Полный профиль в ответах login/me/admin. `workplace` и `department` —
+        строки (не объекты); RDP-поля присутствуют всегда.
+      required:
+        - id
+        - username
+        - full_name
+        - position
+        - workplace
+        - department
+        - role
+        - status
+        - phone
+        - email
+        - rdp_host
+        - rdp_port
+        - rdp_enabled
+        - hostname
+        - must_change_password
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        full_name:
+          type: string
+        position:
+          type: string
+        workplace:
+          type: string
+        department:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        manager_id:
           type: [string, 'null']
-          description: Хост/имя для mstsc/xfreerdp; пароль не хранится
+          format: uuid
+        phone:
+          type: string
+        email:
+          type: string
+        rdp_host:
+          type: string
+          description: Хост/имя для mstsc/xfreerdp; пустая строка = не задан
         rdp_port:
           type: integer
           minimum: 1
@@ -2815,36 +3109,91 @@ components:
           type: boolean
           default: false
           description: Пользовательский opt-in для RDP-подключения администратора
-    Me:
+        hostname:
+          type: string
+        must_change_password:
+          type: boolean
+        last_login_at:
+          type: [string, 'null']
+          format: date-time
+        last_seen_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    AdminUser:
+      description: Профиль для admin-панели — `User` + `notes` и `last_ip`.
       allOf:
         - $ref: '#/components/schemas/User'
-        - $ref: '#/components/schemas/RdpPreference'
+        - type: object
+          required: [notes, last_ip]
+          properties:
+            notes:
+              type: string
+            last_ip:
+              type: string
+    AdminUserResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/AdminUser'
+    AdminUserPage:
+      type: object
+      required: [users, total, limit, offset]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUser'
+        total:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+          minimum: 0
+    DirectoryResponse:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/BriefUser'
+    MeResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
     MeUpdateRequest:
       type: object
       minProperties: 1
+      description: |
+        Только эти четыре поля. `rdp_host` — DNS/IPv4/IPv6 без схемы, пути,
+        порта и пробелов; пустая строка очищает. `rdp_port` — 1–65535.
+        Для `rdp_enabled=true` нужен непустой `rdp_host`. Неизвестные поля
+        игнорируются; тело без разрешённых полей — `422`.
       properties:
-        full_name:
-          type: string
-          maxLength: 200
-        position:
-          type: [string, 'null']
-          maxLength: 200
-        email:
-          type: [string, 'null']
-          format: email
-        phone:
-          type: [string, 'null']
-        avatar_attachment_id:
-          type: [string, 'null']
-          format: uuid
         rdp_host:
-          type: [string, 'null']
+          type: string
+          maxLength: 255
         rdp_port:
           type: integer
           minimum: 1
           maximum: 65535
         rdp_enabled:
           type: boolean
+        hostname:
+          type: string
+          maxLength: 255
     PasswordChangeRequest:
       type: object
       required: [current_password, new_password]
@@ -2855,9 +3204,6 @@ components:
           type: string
           minLength: 10
           maxLength: 256
-        revoke_other_sessions:
-          type: boolean
-          default: true
     PageMeta:
       type: object
       required: [has_more]
@@ -2925,7 +3271,7 @@ components:
             $ref: '#/components/schemas/Session'
     LoginRequest:
       type: object
-      required: [username, password, device_name, platform, app_version]
+      required: [username, password]
       properties:
         username:
           type: string
@@ -2934,6 +3280,7 @@ components:
         device_name:
           type: string
           maxLength: 200
+          description: Пустое значение заменяется на «Неизвестное устройство»
         platform:
           $ref: '#/components/schemas/Platform'
         app_version:
@@ -2941,9 +3288,11 @@ components:
         hostname:
           type: string
           maxLength: 255
+          description: Зарезервировано; текущая реализация не сохраняет из login
         device_id:
           type: [string, 'null']
           format: uuid
+          description: Зарезервировано; сервер всегда создаёт новое устройство
     ServerFeatures:
       type: object
       required: [pairing, rdp, chat_pins, daily_extra_quota, saved_forwarding, tasks]
@@ -2980,9 +3329,38 @@ components:
         quota_effective_today:
           type: integer
           format: int64
+    TLSInfo:
+      type: object
+      description: |
+        Публичное состояние TLS. `fingerprint_sha256` — SHA-256 листового
+        серверного сертификата (lowercase hex, без `sha256:`), не CA.
+        При выключенном TLS: `enabled=false`, пустые строки, `https_port=0`.
+      required: [enabled, fingerprint_sha256, https_port, ca_url]
+      properties:
+        enabled:
+          type: boolean
+        fingerprint_sha256:
+          type: string
+          pattern: '^([0-9a-f]{64})?$'
+          description: Leaf certificate SHA-256 (hex) для pinning
+        https_port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        ca_url:
+          type: string
+          description: Публичный URL CA в PEM (например, https://host:8443/api/v1/server/ca)
     ServerSummary:
       type: object
-      required: [name, version, protocol, server_epoch, epoch]
+      required:
+        - name
+        - version
+        - protocol
+        - server_epoch
+        - epoch
+        - tls
+        - fingerprint
+        - tls_fingerprint
       properties:
         name:
           type: string
@@ -2996,9 +3374,28 @@ components:
         epoch:
           type: string
           description: Alias server_epoch for older clients
+        tls:
+          $ref: '#/components/schemas/TLSInfo'
+        fingerprint:
+          type: string
+          description: Alias `tls.fingerprint_sha256` (leaf SHA-256)
+        tls_fingerprint:
+          type: string
+          description: Alias `tls.fingerprint_sha256` (leaf SHA-256)
     ServerInfo:
       type: object
-      required: [name, version, protocol, server_epoch, epoch, timezone, time, quota]
+      required:
+        - name
+        - version
+        - protocol
+        - server_epoch
+        - epoch
+        - timezone
+        - time
+        - quota
+        - tls
+        - fingerprint
+        - tls_fingerprint
       properties:
         name:
           type: string
@@ -3020,22 +3417,14 @@ components:
           format: date-time
         quota:
           $ref: '#/components/schemas/ServerQuota'
-        # Optional fields reserved for the TLS/discovery stage:
-        min_protocol:
-          type: integer
-          minimum: 1
+        tls:
+          $ref: '#/components/schemas/TLSInfo'
         fingerprint:
           type: string
-          description: SHA-256 fingerprint CA (для pinning)
-        base_url:
+          description: Alias `tls.fingerprint_sha256` (leaf SHA-256)
+        tls_fingerprint:
           type: string
-        ws_url:
-          type: string
-        features:
-          $ref: '#/components/schemas/ServerFeatures'
-        server_time:
-          type: string
-          format: date-time
+          description: Alias `tls.fingerprint_sha256` (leaf SHA-256)
     Health:
       type: object
       required: [status, version, time, db, storage]
@@ -3088,7 +3477,7 @@ components:
           $ref: '#/components/schemas/ServerSummary'
     TokenResponse:
       type: object
-      required: [access_token, refresh_token, token_type, access_expires_in, refresh_expires_in]
+      required: [access_token, refresh_token, token_type, access_expires_in, refresh_expires_in, must_change_password]
       properties:
         access_token:
           type: string
@@ -3101,6 +3490,8 @@ components:
           type: integer
         refresh_expires_in:
           type: integer
+        must_change_password:
+          type: boolean
     RefreshRequest:
       type: object
       required: [refresh_token]
@@ -3112,18 +3503,16 @@ components:
       properties:
         refresh_token:
           type: [string, 'null']
-        all_sessions:
-          type: boolean
-          default: false
+          description: Используется, если нет Bearer-заголовка
     BootstrapRequest:
       type: object
-      required: [token, username, password, full_name]
+      required: [token, username, password]
       properties:
         token:
           type: string
         username:
           type: string
-          pattern: '^[a-z0-9._-]{3,64}$'
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
         password:
           type: string
           minLength: 10
@@ -3131,13 +3520,8 @@ components:
         full_name:
           type: string
           maxLength: 200
+          description: Если пусто — используется username
         position:
-          type: string
-          maxLength: 200
-        workplace:
-          type: string
-          maxLength: 200
-        department:
           type: string
           maxLength: 200
     BootstrapResponse:
@@ -3164,6 +3548,12 @@ components:
           minimum: 60
           maximum: 600
           default: 600
+          description: TTL одноразового токена; default `LANCHAT_PAIRING_TTL` = 10 минут
+        server_url:
+          type: string
+          description: |
+            Опционально: URL/хост для QR. Иначе `LANCHAT_PUBLIC_HOST`, иначе
+            Host запроса. Порт в QR всегда HTTPS-порт.
     PairingStart:
       type: object
       required: [pairing_id, pairing_token, expires_at, qr_payload, user_id, server_fingerprint]
@@ -3178,29 +3568,34 @@ components:
           format: date-time
         qr_payload:
           type: string
-          description: '`lanchat://host:port?fp=<CA fingerprint>&pair=<token>&v=2`; пароля нет'
+          pattern: '^lanchat://[^?]+\?fp=[0-9a-f]{64}&pair=[^&]+&v=2&uid=[0-9a-f-]{36}$'
+          description: '`lanchat://host:port?fp=<leaf SHA-256 64 hex>&pair=<token>&v=2&uid=<user_id>`; пароля нет'
         user_id:
           type: string
           format: uuid
         server_fingerprint:
           type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: SHA-256 листового TLS-сертификата (hex), тот же, что в QR `fp`
     PairingRedeemRequest:
       type: object
       required: [pairing_token, device_name, platform]
       properties:
         pairing_token:
           type: string
+          minLength: 1
         device_name:
           type: string
+          minLength: 1
           maxLength: 200
         platform:
           type: string
-          enum: [android]
+          minLength: 1
+          maxLength: 64
+          description: Обычно `android`; сервер сохраняет строку как есть
         app_version:
-          type: [string, 'null']
-        device_id:
-          type: [string, 'null']
-          format: uuid
+          type: string
+          maxLength: 64
     PairingRedeemResponse:
       allOf:
         - $ref: '#/components/schemas/LoginResponse'
@@ -3214,7 +3609,18 @@ components:
               $ref: '#/components/schemas/Session'
     SupportInfo:
       type: object
-      required: [user_id, full_name, rdp_port, rdp_enabled, available, instructions, audit_required]
+      required:
+        - user_id
+        - full_name
+        - rdp_host
+        - rdp_port
+        - rdp_enabled
+        - available
+        - hostname
+        - last_ip
+        - last_seen_at
+        - instructions
+        - audit_required
       properties:
         user_id:
           type: string
@@ -3238,6 +3644,7 @@ components:
           type: [string, 'null']
         last_ip:
           type: [string, 'null']
+          description: IP последнего входа/сессии
         last_seen_at:
           type: [string, 'null']
           format: date-time
@@ -3245,86 +3652,91 @@ components:
           type: string
         audit_required:
           type: boolean
+          const: true
     RdpAuditRequest:
       type: object
-      required: [host, port, client]
+      description: |
+        Канонические поля — `target_host`/`target_port`; legacy-alias
+        `host`/`port` принимается для совместимости. `action` опционален:
+        `launch` или пусто. `client` по умолчанию `unknown`.
+      anyOf:
+        - required: [target_host, target_port]
+        - required: [host, port]
       properties:
+        action:
+          type: string
+          enum: [launch]
+        target_host:
+          type: string
+          maxLength: 255
+          description: Должен совпадать с `rdp_host` пользователя
+        target_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: Должен совпадать с `rdp_port` пользователя
         host:
           type: string
+          maxLength: 255
+          description: Legacy alias `target_host`
         port:
           type: integer
           minimum: 1
           maximum: 65535
-          default: 3389
+          description: Legacy alias `target_port`
         client:
           type: string
-          enum: [windows_mstsc, linux_xfreerdp, linux_remmina, android_external]
+          maxLength: 64
+          default: unknown
         note:
           type: [string, 'null']
           maxLength: 500
-    RdpAuditEntry:
-      type: object
-      required: [id, actor_id, target_user_id, host, port, client, started_at]
-      properties:
-        id:
-          type: string
-          format: uuid
-        actor_id:
-          type: string
-          format: uuid
-        target_user_id:
-          type: string
-          format: uuid
-        host:
-          type: string
-        port:
-          type: integer
-        client:
-          type: string
-        started_at:
-          type: string
-          format: date-time
     AdminUserCreateRequest:
       type: object
-      required: [username, full_name]
+      required: [username]
       properties:
         username:
           type: string
-          pattern: '^[a-z0-9._-]{3,64}$'
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
         full_name:
           type: string
           maxLength: 200
         position:
-          type: [string, 'null']
-        workplace_id:
-          type: [string, 'null']
-          format: uuid
-        department_id:
-          type: [string, 'null']
-          format: uuid
+          type: string
+          maxLength: 200
+        workplace:
+          type: string
+          maxLength: 200
+        department:
+          type: string
+          maxLength: 200
         role:
-          $ref: '#/components/schemas/Role'
+          allOf:
+            - $ref: '#/components/schemas/Role'
+          default: employee
         manager_id:
           type: [string, 'null']
           format: uuid
+        phone:
+          type: string
+          maxLength: 64
+        email:
+          type: string
+          maxLength: 254
         temporary_password:
-          type: [string, 'null']
+          type: string
           minLength: 10
-          description: Если не задан — сервер генерирует пароль
-        server_generated:
-          type: boolean
-          default: true
+          maxLength: 256
+          description: Если не задан — сервер генерирует 16-символьный пароль
     AdminUserCreateResponse:
       type: object
-      required: [user, must_change_password]
+      required: [user, temporary_password]
       properties:
         user:
-          $ref: '#/components/schemas/User'
+          $ref: '#/components/schemas/AdminUser'
         temporary_password:
-          type: [string, 'null']
-          description: Показывается один раз; null если задан администратором
-        must_change_password:
-          type: boolean
+          type: string
+          description: Показывается один раз; plaintext не хранится
     AdminUserUpdateRequest:
       type: object
       minProperties: 1
@@ -3333,7 +3745,14 @@ components:
           type: string
           maxLength: 200
         position:
-          type: [string, 'null']
+          type: string
+          maxLength: 200
+        workplace:
+          type: string
+          maxLength: 200
+        department:
+          type: string
+          maxLength: 200
         role:
           $ref: '#/components/schemas/Role'
         status:
@@ -3341,24 +3760,41 @@ components:
         manager_id:
           type: [string, 'null']
           format: uuid
-        workplace_id:
-          type: [string, 'null']
-          format: uuid
-        department_id:
-          type: [string, 'null']
-          format: uuid
+        phone:
+          type: string
+          maxLength: 64
+        email:
+          type: string
+          maxLength: 254
+        notes:
+          type: string
+          maxLength: 4000
+        rdp_host:
+          type: string
+          maxLength: 255
+        rdp_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        rdp_enabled:
+          type: boolean
+        hostname:
+          type: string
+          maxLength: 255
     ResetPasswordRequest:
       type: object
       properties:
         temporary_password:
-          type: [string, 'null']
+          type: string
           minLength: 10
+          maxLength: 256
         generate:
           type: boolean
-          default: true
+          default: false
+          description: true или пустой temporary_password — сгенерировать
     ResetPasswordResponse:
       type: object
-      required: [temporary_password, must_change_password]
+      required: [temporary_password, must_change_password, user]
       properties:
         temporary_password:
           type: string
@@ -3366,51 +3802,142 @@ components:
         must_change_password:
           type: boolean
           const: true
-    RevokeSessionsRequest:
+        user:
+          $ref: '#/components/schemas/AdminUser'
+    AdminSessionListResponse:
       type: object
+      required: [user_id, items]
       properties:
-        reason:
-          type: [string, 'null']
-          maxLength: 500
-    RevokeSessionsResponse:
+        user_id:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Session'
+    AdminStatusDisk:
       type: object
-      required: [revoked_count]
+      required: [free_bytes, total_bytes, used_bytes]
       properties:
-        revoked_count:
+        free_bytes:
           type: integer
-          minimum: 0
-    DisableUserRequest:
+          format: int64
+        total_bytes:
+          type: integer
+          format: int64
+        used_bytes:
+          type: integer
+          format: int64
+    AdminStatusCounts:
       type: object
+      required: [users, active_users, disabled_users, chats, messages, active_sessions]
       properties:
-        reason:
+        users:
+          type: integer
+          format: int64
+        active_users:
+          type: integer
+          format: int64
+        disabled_users:
+          type: integer
+          format: int64
+        chats:
+          type: integer
+          format: int64
+        messages:
+          type: integer
+          format: int64
+        active_sessions:
+          type: integer
+          format: int64
+    AdminStatusCleanup:
+      type: object
+      required: [running, last_at, next_at]
+      properties:
+        running:
+          type: boolean
+        last_at:
           type: [string, 'null']
-          maxLength: 500
+          format: date-time
+        next_at:
+          type: string
+          format: date-time
+    AdminStatusTLS:
+      type: object
+      required: [enabled, fingerprint, fingerprint_sha256, https_port, ca_url]
+      properties:
+        enabled:
+          type: boolean
+        fingerprint:
+          type: string
+        fingerprint_sha256:
+          type: string
+        https_port:
+          type: integer
+        ca_url:
+          type: string
+    AdminStatus:
+      type: object
+      required:
+        - status
+        - version
+        - protocol
+        - server_epoch
+        - uptime_seconds
+        - started_at
+        - time
+        - db
+        - storage
+        - disk
+        - counts
+        - cleanup
+        - tls
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        version:
+          type: string
+        protocol:
+          type: integer
+        server_epoch:
+          type: string
+        uptime_seconds:
+          type: integer
+          format: int64
+        started_at:
+          type: string
+          format: date-time
+        time:
+          type: string
+          format: date-time
+        db:
+          type: string
+          enum: [ok, error]
+        storage:
+          type: string
+          enum: [ok, error]
+        disk:
+          $ref: '#/components/schemas/AdminStatusDisk'
+        counts:
+          $ref: '#/components/schemas/AdminStatusCounts'
+        cleanup:
+          $ref: '#/components/schemas/AdminStatusCleanup'
+        tls:
+          $ref: '#/components/schemas/AdminStatusTLS'
     StorageReserveMode:
       type: string
       enum: [auto, percent, fixed]
     StorageSettings:
       type: object
+      description: Фактические настройки хранилища (Q/E/C) из `GET /admin/storage`.
       required:
         - quota_bytes
         - daily_extra_quota_bytes
         - quota_effective_today
         - cleanup_bytes
+        - server_epoch
         - timezone
-        - disk_pressure_cleanup
-        - protect_active_tasks
-        - task_grace_days
-        - task_protection_max_days
-        - max_file_bytes
-        - max_reserved_bytes_per_user
-        - upload_session_ttl_seconds
-        - disk_reserve_mode
-        - disk_reserve_bytes
-        - blocked_extensions
-        - clamav_enabled
-        - volume_bytes
-        - q_plus_e_volume_ratio
-        - uploads_blocked
-        - warnings
         - updated_at
       properties:
         quota_bytes:
@@ -3434,68 +3961,21 @@ components:
           format: int64
           minimum: 1
           description: C, минимум освобождения в 00:00
+        server_epoch:
+          type: string
+          description: Текущий epoch сервера (для сброса кэша)
         timezone:
           type: string
-          description: IANA timezone компании
-        disk_pressure_cleanup:
-          type: boolean
-        protect_active_tasks:
-          type: boolean
-        task_grace_days:
-          type: integer
-          minimum: 0
-          maximum: 365
-        task_protection_max_days:
-          type: integer
-          minimum: 30
-          maximum: 730
-        max_file_bytes:
-          type: integer
-          format: int64
-        max_reserved_bytes_per_user:
-          type: integer
-          format: int64
-        upload_session_ttl_seconds:
-          type: integer
-          minimum: 3600
-          maximum: 86400
-        disk_reserve_mode:
-          $ref: '#/components/schemas/StorageReserveMode'
-        disk_reserve_bytes:
-          type: integer
-          format: int64
-        blocked_extensions:
-          type: array
-          items:
-            type: string
-        clamav_enabled:
-          type: boolean
-        volume_bytes:
-          type: integer
-          format: int64
-          description: Ёмкость тома
-        q_plus_e_volume_ratio:
-          type: number
-          minimum: 0
-          maximum: 1
-          description: '(Q + E) / volume_bytes; должно быть ≤ 0.8'
-        uploads_blocked:
-          type: boolean
-          readOnly: true
-          description: Новые загрузки запрещены (Q/E ниже used, диск, protected > Q)
-        warnings:
-          type: array
-          items:
-            type: string
+          description: IANA timezone компании (из конфигурации)
         updated_at:
           type: string
           format: date-time
-        updated_by:
-          type: [string, 'null']
-          format: uuid
     StorageSettingsUpdate:
       type: object
       required: [quota_bytes, daily_extra_quota_bytes, cleanup_bytes]
+      description: |
+        Полная замена трёх полей. `Q > 0`, `0 ≤ E ≤ 10 ГиБ`, `0 < C ≤ Q`,
+        `Q + E ≤ 80%` объёма диска. Неизвестные поля игнорируются.
       properties:
         quota_bytes:
           type: integer
@@ -3510,62 +3990,46 @@ components:
           type: integer
           format: int64
           minimum: 1
-        timezone:
-          type: string
-        disk_pressure_cleanup:
-          type: boolean
-        protect_active_tasks:
-          type: boolean
-        task_grace_days:
-          type: integer
-          minimum: 0
-          maximum: 365
-        task_protection_max_days:
-          type: integer
-          minimum: 30
-          maximum: 730
-        max_file_bytes:
-          type: integer
-          format: int64
-        max_reserved_bytes_per_user:
-          type: integer
-          format: int64
-        upload_session_ttl_seconds:
-          type: integer
-          minimum: 3600
-          maximum: 86400
-        disk_reserve_mode:
-          $ref: '#/components/schemas/StorageReserveMode'
-        disk_reserve_bytes:
-          type: integer
-          format: int64
-        blocked_extensions:
-          type: array
-          items:
-            type: string
-        clamav_enabled:
-          type: boolean
     StorageUsage:
       type: object
+      description: |
+        Фактические счётчики `GET /admin/storage/usage`. `used`/`reserved`/
+        `protected` и `*_bytes` — алиасы одинаковых значений; `saved_bytes`
+        входит в `used`, но никогда не в `protected`.
       required:
         - quota_bytes
         - daily_extra_quota_bytes
         - quota_effective_today
         - cleanup_bytes
+        - server_epoch
+        - timezone
+        - updated_at
         - used_bytes
         - reserved_bytes
-        - effective_used_bytes
         - protected_bytes
         - saved_bytes
-        - disk_total_bytes
+        - used
+        - reserved
+        - protected
+        - effective_used
+        - effective_used_bytes
+        - disk_free
+        - disk_total
         - disk_free_bytes
+        - disk_total_bytes
+        - disk_reserve
         - disk_reserve_bytes
-        - volume_used_ratio
-        - q_plus_e_volume_ratio
         - uploads_blocked
+        - block_reason
         - protected_over_quota
         - cleanup_running
+        - last_cleanup_at
+        - next_cleanup_at
         - checked_at
+        - active_blobs
+        - unlinked_uploads
+        - volume_used_ratio
+        - q_plus_e_volume_ratio
       properties:
         quota_bytes:
           type: integer
@@ -3579,6 +4043,13 @@ components:
         cleanup_bytes:
           type: integer
           format: int64
+        server_epoch:
+          type: string
+        timezone:
+          type: string
+        updated_at:
+          type: string
+          format: date-time
         used_bytes:
           type: integer
           format: int64
@@ -3587,10 +4058,6 @@ components:
           type: integer
           format: int64
           description: Незавершённые/непривязанные загрузки
-        effective_used_bytes:
-          type: integer
-          format: int64
-          description: used + reserved
         protected_bytes:
           type: integer
           format: int64
@@ -3599,12 +4066,42 @@ components:
           type: integer
           format: int64
           description: Входит в used, но не в protected; может быть очищено
-        disk_total_bytes:
+        used:
+          type: integer
+          format: int64
+          description: Alias used_bytes
+        reserved:
+          type: integer
+          format: int64
+          description: Alias reserved_bytes
+        protected:
+          type: integer
+          format: int64
+          description: Alias protected_bytes
+        effective_used:
+          type: integer
+          format: int64
+          description: used + reserved
+        effective_used_bytes:
+          type: integer
+          format: int64
+          description: used + reserved
+        disk_free:
+          type: integer
+          format: int64
+        disk_total:
           type: integer
           format: int64
         disk_free_bytes:
           type: integer
           format: int64
+        disk_total_bytes:
+          type: integer
+          format: int64
+        disk_reserve:
+          type: integer
+          format: int64
+          description: max(1 ГиБ, 10% тома)
         disk_reserve_bytes:
           type: integer
           format: int64
@@ -3619,7 +4116,7 @@ components:
           type: boolean
         block_reason:
           type: [string, 'null']
-          enum: [quota_exceeded, disk_full, protected_over_quota, cleanup_in_progress, null]
+          description: '`quota_exceeded`, `disk_full`, `protected_over_quota`, `cleanup_in_progress` или null'
         protected_over_quota:
           type: boolean
         cleanup_running:
@@ -3628,17 +4125,24 @@ components:
           type: [string, 'null']
           format: date-time
         next_cleanup_at:
-          type: [string, 'null']
+          type: string
           format: date-time
         checked_at:
           type: string
           format: date-time
+        active_blobs:
+          type: integer
+          format: int64
+        unlinked_uploads:
+          type: integer
+          format: int64
     CleanupRequest:
       type: object
       properties:
         dry_run:
           type: boolean
           default: false
+          description: В текущей реализации `true` отклоняется (`422 VALIDATION`)
         reason:
           type: [string, 'null']
           maxLength: 500
@@ -3684,14 +4188,11 @@ components:
           additionalProperties: true
     AuditEntry:
       type: object
-      required: [id, ts, action, details]
+      required: [id, action, target_type, target_id, ip, request_id, details, created_at]
       properties:
         id:
           type: string
           format: uuid
-        ts:
-          type: string
-          format: date-time
         actor_id:
           type: [string, 'null']
           format: uuid
@@ -3699,29 +4200,36 @@ components:
           type: [string, 'null']
         action:
           type: string
-          description: Например user.create, storage.update, rdp.launch, protected.remove
+          description: 'Например: admin.user_updated, admin.storage_cleanup, support.rdp_launched'
         target_type:
-          type: [string, 'null']
-          enum: [user, storage, task, attachment, session, server, null]
+          type: string
+          description: 'user, settings, storage, session, pairing, ...'
         target_id:
-          type: [string, 'null']
-        ip_address:
-          type: [string, 'null']
+          type: string
+        ip:
+          type: string
         request_id:
-          type: [string, 'null']
+          type: string
         details:
           type: object
           additionalProperties: true
-    AuditPage:
-      allOf:
-        - $ref: '#/components/schemas/PageMeta'
-        - type: object
-          required: [items]
-          properties:
-            items:
-              type: array
-              items:
-                $ref: '#/components/schemas/AuditEntry'
+        created_at:
+          type: string
+          format: date-time
+    AuditListResponse:
+      type: object
+      required: [items, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+          minimum: 0
     ProtectedRemoveRequest:
       type: object
       required: [reason]
@@ -3844,7 +4352,26 @@ components:
           items:
             type: string
             format: uuid
-          description: Для direct — ровно один собеседник
+          description: Для direct — ровно один собеседник; для group — 1–100
+      allOf:
+        - if:
+            properties:
+              type:
+                const: direct
+          then:
+            properties:
+              member_ids:
+                maxItems: 1
+        - if:
+            properties:
+              type:
+                const: group
+          then:
+            required: [title]
+            properties:
+              title:
+                type: string
+                minLength: 1
     ChatUpdateRequest:
       type: object
       minProperties: 1
@@ -3973,11 +4500,10 @@ components:
         task_id:
           type: [string, 'null']
           format: uuid
-        task:
-          oneOf:
-            - $ref: '#/components/schemas/Task'
-            - type: 'null'
-          description: Карточка задания, если type=task
+          description: |
+            `messages.task_id`: для карточки задания `type=task` — id задания.
+            Сам объект задания не встраивается в сообщение; используйте
+            `GET /tasks/{taskId}` или `task.created`.
         client_msg_id:
           type: [string, 'null']
           format: uuid
@@ -4093,6 +4619,49 @@ components:
           items:
             type: string
             format: uuid
+    SavedMessage:
+      type: object
+      description: Компактное сообщение внутри `SavedItem` (без task/forward-полей).
+      required: [id, chat_id, seq, type, attachments, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        chat_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+        sender_id:
+          type: [string, 'null']
+          format: uuid
+        type:
+          $ref: '#/components/schemas/MessageType'
+        text:
+          type: [string, 'null']
+        reply_to_id:
+          type: [string, 'null']
+          format: uuid
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Attachment'
+        created_at:
+          type: string
+          format: date-time
+        edited_at:
+          type: [string, 'null']
+          format: date-time
+        deleted_at:
+          type: [string, 'null']
+          format: date-time
+        deleted_by:
+          type: [string, 'null']
+          format: uuid
+        client_msg_id:
+          type: [string, 'null']
+          format: uuid
     SavedItem:
       type: object
       required: [id, user_id, created_at, protected, retention_notice]
@@ -4113,7 +4682,7 @@ components:
           type: string
           format: date-time
         message:
-          $ref: '#/components/schemas/Message'
+          $ref: '#/components/schemas/SavedMessage'
         attachment:
           $ref: '#/components/schemas/Attachment'
         protected:
@@ -4205,6 +4774,7 @@ components:
       type: object
       required:
         - id
+        - upload_id
         - user_id
         - filename
         - size
@@ -4216,10 +4786,16 @@ components:
         - status
         - created_at
         - expires_at
+        - completed_at
+        - attachment_id
       properties:
         id:
           type: string
           format: uuid
+        upload_id:
+          type: string
+          format: uuid
+          description: Alias `id` (совместимость с ранними клиентами)
         user_id:
           type: string
           format: uuid
@@ -4230,6 +4806,7 @@ components:
           format: int64
         sha256:
           type: string
+          pattern: '^[0-9a-f]{64}$'
         mime:
           type: string
         chunk_size:
@@ -4250,6 +4827,7 @@ components:
         expires_at:
           type: string
           format: date-time
+          description: Для `active` — TTL сессии; для `completed` — срок резерва до привязки
         completed_at:
           type: [string, 'null']
           format: date-time
@@ -4258,6 +4836,7 @@ components:
           format: uuid
         quota:
           $ref: '#/components/schemas/QuotaDecision'
+          description: Возвращается только при старте загрузки
     UploadCompleteRequest:
       type: object
       properties:
@@ -4267,12 +4846,16 @@ components:
           description: Повторная проверка; должен совпадать с заявленным
     UploadCompleteResponse:
       type: object
-      required: [upload, attachment, reservation_retained_until]
+      required: [upload, attachment, attachment_id, reservation_retained_until]
       properties:
         upload:
           $ref: '#/components/schemas/UploadSession'
         attachment:
           $ref: '#/components/schemas/Attachment'
+        attachment_id:
+          type: string
+          format: uuid
+          description: Дублирует `attachment.id` для удобства клиентов
         reservation_retained_until:
           type: string
           format: date-time
@@ -4285,18 +4868,30 @@ components:
       enum: [new, in_progress, done, cancelled]
     Task:
       type: object
+      description: |
+        Задание. Карточка задания — сообщение в `chat_id` с `type=task` и
+        `message.task_id=task.id`; `task_card_message_id` указывает на неё.
+        `events` присутствуют всегда (в списке могут быть пустыми).
       required:
         - id
         - chat_id
+        - source_message_id
         - creator_id
         - assignee_id
         - title
+        - description
         - priority
+        - due_date
         - status
         - created_at
         - updated_at
+        - completed_at
+        - cancelled_at
         - overdue
+        - task_card_message_id
         - attachments
+        - last_event_seq
+        - events
       properties:
         id:
           type: string
@@ -4318,8 +4913,9 @@ components:
           minLength: 1
           maxLength: 200
         description:
-          type: [string, 'null']
+          type: string
           maxLength: 10000
+          description: Пустая строка, если описание не задано
         priority:
           $ref: '#/components/schemas/TaskPriority'
         due_date:
@@ -4349,6 +4945,7 @@ components:
         attachments:
           type: array
           maxItems: 10
+          description: Вложения карточки задания (`task` refs), не source-сообщения
           items:
             $ref: '#/components/schemas/Attachment'
         last_event_seq:
@@ -4372,9 +4969,12 @@ components:
           type: string
           format: uuid
           description: >
-            Обязателен. Для direct-чата — собеседник; для группы — автор
-            source_message_id (source_message_id обязателен). Клиент не даёт
-            ручного выбора в форме. Offline допустим, disabled — 422.
+            Обязателен и остаётся в контракте, но в UI read-only. Для direct-чата
+            допустим собеседник или сам создатель; для группы — автор
+            source_message_id (source_message_id обязателен); для saved — сам
+            создатель. Offline допустим, disabled — 422
+            TASK_ASSIGNEE_DISABLED, несовпадение —
+            TASK_ASSIGNEE_CONTEXT_MISMATCH.
         title:
           type: string
           minLength: 1
@@ -4480,7 +5080,7 @@ components:
                 $ref: '#/components/schemas/Task'
     TaskEvent:
       type: object
-      required: [id, task_id, type, created_at]
+      required: [id, task_id, actor_id, type, payload, created_at]
       properties:
         id:
           type: string
@@ -4504,6 +5104,10 @@ components:
             - attachment_added
             - attachment_removed
             - admin_viewed
+        from_status:
+          type: [string, 'null']
+        to_status:
+          type: [string, 'null']
         payload:
           type: object
           additionalProperties: true
@@ -4513,8 +5117,12 @@ components:
     EventType:
       type: string
       description: |
-        Персистентные события синхронизации. Ephemeral `presence.changed` и
-        `typing` в `/sync` не попадают; их схемы — в asyncapi.yaml.
+        Персистентные события синхронизации. `attachment.deleted` и
+        `file.deleted` пишутся парой при очистке. Ephemeral
+        `presence.changed`/`typing` в `/sync` не попадают; их схемы — в
+        asyncapi.yaml. `task.reopened` добавлен вместе с reopen API.
+        `chat.updated` и `chat.member_removed` зарезервированы в контракте,
+        но текущая реализация их пока не пишет.
       enum:
         - message.created
         - message.updated
@@ -4531,6 +5139,7 @@ components:
         - task.updated
         - task.status_changed
         - task.cancelled
+        - task.reopened
         - read.updated
     EventEnvelope:
       type: object
@@ -4553,7 +5162,7 @@ components:
             `asyncapi.yaml#/components/schemas/*Event`.
     SyncResponse:
       type: object
-      required: [events, next_seq, has_more, server_epoch, server_time]
+      required: [events, next_seq, has_more, server_epoch, snapshot_seq, server_time]
       properties:
         events:
           type: array
@@ -4562,14 +5171,19 @@ components:
         next_seq:
           type: integer
           format: int64
-          description: Максимальный просмотренный seq, даже если events пуст
+          description: |
+            Максимальный просмотренный seq: seq последнего события страницы
+            или текущий MAX(seq), если доступных событий не было. Клиент
+            всегда сдвигает курсор.
         has_more:
           type: boolean
         server_epoch:
           type: string
+          description: Несовпадение с клиентским epoch требует snapshot
         snapshot_seq:
           type: [integer, 'null']
           format: int64
+          description: В текущей реализации всегда null; граница — из `/snapshot`
         server_time:
           type: string
           format: date-time

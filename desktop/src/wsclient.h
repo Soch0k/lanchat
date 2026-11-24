@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QSslConfiguration>
 #include <QString>
 #include <QUrl>
 
@@ -29,8 +31,15 @@ public:
     void setServerUrl(const QString &url);
     QString serverUrl() const;
 
+    // TLS для wss://: системные CA + собственный CA и/или SHA-256 leaf.
+    // Проверка цепочки/имени хоста не отключается.
+    void setTlsConfiguration(const QSslConfiguration &configuration,
+                             const QByteArray &fingerprint);
+
     // Открыть соединение. Повторный вызов перезапускает его.
     void open(const QString &accessToken);
+    // Обновить токен для будущих переподключений без разрыва текущего WS.
+    void setAccessToken(const QString &accessToken);
     void close();
 
     State state() const;
@@ -74,6 +83,8 @@ private:
     QString m_accessToken;
     QString m_lastError;
     QString m_serverEpoch;
+    QSslConfiguration m_sslConfiguration;
+    QByteArray m_tlsFingerprint;
     qint64 m_serverSeq = 0;
     State m_state = State::Disconnected;
     int m_reconnectAttempt = 0;
@@ -83,6 +94,7 @@ private:
     bool m_pingOutstanding = false;
     bool m_manualClose = false;
     bool m_authFailed = false;
+    bool m_tlsFailed = false;
     bool m_helloReceived = false;
 };
 

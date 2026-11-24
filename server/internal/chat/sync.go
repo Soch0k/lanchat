@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 )
 
 // Sync returns persisted events after sinceSeq that the user is allowed to
@@ -98,13 +100,17 @@ func (s *Service) Sync(
 	if err != nil {
 		return SyncResult{}, err
 	}
+	viewerIsAdmin, err := s.isAdmin(ctx, userID)
+	if err != nil {
+		return SyncResult{}, err
+	}
 	events := make([]Event, 0, len(raw))
 	for _, evt := range raw {
 		data := json.RawMessage(evt.data)
 		if !json.Valid(data) {
 			data = json.RawMessage(`{}`)
 		}
-		if !eventVisibleTo(evt.typ, evt.chatID, data, memberOf, userID) {
+		if !eventVisibleTo(evt.typ, evt.chatID, data, memberOf, userID, viewerIsAdmin) {
 			continue
 		}
 		events = append(events, Event{
@@ -146,11 +152,25 @@ func (s *Service) memberChatSet(ctx context.Context, userID string) (map[string]
 	return set, nil
 }
 
+func (s *Service) isAdmin(ctx context.Context, userID string) (bool, error) {
+	var role string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT role FROM users WHERE id = ?`, userID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("load sync viewer role: %w", err)
+	}
+	return role == "admin", nil
+}
+
 func eventVisibleTo(
 	eventType, chatID string,
 	data json.RawMessage,
 	memberOf map[string]bool,
 	userID string,
+	viewerIsAdmin bool,
 ) bool {
 	switch eventType {
 	case "chat.pinned", "chat.unpinned", "read.updated":
@@ -162,6 +182,22 @@ func eventVisibleTo(
 		}
 		return payload.UserID == userID
 	default:
+		if strings.HasPrefix(eventType, "task.") {
+			if viewerIsAdmin {
+				return true
+			}
+			var payload struct {
+				Task struct {
+					CreatorID  string `json:"creator_id"`
+					AssigneeID string `json:"assignee_id"`
+				} `json:"task"`
+			}
+			if err := json.Unmarshal(data, &payload); err == nil {
+				if payload.Task.CreatorID == userID || payload.Task.AssigneeID == userID {
+					return true
+				}
+			}
+		}
 		return chatID != "" && memberOf[chatID]
 	}
 }
@@ -233,10 +269,20 @@ func (s *Service) Snapshot(ctx context.Context, userID string, messageLimitPerCh
 		ServerTime:          now(),
 		Users:               make([]UserSummary, 0, 8),
 		Chats:               make([]Chat, 0, len(chatIDs)),
-		Tasks:               make([]any, 0),
+		Tasks:               make([]Task, 0),
 		Messages:            make([]Message, 0, len(chatIDs)*messageLimitPerChat),
 		MessageLimitPerChat: messageLimitPerChat,
 	}
+	role, err := s.userRole(ctx, tx, userID)
+	if err != nil {
+		return SnapshotResult{}, err
+	}
+	today := companyToday(ctx, tx)
+	tasks, err := listSnapshotTasks(ctx, tx, userID, role, today)
+	if err != nil {
+		return SnapshotResult{}, err
+	}
+	result.Tasks = tasks
 	seenUsers := make(map[string]bool)
 	for _, chatID := range chatIDs {
 		chat, err := loadChat(ctx, tx, chatID, userID)

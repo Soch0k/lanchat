@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"lanchat/server/internal/chat"
+	"lanchat/server/internal/storage"
 )
 
 // failChat maps chat service errors to the existing JSON error envelope.
@@ -14,6 +15,11 @@ func (a *App) failChat(w http.ResponseWriter, r *http.Request, err error) {
 	var validationErr *chat.ValidationError
 	if errors.As(err, &validationErr) {
 		a.fail(w, r, validationError(validationErr.Fields))
+		return
+	}
+	var storageValidation *storage.ValidationError
+	if errors.As(err, &storageValidation) {
+		a.fail(w, r, validationError(storageValidation.Fields))
 		return
 	}
 	var snapshotErr *chat.SnapshotRequiredError
@@ -27,17 +33,19 @@ func (a *App) failChat(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, chat.ErrNotFound):
+	case errors.Is(err, chat.ErrNotFound), errors.Is(err, storage.ErrNotFound):
 		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Ресурс не найден", nil)
-	case errors.Is(err, chat.ErrForbidden):
+	case errors.Is(err, chat.ErrForbidden), errors.Is(err, storage.ErrForbidden):
 		a.writeError(w, r, http.StatusForbidden, "FORBIDDEN", "Нет доступа к чату", nil)
+	case errors.Is(err, storage.ErrGone):
+		a.writeError(w, r, http.StatusGone, "GONE", "Файл удалён", nil)
 	case errors.Is(err, chat.ErrIdempotencyMismatch):
 		a.writeError(w, r, http.StatusConflict, "IDEMPOTENCY_MISMATCH",
 			"client_msg_id уже использован с другим содержимым", nil)
 	case errors.Is(err, chat.ErrPinLimit):
 		a.writeError(w, r, http.StatusConflict, "PIN_LIMIT_REACHED",
 			"Можно закрепить не более 20 чатов", map[string]any{"limit": chat.MaxPinnedChats})
-	case errors.Is(err, chat.ErrConflict):
+	case errors.Is(err, chat.ErrConflict), errors.Is(err, storage.ErrConflict):
 		a.writeError(w, r, http.StatusConflict, "CONFLICT", "Операция конфликтует с текущим состоянием", nil)
 	default:
 		a.internalError(w, r, err)
@@ -148,9 +156,10 @@ func (a *App) handleListMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 type sendMessageRequest struct {
-	ClientMsgID string  `json:"client_msg_id"`
-	Text        *string `json:"text"`
-	ReplyToID   *string `json:"reply_to_id"`
+	ClientMsgID   string   `json:"client_msg_id"`
+	Text          *string  `json:"text"`
+	ReplyToID     *string  `json:"reply_to_id"`
+	AttachmentIDs []string `json:"attachment_ids"`
 }
 
 func (a *App) handleSendMessage(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +183,7 @@ func (a *App) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	message, events, created, err := a.chats.SendMessage(
 		r.Context(), user.ID, r.PathValue("id"), text, req.ClientMsgID, replyTo,
+		req.AttachmentIDs,
 	)
 	if err != nil {
 		a.failChat(w, r, err)

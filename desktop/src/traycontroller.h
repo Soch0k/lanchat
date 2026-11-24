@@ -22,6 +22,7 @@ public:
     void show();
     void setCloseToTray(bool enabled);
     void setAutostart(bool enabled);
+    void setBadgeCount(int count);
     void showMessage(const QString &title, const QString &text,
                      QSystemTrayIcon::MessageIcon icon = QSystemTrayIcon::Information,
                      int timeoutMs = 5000);
@@ -33,7 +34,7 @@ signals:
     void autostartChanged(bool enabled);
 
 private:
-    static QIcon createIcon();
+    static QIcon createIcon(int badgeCount = 0);
 
     QSystemTrayIcon *m_tray = nullptr;
     QMenu *m_menu = nullptr;
@@ -42,4 +43,5 @@ private:
     QAction *m_autostartAction = nullptr;
     QAction *m_quitAction = nullptr;
     QIcon m_icon;
+    int m_badgeCount = 0;
 };

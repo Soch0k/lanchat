@@ -1,5 +1,6 @@
 #include "loginwidget.h"
 
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -37,10 +38,23 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWid
     form->setHorizontalSpacing(12);
     form->setVerticalSpacing(10);
 
-    m_serverEdit = new QLineEdit(serverUrl, card);
+    auto *serverRow = new QWidget(card);
+    auto *serverRowLayout = new QHBoxLayout(serverRow);
+    serverRowLayout->setContentsMargins(0, 0, 0, 0);
+    serverRowLayout->setSpacing(6);
+
+    m_serverEdit = new QLineEdit(serverUrl, serverRow);
     m_serverEdit->setPlaceholderText(QStringLiteral("http://127.0.0.1:8080"));
     m_serverEdit->setClearButtonEnabled(true);
-    form->addRow(QStringLiteral("Адрес сервера:"), m_serverEdit);
+
+    m_tlsToggle = new QPushButton(QStringLiteral("TLS…"), serverRow);
+    m_tlsToggle->setCheckable(true);
+    m_tlsToggle->setMaximumWidth(72);
+    m_tlsToggle->setToolTip(
+        QStringLiteral("Свой CA-сертификат и SHA-256 fingerprint сервера"));
+    serverRowLayout->addWidget(m_serverEdit, 1);
+    serverRowLayout->addWidget(m_tlsToggle);
+    form->addRow(QStringLiteral("Адрес сервера:"), serverRow);
 
     m_usernameEdit = new QLineEdit(username, card);
     m_usernameEdit->setPlaceholderText(QStringLiteral("Имя пользователя"));
@@ -52,9 +66,47 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWid
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     form->addRow(QStringLiteral("Пароль:"), m_passwordEdit);
 
+    m_tlsPanel = new QWidget(card);
+    auto *tlsLayout = new QFormLayout(m_tlsPanel);
+    tlsLayout->setContentsMargins(0, 0, 0, 0);
+    tlsLayout->setHorizontalSpacing(8);
+    tlsLayout->setVerticalSpacing(8);
+    tlsLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    auto *caRow = new QWidget(m_tlsPanel);
+    auto *caLayout = new QHBoxLayout(caRow);
+    caLayout->setContentsMargins(0, 0, 0, 0);
+    caLayout->setSpacing(6);
+    m_caFileEdit = new QLineEdit(caRow);
+    m_caFileEdit->setPlaceholderText(QStringLiteral("/path/to/ca.pem (PEM или DER)"));
+    m_caFileEdit->setClearButtonEnabled(true);
+    m_caBrowseButton = new QPushButton(QStringLiteral("Обзор…"), caRow);
+    caLayout->addWidget(m_caFileEdit, 1);
+    caLayout->addWidget(m_caBrowseButton);
+    tlsLayout->addRow(QStringLiteral("CA-сертификат:"), caRow);
+
+    m_fingerprintEdit = new QLineEdit(m_tlsPanel);
+    m_fingerprintEdit->setPlaceholderText(
+        QStringLiteral("SHA-256 leaf, hex (необязательно)"));
+    m_fingerprintEdit->setClearButtonEnabled(true);
+    tlsLayout->addRow(QStringLiteral("Fingerprint:"), m_fingerprintEdit);
+
+    auto *tlsHint = new QLabel(
+        QStringLiteral("Нужен для самоподписанного сервера. Проверка цепочки и "
+                       "имени хоста не отключается; fingerprint — дополнительный "
+                       "pin. Укажите https:// в адресе."),
+        m_tlsPanel);
+    tlsHint->setWordWrap(true);
+    tlsHint->setObjectName(QStringLiteral("loginHint"));
+    tlsLayout->addRow(tlsHint);
+
+    m_tlsPanel->setVisible(false);
+
     auto *hint = new QLabel(
-        QStringLiteral("Токен хранится только в памяти этого запуска. "
-                       "Пароль не сохраняется."),
+        QStringLiteral("Пароль не сохраняется. Refresh-токен хранится в "
+                       "защищённом хранилище ОС (Windows — DPAPI, Linux — файл "
+                       "с правами 0600) и позволяет восстановить сессию после "
+                       "перезапуска."),
         card);
     hint->setWordWrap(true);
     hint->setObjectName(QStringLiteral("loginHint"));
@@ -80,6 +132,7 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWid
     cardLayout->addWidget(subtitle);
     cardLayout->addSpacing(4);
     cardLayout->addLayout(form);
+    cardLayout->addWidget(m_tlsPanel);
     cardLayout->addWidget(hint);
     cardLayout->addWidget(m_statusLabel);
     cardLayout->addLayout(buttonsLayout);
@@ -104,6 +157,10 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWid
     connect(m_serverEdit, &QLineEdit::returnPressed, this, &LoginWidget::submitLogin);
     connect(m_usernameEdit, &QLineEdit::returnPressed, this, &LoginWidget::submitLogin);
     connect(m_passwordEdit, &QLineEdit::returnPressed, this, &LoginWidget::submitLogin);
+    connect(m_tlsToggle, &QPushButton::toggled, m_tlsPanel,
+            &QWidget::setVisible);
+    connect(m_caBrowseButton, &QPushButton::clicked, this,
+            &LoginWidget::browseCaFile);
 }
 
 void LoginWidget::setBusy(bool busy)
@@ -118,6 +175,8 @@ void LoginWidget::setBusy(bool busy)
     m_passwordEdit->setEnabled(!busy);
     m_healthButton->setEnabled(!busy);
     m_loginButton->setEnabled(!busy);
+    m_tlsToggle->setEnabled(!busy);
+    m_tlsPanel->setEnabled(!busy);
     m_loginButton->setText(busy ? QStringLiteral("Подождите…")
                                 : QStringLiteral("Войти"));
 }
@@ -153,6 +212,42 @@ void LoginWidget::setServerUrl(const QString &url)
 void LoginWidget::setUsername(const QString &username)
 {
     m_usernameEdit->setText(username);
+}
+
+QString LoginWidget::tlsCaFile() const
+{
+    // Кнопка «TLS…» — это переключатель использования собственных TLS-
+    // настроек, а не только раскрытие панели.
+    return m_tlsToggle->isChecked() ? m_caFileEdit->text().trimmed()
+                                    : QString();
+}
+
+QString LoginWidget::tlsFingerprint() const
+{
+    return m_tlsToggle->isChecked() ? m_fingerprintEdit->text().trimmed()
+                                    : QString();
+}
+
+void LoginWidget::setTlsSettings(const QString &caFile, const QString &fingerprint)
+{
+    m_caFileEdit->setText(caFile);
+    m_fingerprintEdit->setText(fingerprint);
+
+    const bool hasCustomTls = !caFile.trimmed().isEmpty()
+        || !fingerprint.trimmed().isEmpty();
+    m_tlsToggle->setChecked(hasCustomTls);
+    m_tlsPanel->setVisible(hasCustomTls);
+}
+
+void LoginWidget::browseCaFile()
+{
+    const QString startPath = m_caFileEdit->text().trimmed();
+    const QString fileName = QFileDialog::getOpenFileName(
+        this, QStringLiteral("Выбрать CA-сертификат"), startPath,
+        QStringLiteral("Сертификаты (*.pem *.crt *.cer *.der);;Все файлы (*)"));
+    if (!fileName.isEmpty()) {
+        m_caFileEdit->setText(fileName);
+    }
 }
 
 void LoginWidget::submitLogin()

@@ -17,7 +17,6 @@
         "position": "Руководитель отдела",
         "role": "manager",
         "status": "active",
-        "avatar_attachment_id": null,
         "last_seen_at": "2026-11-23T09:14:58Z"
       }
     },
@@ -34,7 +33,6 @@
         "position": "Бухгалтер",
         "role": "employee",
         "status": "active",
-        "avatar_attachment_id": null,
         "last_seen_at": "2026-11-23T09:12:00Z"
       }
     }

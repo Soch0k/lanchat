@@ -8,7 +8,10 @@ import com.lanchat.android.data.db.LanChatDao
 import com.lanchat.android.data.db.LanChatDatabase
 import com.lanchat.android.data.db.MessageEntity
 import com.lanchat.android.data.db.PinEntity
+import com.lanchat.android.data.db.SavedItemEntity
 import com.lanchat.android.data.db.SyncStateEntity
+import com.lanchat.android.data.db.TaskEntity
+import com.lanchat.android.data.db.TaskEventEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
@@ -80,6 +83,9 @@ class ChatRepository(
             dao.deleteAllMessages()
             dao.deleteAllPins()
             dao.deleteAllChats()
+            dao.deleteAllSavedItems()
+            dao.deleteAllTasks()
+            dao.deleteAllTaskEvents()
             dao.deleteSyncState()
         }
         val current = dao.syncState()
@@ -94,6 +100,9 @@ class ChatRepository(
         dao.deleteAllMessages()
         dao.deleteAllPins()
         dao.deleteAllChats()
+        dao.deleteAllSavedItems()
+        dao.deleteAllTasks()
+        dao.deleteAllTaskEvents()
         dao.deleteSyncState()
     }
 
@@ -228,6 +237,8 @@ class ChatRepository(
             lastMessageSeq = preview?.lastMessageSeq ?: (dto.lastMessage?.seq ?: 0),
             lastMessageDeleted = preview?.lastMessageDeleted
                 ?: (dto.lastMessage?.deletedAt != null),
+            lastMessageTaskId = preview?.lastMessageTaskId
+                ?: dto.lastMessage?.taskId,
             createdAt = existing?.createdAt?.takeIf { it > 0 } ?: dto.createdAt,
             updatedAt = max(
                 dto.updatedAt,
@@ -319,6 +330,14 @@ class ChatRepository(
                     )
                 }
             }
+
+            // Задания приходят в snapshot целиком; старые карточки, которых
+            // больше нет в снапшоте, не должны оставаться в списке.
+            dao.deleteAllTasks()
+            for (task in snapshot.tasks) {
+                upsertTaskInternal(task, replaceEvents = false)
+            }
+            dao.deleteOrphanTaskEvents()
 
             // Локальные pending сохраняем, но превью пересчитываем после вставки.
             for (chat in dao.chats()) {
@@ -481,12 +500,181 @@ class ChatRepository(
 
             EventTypes.READ_UPDATED -> applyReadUpdated(event.data, myUserId)
 
-            else -> Unit // tasks/files/presence пока не кэшируются
+            EventTypes.TASK_CREATED -> applyTaskCreated(event, myUserId)
+
+            EventTypes.TASK_UPDATED -> {
+                val taskJson = event.data.optJSONObject("task") ?: return
+                val dto = ProtocolJson.parseEventTask(taskJson)
+                if (dto.id.isBlank()) return
+                upsertTaskInternal(dto, replaceEvents = dto.events.isNotEmpty())
+            }
+
+            EventTypes.TASK_STATUS_CHANGED,
+            EventTypes.TASK_CANCELLED,
+            EventTypes.TASK_REOPENED,
+            -> applyTaskStatusEvent(event)
+
+            EventTypes.FILE_DELETED,
+            EventTypes.ATTACHMENT_DELETED,
+            -> applyFileDeleted(event.data)
+
+            else -> Unit // presence/typing в /sync не попадают
+        }
+    }
+
+    /** task.created: полная карточка задания + сообщение-карточка в чате. */
+    private suspend fun applyTaskCreated(event: SyncEvent, myUserId: String) {
+        val taskJson = event.data.optJSONObject("task") ?: return
+        val dto = ProtocolJson.parseEventTask(taskJson)
+        if (dto.id.isBlank()) return
+        upsertTaskInternal(dto, replaceEvents = dto.events.isNotEmpty())
+        event.data.optJSONObject("message")?.let { messageJson ->
+            applyMessageCreated(ProtocolJson.parseEventMessage(messageJson), myUserId)
+        }
+        if (dto.events.isEmpty()) {
+            dao.upsertTaskEvent(
+                TaskEventEntity(
+                    id = "sync:${event.seq}",
+                    taskId = dto.id,
+                    actorId = dto.creatorId.takeIf { it.isNotBlank() },
+                    type = "created",
+                    toStatus = dto.status,
+                    payload = event.data.toString(),
+                    createdAt = event.ts ?: dto.createdAt,
+                ),
+            )
+        }
+    }
+
+    /**
+     * task.status_changed / task.cancelled / task.reopened содержат только
+     * task_id/chat_id/status, поэтому обновляем известную строку. Неизвестное
+     * задание сохраняется минимальной заглушкой — детали подтянет /tasks.
+     */
+    private suspend fun applyTaskStatusEvent(event: SyncEvent) {
+        val data = event.data
+        val taskId = data.optString("task_id").takeIf { it.isNotBlank() } ?: return
+        val eventAt = ProtocolJson.parseTime(data.opt("at"))
+            ?: event.ts
+            ?: System.currentTimeMillis()
+        val status = when (event.type) {
+            EventTypes.TASK_CANCELLED -> TaskStatus.CANCELLED
+            EventTypes.TASK_REOPENED -> TaskStatus.IN_PROGRESS
+            else -> data.optString("status").takeIf { TaskStatus.isKnown(it) }
+        } ?: return
+
+        val existing = dao.task(taskId)
+        val applyAudit = existing == null || eventAt >= existing.updatedAt
+        if (existing == null) {
+            dao.upsertTask(
+                TaskEntity(
+                    id = taskId,
+                    chatId = data.optString("chat_id"),
+                    sourceMessageId = null,
+                    creatorId = data.optString("actor_id"),
+                    assigneeId = "",
+                    title = "Задание",
+                    description = null,
+                    priority = TaskPriority.NORMAL,
+                    dueDate = null,
+                    status = status,
+                    createdAt = eventAt,
+                    updatedAt = eventAt,
+                    completedAt = eventAt.takeIf { status == TaskStatus.DONE },
+                    cancelledAt = eventAt.takeIf { status == TaskStatus.CANCELLED },
+                    lastEventSeq = event.seq,
+                ),
+            )
+        } else if (eventAt >= existing.updatedAt) {
+            dao.upsertTask(
+                existing.copy(
+                    chatId = existing.chatId.ifBlank { data.optString("chat_id") },
+                    status = status,
+                    updatedAt = max(existing.updatedAt, eventAt),
+                    completedAt = when (status) {
+                        TaskStatus.DONE -> existing.completedAt ?: eventAt
+                        TaskStatus.CANCELLED -> existing.completedAt
+                        else -> null
+                    },
+                    cancelledAt = when (status) {
+                        TaskStatus.CANCELLED -> existing.cancelledAt ?: eventAt
+                        else -> null
+                    },
+                    overdue = if (TaskStatus.isActive(status)) {
+                        // Переоткрытие могло вернуть активный статус после done:
+                        // серверный флаг был сброшен, клиент пересчитывает срок.
+                        existing.overdue ||
+                            TaskDates.isOverdue(existing.dueDate, status)
+                    } else {
+                        false
+                    },
+                    lastEventSeq = max(existing.lastEventSeq, event.seq),
+                ),
+            )
+        }
+
+        val auditType = when (event.type) {
+            EventTypes.TASK_CANCELLED -> "cancelled"
+            EventTypes.TASK_REOPENED -> "reopened"
+            else -> "status_changed"
+        }
+        if (applyAudit) {
+            dao.upsertTaskEvent(
+                TaskEventEntity(
+                    id = "sync:${event.seq}",
+                    taskId = taskId,
+                    actorId = data.optString("actor_id").takeIf { it.isNotBlank() },
+                    type = auditType,
+                    fromStatus = data.optString("previous_status")
+                        .takeIf { it.isNotBlank() },
+                    toStatus = status,
+                    payload = data.toString(),
+                    createdAt = eventAt,
+                ),
+            )
+        }
+    }
+
+    /**
+     * `file.deleted`: файл удалён автоочисткой/админом. Метаданные остаются в
+     * сообщении с tombstone, чтобы UI не пытался скачать 410. Saved-ref тоже
+     * исчезает: «Избранное» не защищает файл.
+     */
+    private suspend fun applyFileDeleted(data: JSONObject) {
+        val attachmentId = data.optString("attachment_id")
+        if (attachmentId.isBlank()) return
+        val deletedAt = ProtocolJson.parseTime(data.opt("deleted_at"))
+            ?: System.currentTimeMillis()
+        val reason = data.nullableString("reason")
+        dao.deleteSavedItemsByAttachment(attachmentId)
+
+        val messageId = data.optString("message_id").takeIf { it.isNotBlank() }
+        val messages = if (messageId != null) {
+            listOfNotNull(dao.message(messageId))
+        } else {
+            dao.messagesContainingAttachment("\"id\":\"$attachmentId\"")
+        }
+        for (message in messages) {
+            val attachments = attachmentsFromJson(message.attachmentsJson)
+            if (attachments.none { it.id == attachmentId }) continue
+            val updated = attachments.map { attachment ->
+                if (attachment.id == attachmentId) {
+                    attachment.copy(deletedAt = deletedAt, deletedReason = reason)
+                } else {
+                    attachment
+                }
+            }
+            dao.insertMessage(
+                message.copy(attachmentsJson = attachmentsToJson(updated)),
+            )
         }
     }
 
     private suspend fun applyMessageCreated(dto: MessageDto, myUserId: String) {
         if (dto.id.isBlank() || dto.chatId.isBlank()) return
+        dto.task?.let { task ->
+            upsertTaskInternal(task, replaceEvents = task.events.isNotEmpty())
+        }
         val alreadyKnown = dao.message(dto.id) != null
         val chat = dao.chat(dto.chatId)
         val senderName = chat?.memberName(dto.senderId)
@@ -516,6 +704,7 @@ class ChatRepository(
                 lastMessageAt = dto.createdAt,
                 lastMessageSeq = max(dto.seq, chat.lastMessageSeq),
                 lastMessageDeleted = dto.deletedAt != null,
+                lastMessageTaskId = dto.taskId,
                 updatedAt = max(chat.updatedAt, dto.createdAt),
             )
         } else {
@@ -534,6 +723,7 @@ class ChatRepository(
                 chat.copy(
                     lastMessageText = dto.text,
                     lastMessageDeleted = dto.deletedAt != null,
+                    lastMessageTaskId = dto.taskId,
                     lastMessageAt = dto.createdAt,
                     updatedAt = max(chat.updatedAt, dto.editedAt ?: dto.createdAt),
                 ),
@@ -578,6 +768,7 @@ class ChatRepository(
             lastMessageAt = dto.createdAt,
             lastMessageSeq = dto.seq,
             lastMessageDeleted = dto.deletedAt != null,
+            lastMessageTaskId = dto.taskId,
             createdAt = now,
             updatedAt = now,
         )
@@ -587,10 +778,20 @@ class ChatRepository(
     // Outbox
     // ---------------------------------------------------------------------
 
-    suspend fun enqueueOutgoing(chatId: String, text: String, myUserId: String): MessageEntity {
-        require(text.isNotBlank()) { "Пустое сообщение" }
-        require(text.length <= MAX_TEXT_LENGTH) {
+    suspend fun enqueueOutgoing(
+        chatId: String,
+        text: String,
+        myUserId: String,
+        attachments: List<AttachmentDto> = emptyList(),
+    ): MessageEntity {
+        val trimmed = text.trim()
+        require(trimmed.isNotEmpty() || attachments.isNotEmpty()) { "Пустое сообщение" }
+        require(trimmed.length <= MAX_TEXT_LENGTH) {
             "Сообщение слишком длинное (максимум $MAX_TEXT_LENGTH символов)"
+        }
+        UploadProtocol.validateAttachments(attachments.size)
+        require(attachments.all { it.id.isNotBlank() }) {
+            "Вложение ещё не загружено на сервер"
         }
         val clientMsgId = UUID.randomUUID().toString()
         val localId = LOCAL_PREFIX + clientMsgId
@@ -600,11 +801,13 @@ class ChatRepository(
             chatId = chatId,
             seq = 0,
             senderId = myUserId,
-            type = "text",
-            text = text,
+            type = if (attachments.isEmpty()) "text" else "file",
+            text = trimmed.takeIf { it.isNotEmpty() },
             createdAt = now,
             clientMsgId = clientMsgId,
             localStatus = MessageEntity.STATUS_PENDING,
+            attachmentsJson = attachmentsToJson(attachments),
+            attachmentIdsJson = attachmentIdsToJson(attachments.map { it.id }),
         )
         db.withTransaction {
             val chat = dao.chat(chatId) ?: throw IllegalArgumentException("Чат не найден")
@@ -612,11 +815,12 @@ class ChatRepository(
             dao.upsertChat(
                 chat.copy(
                     lastMessageId = localId,
-                    lastMessageText = text,
+                    lastMessageText = trimmed.takeIf { it.isNotEmpty() },
                     lastMessageSenderId = myUserId,
                     lastMessageAt = now,
                     lastMessageSeq = 0,
                     lastMessageDeleted = false,
+                    lastMessageTaskId = null,
                     updatedAt = now,
                 ),
             )
@@ -667,6 +871,7 @@ class ChatRepository(
                         lastMessageAt = dto.createdAt,
                         lastMessageSeq = max(dto.seq, chat.lastMessageSeq),
                         lastMessageDeleted = dto.deletedAt != null,
+                        lastMessageTaskId = dto.taskId,
                         updatedAt = max(chat.updatedAt, dto.createdAt),
                     ),
                 )
@@ -726,8 +931,120 @@ class ChatRepository(
     }
 
     // ---------------------------------------------------------------------
+    // «Избранное» (метаданные в Room, байты на сервере)
+    // ---------------------------------------------------------------------
+
+    fun observeSavedItems(): Flow<List<SavedItemEntity>> = dao.observeSavedItems()
+
+    // ---------------------------------------------------------------------
+    // Задания
+    // ---------------------------------------------------------------------
+
+    fun observeTasks(): Flow<List<TaskEntity>> = dao.observeTasks()
+
+    fun observeTaskEvents(taskId: String): Flow<List<TaskEventEntity>> =
+        dao.observeTaskEvents(taskId)
+
+    suspend fun tasks(): List<TaskEntity> = dao.tasks()
+
+    suspend fun task(taskId: String): TaskEntity? = dao.task(taskId)
+
+    suspend fun taskEvents(taskId: String): List<TaskEventEntity> = dao.taskEvents(taskId)
+
+    /**
+     * Слияние полной карточки из REST/snapshot/WS. Более старый ответ не
+     * затирает более новый статус, пришедший по WS.
+     * [replaceEvents] используется для GET /tasks/{id} и ответов действий:
+     * канонический аудит сервера заменяет локальные sync-заглушки.
+     */
+    suspend fun upsertTask(task: TaskDto, replaceEvents: Boolean = false) =
+        db.withTransaction {
+            upsertTaskInternal(task, replaceEvents)
+            Unit
+        }
+
+    suspend fun upsertTasks(tasks: List<TaskDto>) = db.withTransaction {
+        for (task in tasks) {
+            upsertTaskInternal(task, replaceEvents = false)
+        }
+        Unit
+    }
+
+    /** Ответ POST /tasks: задание + карточка-сообщение + seq события. */
+    suspend fun confirmTaskCreated(
+        response: TaskCreateResponseDto,
+        myUserId: String,
+    ) = db.withTransaction {
+        upsertTaskInternal(response.task, replaceEvents = response.task.events.isNotEmpty())
+        response.message?.let { applyMessageCreated(it, myUserId) }
+        Unit
+    }
+
+    suspend fun replaceSavedItems(items: List<SavedItemDto>) = db.withTransaction {
+        dao.deleteAllSavedItems()
+        if (items.isNotEmpty()) {
+            dao.upsertSavedItems(items.map { it.toEntity() })
+        }
+        Unit
+    }
+
+    suspend fun upsertSavedItem(item: SavedItemDto) {
+        dao.upsertSavedItem(item.toEntity())
+    }
+
+    suspend fun deleteSavedItem(savedId: String) {
+        dao.deleteSavedItem(savedId)
+    }
+
+    suspend fun savedItems(): List<SavedItemEntity> = dao.savedItems()
+
+    // ---------------------------------------------------------------------
     // Внутренние помощники
     // ---------------------------------------------------------------------
+
+    private suspend fun upsertTaskInternal(dto: TaskDto, replaceEvents: Boolean) {
+        if (dto.id.isBlank()) return
+        val existing = dao.task(dto.id)
+        // Не затираем более свежий статус, пришедший live по WS, старым REST-
+        // ответом. Заглушка (assignee_id пуст) всегда заменяется полной карточкой.
+        if (existing != null &&
+            existing.assigneeId.isNotBlank() &&
+            existing.title.isNotBlank() &&
+            existing.updatedAt > dto.updatedAt
+        ) {
+            return
+        }
+        dao.upsertTask(
+            TaskEntity(
+                id = dto.id,
+                chatId = dto.chatId.ifBlank { existing?.chatId.orEmpty() },
+                sourceMessageId = dto.sourceMessageId,
+                creatorId = dto.creatorId.ifBlank { existing?.creatorId.orEmpty() },
+                assigneeId = dto.assigneeId.ifBlank { existing?.assigneeId.orEmpty() },
+                title = dto.title.ifBlank { existing?.title ?: "Задание" },
+                description = dto.description,
+                priority = dto.priority.ifBlank {
+                    existing?.priority ?: TaskPriority.NORMAL
+                },
+                dueDate = dto.dueDate,
+                status = dto.status.ifBlank { existing?.status ?: TaskStatus.NEW },
+                createdAt = dto.createdAt.takeIf { it > 0 }
+                    ?: existing?.createdAt
+                    ?: System.currentTimeMillis(),
+                updatedAt = max(dto.updatedAt, existing?.updatedAt ?: 0),
+                completedAt = dto.completedAt,
+                cancelledAt = dto.cancelledAt,
+                overdue = dto.overdue,
+                taskCardMessageId = dto.taskCardMessageId,
+                attachmentsJson = attachmentsToJson(dto.attachments),
+                lastEventSeq = max(dto.lastEventSeq, existing?.lastEventSeq ?: 0),
+            ),
+        )
+        if (dto.events.isNotEmpty()) {
+            if (replaceEvents) dao.deleteTaskEvents(dto.id)
+            dao.upsertTaskEvents(dto.events.map { it.toEntity() })
+        }
+    }
 
     private suspend fun refreshPreview(chatId: String) {
         val chat = dao.chat(chatId) ?: return
@@ -744,6 +1061,7 @@ class ChatRepository(
                 lastMessageAt = message.createdAt,
                 lastMessageSeq = max(message.seq, chat.lastMessageSeq),
                 lastMessageDeleted = message.deletedAt != null,
+                lastMessageTaskId = message.taskId,
             ),
         )
     }
@@ -792,4 +1110,34 @@ internal fun MessageDto.toEntity(
     replyToId = replyToId,
     forwardedFromId = forwardedFromId,
     localStatus = localStatus,
+    attachmentsJson = attachmentsToJson(attachments),
+    attachmentIdsJson = attachmentIdsToJson(attachments.map { it.id }),
+    taskId = taskId,
+)
+
+internal fun TaskEventDto.toEntity(): TaskEventEntity = TaskEventEntity(
+    id = id,
+    taskId = taskId,
+    actorId = actorId,
+    type = type,
+    fromStatus = fromStatus,
+    toStatus = toStatus,
+    payload = payload,
+    createdAt = createdAt,
+)
+
+internal fun SavedItemDto.toEntity(): SavedItemEntity = SavedItemEntity(
+    id = id,
+    userId = userId,
+    messageId = messageId,
+    attachmentId = attachmentId,
+    createdAt = createdAt,
+    isProtected = false, // «Избранное» не защищено от автоочистки
+    retentionNotice = retentionNotice.ifBlank { SavedRetention.NOTICE },
+    filename = attachment?.filename?.takeIf { it.isNotBlank() }
+        ?: message?.attachments?.firstOrNull()?.filename,
+    mime = attachment?.mime ?: message?.attachments?.firstOrNull()?.mime,
+    size = attachment?.size ?: message?.attachments?.firstOrNull()?.size,
+    kind = attachment?.kind ?: message?.attachments?.firstOrNull()?.kind,
+    messageText = message?.text?.takeIf { it.isNotBlank() },
 )

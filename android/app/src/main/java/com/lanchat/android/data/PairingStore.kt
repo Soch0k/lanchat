@@ -108,6 +108,25 @@ class PairingStore(context: Context) {
         }
     }
 
+    /**
+     * Обновляет только токены после `/auth/refresh`. Остальные поля сессии
+     * (userId, ФИО, роль) не перезаписываются: refresh-ответ их не содержит.
+     */
+    suspend fun saveTokens(accessToken: String, refreshToken: String?) {
+        val encryptedAccess = tokenCipher.encrypt(accessToken)
+        val encryptedRefresh = refreshToken
+            ?.takeIf { it.isNotBlank() }
+            ?.let { tokenCipher.encrypt(it) }
+        dataStore.edit { prefs ->
+            prefs[Keys.ACCESS_TOKEN] = encryptedAccess
+            if (encryptedRefresh != null) {
+                prefs[Keys.REFRESH_TOKEN] = encryptedRefresh
+            } else {
+                prefs.remove(Keys.REFRESH_TOKEN)
+            }
+        }
+    }
+
     /** Выход: сервер и отпечаток сохраняются для повторного входа. */
     suspend fun clearSession() {
         dataStore.edit { prefs ->

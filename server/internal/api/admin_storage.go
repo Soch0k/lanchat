@@ -3,6 +3,7 @@ package api
 import (
 	"math"
 	"net/http"
+	"time"
 
 	"lanchat/server/internal/store"
 )
@@ -154,14 +155,30 @@ type storageUsageResponse struct {
 	UsedBytes      int64 `json:"used_bytes"`
 	ReservedBytes  int64 `json:"reserved_bytes"`
 	ProtectedBytes int64 `json:"protected_bytes"`
+	SavedBytes     int64 `json:"saved_bytes"`
 	// Short aliases match the terminology used in the protocol draft and docs.
-	Used          int64 `json:"used"`
-	Reserved      int64 `json:"reserved"`
-	Protected     int64 `json:"protected"`
-	EffectiveUsed int64 `json:"effective_used"`
-	DiskFree      int64 `json:"disk_free"`
-	DiskTotal     int64 `json:"disk_total"`
-	DiskReserve   int64 `json:"disk_reserve"`
+	Used               int64   `json:"used"`
+	Reserved           int64   `json:"reserved"`
+	Protected          int64   `json:"protected"`
+	EffectiveUsed      int64   `json:"effective_used"`
+	EffectiveUsedBytes int64   `json:"effective_used_bytes"`
+	DiskFree           int64   `json:"disk_free"`
+	DiskTotal          int64   `json:"disk_total"`
+	DiskFreeBytes      int64   `json:"disk_free_bytes"`
+	DiskTotalBytes     int64   `json:"disk_total_bytes"`
+	DiskReserve        int64   `json:"disk_reserve"`
+	DiskReserveBytes   int64   `json:"disk_reserve_bytes"`
+	UploadsBlocked     bool    `json:"uploads_blocked"`
+	BlockReason        *string `json:"block_reason"`
+	ProtectedOverQuota bool    `json:"protected_over_quota"`
+	CleanupRunning     bool    `json:"cleanup_running"`
+	LastCleanupAt      *string `json:"last_cleanup_at"`
+	NextCleanupAt      string  `json:"next_cleanup_at"`
+	CheckedAt          string  `json:"checked_at"`
+	ActiveBlobs        int64   `json:"active_blobs"`
+	UnlinkedUploads    int64   `json:"unlinked_uploads"`
+	VolumeUsedRatio    float64 `json:"volume_used_ratio"`
+	QPlusEVolumeRatio  float64 `json:"q_plus_e_volume_ratio"`
 }
 
 func (a *App) handleAdminStorageUsage(w http.ResponseWriter, r *http.Request) {
@@ -170,26 +187,70 @@ func (a *App) handleAdminStorageUsage(w http.ResponseWriter, r *http.Request) {
 		a.internalError(w, r, err)
 		return
 	}
-	usage, err := a.store.GetUsage(r.Context(), a.cfg.DataDir)
+	usage, err := a.storage.Usage(r.Context())
 	if err != nil {
 		a.internalError(w, r, err)
 		return
 	}
-	diskReserve := usage.DiskTotal / 10
-	if diskReserve < 1<<30 {
-		diskReserve = 1 << 30
+	lastCleanup, err := a.storage.LastCleanupAt(r.Context())
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	effective := settings.QuotaBytes + settings.DailyExtraQuotaBytes
+	protectedOverQuota := usage.ProtectedBytes > settings.QuotaBytes
+	blocked := false
+	var blockReason *string
+	setReason := func(reason string) {
+		blocked = true
+		if blockReason == nil {
+			blockReason = &reason
+		}
+	}
+	if protectedOverQuota {
+		setReason("protected_over_quota")
+	}
+	if usage.DiskFree < usage.DiskReserve {
+		setReason("disk_full")
+	}
+	if usage.UsedBytes > effective {
+		setReason("quota_exceeded")
+	}
+	if a.storage.CleanupRunning() {
+		setReason("cleanup_in_progress")
+	}
+	var volumeUsedRatio, qPlusERatio float64
+	if usage.DiskTotal > 0 {
+		volumeUsedRatio = float64(usage.DiskTotal-usage.DiskFree) / float64(usage.DiskTotal)
+		qPlusERatio = float64(effective) / float64(usage.DiskTotal)
 	}
 	a.writeJSON(w, r, http.StatusOK, storageUsageResponse{
 		storageSettingsResponse: a.storageSettingsView(settings),
 		UsedBytes:               usage.UsedBytes,
 		ReservedBytes:           usage.ReservedBytes,
 		ProtectedBytes:          usage.ProtectedBytes,
+		SavedBytes:              usage.SavedBytes,
 		Used:                    usage.UsedBytes,
 		Reserved:                usage.ReservedBytes,
 		Protected:               usage.ProtectedBytes,
 		EffectiveUsed:           usage.UsedBytes + usage.ReservedBytes,
+		EffectiveUsedBytes:      usage.UsedBytes + usage.ReservedBytes,
 		DiskFree:                usage.DiskFree,
 		DiskTotal:               usage.DiskTotal,
-		DiskReserve:             diskReserve,
+		DiskFreeBytes:           usage.DiskFree,
+		DiskTotalBytes:          usage.DiskTotal,
+		DiskReserve:             usage.DiskReserve,
+		DiskReserveBytes:        usage.DiskReserve,
+		UploadsBlocked:          blocked,
+		BlockReason:             blockReason,
+		ProtectedOverQuota:      protectedOverQuota,
+		CleanupRunning:          a.storage.CleanupRunning(),
+		LastCleanupAt:           lastCleanup,
+		NextCleanupAt:           a.storage.NextCleanupAt(),
+		CheckedAt:               time.Now().UTC().Format(store.TimeLayout),
+		ActiveBlobs:             usage.ActiveBlobs,
+		UnlinkedUploads:         usage.UnlinkedCount,
+		VolumeUsedRatio:         volumeUsedRatio,
+		QPlusEVolumeRatio:       qPlusERatio,
 	})
 }

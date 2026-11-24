@@ -1,6 +1,6 @@
 // Package chat implements the v2 text chat model: direct/group/saved chats,
-// messages, read receipts, personal pins and the persistent event stream used
-// by /sync and the WebSocket endpoint.
+// messages, read receipts, personal pins, tasks with chat cards, and the
+// persistent event stream used by /sync and the WebSocket endpoint.
 //
 // Every mutating operation writes its event rows in the same SQLite
 // transaction as the chat/message change. Callers broadcast the returned
@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"lanchat/server/internal/id"
+	"lanchat/server/internal/storage"
 	"lanchat/server/internal/store"
 )
 
@@ -142,9 +143,9 @@ type ChatPage struct {
 	NextCursor *string `json:"next_cursor"`
 }
 
-// Attachment is reserved for the files workstream. Text chat always returns an
-// empty array.
-type Attachment struct{}
+// Attachment is the public file metadata embedded in messages. The storage
+// package owns the JSON shape; blob IDs never leave the server.
+type Attachment = storage.Attachment
 
 // Message is the wire representation of a message. Tombstones have an empty
 // text (null) and deleted_at set.
@@ -211,15 +212,14 @@ type SyncResult struct {
 	ServerTime  string  `json:"server_time"`
 }
 
-// SnapshotResult is the /snapshot response. Tasks stays empty until the tasks
-// workstream lands.
+// SnapshotResult is the /snapshot response.
 type SnapshotResult struct {
 	SnapshotSeq         int64         `json:"snapshot_seq"`
 	ServerEpoch         string        `json:"server_epoch"`
 	ServerTime          string        `json:"server_time"`
 	Users               []UserSummary `json:"users"`
 	Chats               []Chat        `json:"chats"`
-	Tasks               []any         `json:"tasks"`
+	Tasks               []Task        `json:"tasks"`
 	Messages            []Message     `json:"messages"`
 	MessageLimitPerChat int           `json:"message_limit_per_chat"`
 }
@@ -482,13 +482,14 @@ func newEvent(ctx context.Context, tx *sql.Tx, eventType, actorID, chatID, ts st
 // ---------------------------------------------------------------------------
 // Message conversion
 
-const messageColumns = `id, chat_id, COALESCE(seq, 0), sender_id, kind, text,
+const messageColumns = `id, chat_id, COALESCE(seq, 0), sender_id, kind, task_id, text,
 	reply_to_id, client_msg_id, created_at, edited_at, deleted_at, deleted_by`
 
 func scanMessage(row scanner) (Message, error) {
 	var (
 		msg       Message
 		sender    sql.NullString
+		taskID    sql.NullString
 		text      sql.NullString
 		replyTo   sql.NullString
 		clientID  sql.NullString
@@ -497,17 +498,18 @@ func scanMessage(row scanner) (Message, error) {
 		deletedBy sql.NullString
 	)
 	if err := row.Scan(&msg.ID, &msg.ChatID, &msg.Seq, &sender, &msg.Type,
-		&text, &replyTo, &clientID, &msg.CreatedAt, &editedAt, &deletedAt,
+		&taskID, &text, &replyTo, &clientID, &msg.CreatedAt, &editedAt, &deletedAt,
 		&deletedBy); err != nil {
 		return Message{}, err
 	}
+	msg.TaskID = nullStringPtr(taskID)
 	msg.SenderID = nullStringPtr(sender)
 	msg.ReplyToID = nullStringPtr(replyTo)
 	msg.ClientMsgID = nullStringPtr(clientID)
 	msg.EditedAt = nullStringPtr(editedAt)
 	msg.DeletedAt = nullStringPtr(deletedAt)
 	msg.DeletedBy = nullStringPtr(deletedBy)
-	if deletedAt.Valid {
+	if deletedAt.Valid || msg.Type == "task" {
 		msg.Text = nil
 	} else {
 		msg.Text = nullStringPtr(text)
@@ -525,7 +527,37 @@ func loadMessage(ctx context.Context, q dbtx, messageID string) (Message, error)
 	if err != nil {
 		return Message{}, fmt.Errorf("load message: %w", err)
 	}
+	if err := attachToMessages(ctx, q, []*Message{&msg}); err != nil {
+		return Message{}, err
+	}
 	return msg, nil
+}
+
+func attachToMessages(ctx context.Context, q dbtx, messages []*Message) error {
+	if len(messages) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(messages))
+	for _, msg := range messages {
+		if msg != nil {
+			ids = append(ids, msg.ID)
+		}
+	}
+	attachments, err := storage.LoadAttachments(ctx, q, ids)
+	if err != nil {
+		return fmt.Errorf("load message attachments: %w", err)
+	}
+	for _, msg := range messages {
+		if msg == nil {
+			continue
+		}
+		items := attachments[msg.ID]
+		if items == nil {
+			items = []Attachment{}
+		}
+		msg.Attachments = items
+	}
+	return nil
 }
 
 func latestMessage(ctx context.Context, q dbtx, chatID string) (*Message, error) {
@@ -539,6 +571,9 @@ func latestMessage(ctx context.Context, q dbtx, chatID string) (*Message, error)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load last message: %w", err)
+	}
+	if err := attachToMessages(ctx, q, []*Message{&msg}); err != nil {
+		return nil, err
 	}
 	return &msg, nil
 }
@@ -581,6 +616,13 @@ func listMessages(ctx context.Context, q dbtx, chatID, beforeID string, limit in
 	}
 	if err := rows.Err(); err != nil {
 		return MessagePage{}, fmt.Errorf("iterate messages: %w", err)
+	}
+	pointers := make([]*Message, len(page.Items))
+	for i := range page.Items {
+		pointers[i] = &page.Items[i]
+	}
+	if err := attachToMessages(ctx, q, pointers); err != nil {
+		return MessagePage{}, err
 	}
 	if len(page.Items) > limit {
 		page.Items = page.Items[:limit]

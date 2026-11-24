@@ -1,14 +1,14 @@
-# Protocol v2 (DRAFT)
+# Protocol v2 (DRAFT, synced with server)
 
-**Статус:** DRAFT v2 для планирования и кодогенерации, не финальный контракт. Владелец — поток W1. Любое изменение API/схемы/события — через review W2/W7/W8 и интегратора.
+**Статус:** DRAFT v2, синхронизирован с текущей реализацией `server/` (2026-11-24). Не финальный контракт. Владелец — поток W1. Любое изменение API/схемы/события — через review W2/W7/W8 и интегратора.
 
 ## 0. Машинночитаемые контракты
 
-- [`openapi.yaml`](openapi.yaml) — OpenAPI 3.1: REST `/api/v1`, auth/pairing, users/admin, storage Q/E/C, chats/messages/saved, uploads/files, tasks, sync/snapshot, server info/health. Явно описаны коды ошибок, идемпотентность, правило Q+E, «Избранное» как не-protected и admin RDP.
-- [`asyncapi.yaml`](asyncapi.yaml) — AsyncAPI 3.0: WSS `/api/v1/ws`, `hello`, `event`, `ping`/`pong`, каталог событий `message.*`, `file.deleted`/`attachment.deleted`, `chat.*`, `task.*`, `read.updated`, ephemeral `presence.changed`/`typing`.
-- [`fixtures/`](fixtures/) — общие JSON-примеры для contract-тестов и кодогенерации: `login-response.json`, `chat.json`, `message.json`, `task-deadline.json`, `task-urgent.json`, `storage.json`, `pairing.json`, `event.json`. В `storage.json` и `pairing.json` по два объекта; `event.json` — `EventEnvelope` для REST `/sync` (WS-обёртка описана в `asyncapi.yaml`).
+- [`openapi.yaml`](openapi.yaml) — OpenAPI 3.1: REST `/api/v1`, auth/pairing, users/admin, storage Q/E/C, chats/messages/saved, uploads/files, tasks, sync/snapshot, server info/health/CA, TLS. Явно описаны коды ошибок, идемпотентность (только `POST /tasks` + `client_msg_id`), правило Q+E, «Избранное» как не-protected и admin RDP. Операции, которых ещё нет в сервере, помечены `x-implemented: false`.
+- [`asyncapi.yaml`](asyncapi.yaml) — AsyncAPI 3.0: WSS `/api/v1/ws`, `hello`, `event`, `ping`/`pong`, каталог событий `message.*`, `file.deleted`/`attachment.deleted`, `chat.*`, `task.*` (включая `task.reopened` и карточку задания), `read.updated`, ephemeral `presence.changed`/`typing`.
+- [`fixtures/`](fixtures/) — общие JSON-примеры для contract-тестов и кодогенерации: `login-response.json`, `chat.json`, `message.json`, `task-card.json`, `task-deadline.json`, `task-urgent.json`, `task-reopened-event.json`, `storage.json`, `pairing.json`, `event.json`. В `storage.json` и `pairing.json` по два объекта; `event.json` и `task-reopened-event.json` — `EventEnvelope` для REST `/sync` (WS-обёртка описана в `asyncapi.yaml`).
 
-При расхождении YAML с прозой этого README приоритет у YAML для машинных полей; продуктовые правила уточняются в `docs/11-v2-changes.md` и на review. Тяжёлые валидаторы/зависимости не добавлены; синтаксис YAML проверяется `python3 -c "import yaml; yaml.safe_load(open('protocol/openapi.yaml'))"` (аналогично для `asyncapi.yaml`).
+При расхождении YAML с прозой этого README приоритет у YAML для машинных полей; продуктовые правила уточняются в `docs/11-v2-changes.md` и на review. Тяжёлые валидаторы/зависимости не добавлены; синтаксис YAML проверяется `python3 -c "import yaml; yaml.safe_load(open('protocol/openapi.yaml'))"` (аналогично для `asyncapi.yaml`), локальные `$ref` и уникальность `operationId` — скриптом в CI/review.
 
 ## 1. База
 
@@ -47,7 +47,21 @@
   "access_expires_in": 900,
   "refresh_expires_in": 2592000,
   "must_change_password": false,
-  "server": { "name": "Office", "version": "2.0.0", "protocol": 2, "epoch": "4f2c…", "fingerprint": "..." }
+  "server": {
+    "name": "Office",
+    "version": "2.0.0",
+    "protocol": 2,
+    "server_epoch": "4f2c…",
+    "epoch": "4f2c…",
+    "tls": {
+      "enabled": true,
+      "fingerprint_sha256": "…64 hex…",
+      "https_port": 8443,
+      "ca_url": "https://host:8443/api/v1/server/ca"
+    },
+    "fingerprint": "…",
+    "tls_fingerprint": "…"
+  }
 }
 ```
 
@@ -75,7 +89,7 @@
 { "device_name": "Pixel 7", "ttl_seconds": 600 }
 ```
 
-Ответ: `{ pairing_token, expires_at, qr_payload }`, где `qr_payload = lanchat://host:port?fp=<CA fingerprint>&pair=<token>&v=2`. Пароль в QR не входит. Админ не участвует.
+Ответ: `{ pairing_id, pairing_token, expires_at, qr_payload, user_id, server_fingerprint }`, где `qr_payload = lanchat://host:port?fp=<leaf SHA-256>&pair=<token>&v=2&uid=<user_id>`. Пароль в QR не входит. `fp` и `server_fingerprint` — SHA-256 листового TLS-сертификата (64 hex, не CA). Админ не участвует; CA можно скачать по `ca_url` из `/server/info`. TTL — 10 минут (60–600 с), default 600. Pairing работает только по HTTPS; на HTTP-порту или при `LANCHAT_TLS=off` — `409 TLS_DISABLED`.
 
 Android сканирует QR (можно без Wi-Fi), хранит конфиг. Позже, при подключении к Wi-Fi/LAN:
 
@@ -98,7 +112,7 @@ Android сканирует QR (можно без Wi-Fi), хранит конфи
 }
 ```
 
-Коды: `AUTH_INVALID`, `AUTH_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION`, `CONFLICT`, `QUOTA_EXCEEDED`, `DISK_FULL`, `UPLOAD_INCOMPLETE`, `CLEANUP_IN_PROGRESS`, `SNAPSHOT_REQUIRED`, `RATE_LIMITED`, `VERSION_UNSUPPORTED`, `PASSWORD_CHANGE_REQUIRED`, `INTERNAL`.
+Коды: `AUTH_INVALID`, `AUTH_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `VALIDATION`, `CONFLICT`, `QUOTA_EXCEEDED`, `DISK_FULL`, `UPLOAD_INCOMPLETE`, `CLEANUP_IN_PROGRESS`, `SNAPSHOT_REQUIRED`, `RATE_LIMITED`, `VERSION_UNSUPPORTED`, `PASSWORD_CHANGE_REQUIRED`, `TLS_DISABLED`, `PAYLOAD_TOO_LARGE`, `GONE`, `INTERNAL`; task/RDP-коды — `TASK_ASSIGNEE_DISABLED`, `TASK_ASSIGNEE_CONTEXT_MISMATCH`, `TASK_PRIORITY_DATE_CONFLICT`, `TASK_DUE_DATE_IN_PAST`, `TASK_INVALID_TRANSITION`, `PIN_LIMIT_REACHED`, `RDP_DISABLED`, `RDP_NOT_CONFIGURED`, `RDP_TARGET_MISMATCH`.
 
 HTTP: 200/201/204, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503, 507, 500. `410` — объект удалён/больше недоступен (tombstone); `503` — временно (очистка/перегрузка); `426` — версия клиента.
 
@@ -123,7 +137,7 @@ HTTP: 200/201/204, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503, 507, 500. `
   "next_seq": 124,
   "has_more": false,
   "server_epoch": "4f2c…",
-  "snapshot_seq": 110,
+  "snapshot_seq": null,
   "server_time": "..."
 }
 ```
@@ -136,7 +150,7 @@ HTTP: 200/201/204, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503, 507, 500. `
 - WS после подключения присылает `hello` с текущим `seq`/epoch; клиент может догнать через `/sync`, затем слушать WS.
 - Событие и изменение в БД — в одной транзакции. Клиент применяет идемпотентно (по `seq`/ID).
 
-Снапшот: `GET /snapshot?since_seq=` (или `/snapshot` без параметра) возвращает `snapshot_seq`, `server_epoch`, чаты/задания и страницы истории на этой границе. Клиент сохраняет `snapshot_seq` и догоняет `/sync?since_seq=snapshot_seq`. Это единственный корректный путь после `SNAPSHOT_REQUIRED`, restore или смены epoch.
+Снапшот: `GET /snapshot?message_limit_per_chat=20` (параметр `since_seq` в текущей реализации не используется) возвращает `snapshot_seq`, `server_epoch`, чаты/задания и страницы истории на этой границе. Клиент сохраняет `snapshot_seq` и догоняет `/sync?since_seq=snapshot_seq`. Это единственный корректный путь после `SNAPSHOT_REQUIRED`, restore или смены epoch. `sync.snapshot_seq` пока всегда `null`; граница берётся из `/snapshot`.
 
 ### 5.1 Типы событий
 
@@ -153,6 +167,7 @@ HTTP: 200/201/204, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503, 507, 500. `
 | `task.updated` | task |
 | `task.status_changed` | task_id, status, actor_id |
 | `task.cancelled` | task_id, actor_id |
+| `task.reopened` | task, task_id, previous_status, status, actor_id, comment |
 | `chat.pinned` / `chat.unpinned` | chat_id, user_id, pinned_at |
 | `presence.changed` | user_id, online, last_seen (ephemeral, не в БД) |
 | `typing` | chat_id, user_id (ephemeral, не в БД) |
@@ -171,17 +186,22 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 | GET | `/admin/users?query=&status=` | admin |
 | POST | `/admin/users` | admin |
 | PATCH | `/admin/users/{id}` | admin |
-| POST | `/admin/users/{id}/reset-password` | admin |
-| POST | `/admin/users/{id}/revoke-sessions` | admin |
-| POST | `/admin/users/{id}/disable` | admin |
+| POST | `/admin/users/{id}/reset-password` | admin; `temporary_password`, `must_change_password`, `user` |
+| POST | `/admin/users/{id}/revoke-sessions` | admin; `204` |
+| POST | `/admin/users/{id}/disable` | admin; `200 {user}` + revoke сессий |
+| POST | `/admin/users/{id}/enable` | admin; `200 {user}` |
+| GET | `/admin/users/{id}/sessions` | admin; `{user_id, items}` включая отозванные |
+| DELETE | `/admin/users/{id}/sessions/{sessionId}` | admin; `204` (чужая — `404`) |
+| GET | `/admin/status` | admin; сводка db/storage/disk/counts/cleanup/tls |
 | GET/PUT | `/admin/storage` | admin; `quota_bytes`, `daily_extra_quota_bytes`, `cleanup_bytes` |
 | GET | `/admin/storage/usage` | admin; used, reserved, protected, Q+E, disk |
 | POST | `/admin/storage/cleanup` | admin |
-| GET | `/admin/users/{id}/support` | admin; RDP host/port/enabled |
-| POST | `/admin/users/{id}/rdp-audit` | admin; зафиксировать запуск RDP |
+| GET | `/admin/users/{id}/support` | admin; RDP host/port/enabled, hostname, last_ip |
+| POST | `/admin/users/{id}/rdp-audit` | admin; `204`; target host/port должен совпадать с support |
 | GET | `/admin/audit` | admin |
-| GET | `/admin/status` | admin |
 | POST | `/admin/protected/{attachment_id}/remove` | admin; снять защиту/удалить protected, тело: `{reason}`; аудит + уведомление владельца |
+
+**Текущая реализация:** `/admin/protected/{id}/remove` не реализован (`x-implemented: false`). «Избранное» не protected и удаляется штатной очисткой/`DELETE /saved/{id}`.
 
 Создание пользователя:
 
@@ -190,15 +210,15 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
   "username": "petrov",
   "full_name": "Петров Пётр",
   "position": "Инженер",
-  "workplace_id": "...",
-  "department_id": "...",
+  "workplace": "Офис, 3 этаж",
+  "department": "ИТ",
   "role": "employee",
   "manager_id": "...",
-  "temporary_password": "..." // или server_generated=true
+  "temporary_password": "..." // необязательно; иначе сервер сгенерирует
 }
 ```
 
-Пароль показывается один раз; `must_change_password=true`. Сервер не хранит plaintext.
+Пароль показывается один раз; `must_change_password=true`. Сервер не хранит plaintext. `workplace`/`department` — строки (не UUID-объекты), `server_generated` не поддерживается.
 
 ## 7. Чаты и сообщения
 
@@ -216,6 +236,8 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 | DELETE | `/messages/{id}` | удалить (tombstone) |
 | POST | `/messages/{id}/read` | отметка прочтения |
 | POST | `/messages/{id}/forward` | переслать |
+
+**Текущая реализация:** `PATCH /chats/{id}`, `/members` (add/remove), `/search`, `/messages/{id}/forward` ещё не реализованы; в OpenAPI они помечены `x-implemented: false`. Пересылка на текущем этапе — `save` + новое сообщение с `attachment_ids`.
 
 Отправка:
 
@@ -305,7 +327,7 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 - `priority=normal` → `due_date=null`;
 - `deadline` → дата обязательна, не в прошлом;
 - `urgent` → `due_date=null`;
-- assignee берётся из контекста (нажатый пользователь/автор сообщения), не выбирается в форме; может быть offline; disabled — нельзя;
+- assignee берётся из контекста (нажатый пользователь/автор сообщения), не выбирается в форме; в direct допустим собеседник или сам создатель, в группе — автор `source_message_id`, в `saved` — сам создатель; может быть offline; disabled — нельзя;
 - создатель manager/admin;
 - title не пуст.
 
@@ -360,7 +382,7 @@ Client → server:
 - Ручной: `host:port` + fingerprint (показывается на сервере/админе).
 - QR: `lanchat://host:port?fp=<fingerprint>&pair=<one-time-token>&v=2`; пароль не входит, TTL 10 мин.
 - Сертификат: RSA-2048/SHA-256, SAN: DNS-имя, все IP, mDNS-имя; TLS 1.2+.
-- Пейринг: клиент сохраняет **fingerprint CA** и проверяет цепочку leaf; pin leaf ломается при ротации, pin CA — при компрометации CA. Для mDNS fingerprint нужно подтвердить вручную/QR, иначе TOFU-MITM.
+- Пейринг: QR pin'ит **leaf SHA-256**; CA доступен по `ca_url` для импорта/долгосрочного доверия. Pin leaf ломается при ротации сертификата — нужен re-pair или переход на CA-pin. Для mDNS fingerprint нужно подтвердить вручную/QR, иначе TOFU-MITM.
 - Ротация сертификата: перекрытие, новый fingerprint в QR; старые клиенты — re-pair. При компрометации CA — новый CA и re-pair всех.
 - Bootstrap-токен: TTL 15–30 мин, одноразовый, привязан к первому успешному запросу; после создания админа инвалидируется. Пароль — минимум 10–12 символов, rate limit, lockout; MFA — вне v1.
 
@@ -370,7 +392,7 @@ Client → server:
 - Старый клиент при несовместимости получает `426 VERSION_UNSUPPORTED` с ссылкой на обновление.
 - Новые поля — аддитивно; клиент игнорирует неизвестные.
 - Ломающие изменения — только с новой версией пути/заголовком и миграцией.
-- `GET /snapshot?since_seq=` (или `/chats` + `/tasks` с `snapshot_seq`) — граница полной синхронизации; события после неё догоняются через `/sync`.
+- `GET /snapshot?message_limit_per_chat=` — граница полной синхронизации; события после `snapshot_seq` догоняются через `/sync`.
 - Тестовые векторы/фикстуры — в `tests/fixtures/`, общие для desktop/Android/server.
 
 ## 14. Открытые вопросы контракта
@@ -385,3 +407,9 @@ Client → server:
 - Формат ошибок валидации: список полей.
 
 Всё выше — предмет review W1 до реализации.
+
+## 15. Текущее состояние реализации
+
+- **Реализовано в server:** `/health`, `/server/info`, `/server/ca`, bootstrap/login/refresh/logout, QR-pairing, `/me` (RDP opt-in), `/me/sessions`, `/users`, admin users (create/patch/reset/revoke/disable/enable/sessions/support/status), admin storage Q/E/C + usage + cleanup + audit, chats (list/create/get), messages (history/send/edit/delete/read), personal pins, saved items/files, uploads/files (chunked, Range/ETag, cleanup Q+E), tasks (create/list/get/update/status/cancel/reopen, card, protection), `/sync`, `/snapshot`, `/ws`.
+- **Пока не реализовано (`x-implemented: false`):** `PATCH /chats/{id}`, `/chats/{id}/members` (add/remove), `/chats/{id}/search`, `/messages/{id}/forward`, `GET /users/{id}`, `GET /admin/users/{id}`, `/admin/protected/{id}/remove`; presence/typing события.
+- **Расхождение статусов:** `POST /admin/users/{id}/disable` и `/enable` фактически отвечают `200 {user}` (не `204`); `revoke-sessions` — `204`, `rdp-audit` — `204`.

@@ -4,26 +4,25 @@
     "username": "ivanov",
     "full_name": "Иванов Иван Иванович",
     "position": "Руководитель отдела",
+    "workplace": "Офис, 3 этаж",
+    "department": "Отдел разработки",
     "role": "manager",
     "status": "active",
-    "avatar_attachment_id": null,
-    "last_seen_at": "2026-11-23T09:14:58Z",
-    "workplace": {
-      "id": "018f4e2a-7c31-7000-8000-000000000201",
-      "name": "Офис, 3 этаж"
-    },
-    "department": {
-      "id": "018f4e2a-7c31-7000-8000-000000000301",
-      "name": "Отдел разработки"
-    },
     "manager_id": "018f4e2a-7c31-7000-8000-000000000001",
-    "email": "ivanov@example.local",
     "phone": "+7 900 000-00-02",
-    "created_at": "2026-10-01T08:00:00Z",
-    "updated_at": "2026-11-20T14:30:00Z"
+    "email": "ivanov@example.local",
+    "rdp_host": "192.168.1.50",
+    "rdp_port": 3389,
+    "rdp_enabled": true,
+    "hostname": "DESKTOP-IVANOV",
+    "must_change_password": false,
+    "last_login_at": "2026-11-23T09:14:58.000000Z",
+    "last_seen_at": "2026-11-23T09:14:58.000000Z",
+    "created_at": "2026-10-01T08:00:00.000000Z",
+    "updated_at": "2026-11-20T14:30:00.000000Z"
   },
-  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6ImxhbmdjaGF0In0.access.v2.demo",
-  "refresh_token": "rt_018f4e2a7c3170008000000000000501",
+  "access_token": "lanchat_access_demo_opaque_v2",
+  "refresh_token": "lanchat_refresh_demo_opaque_v2",
   "token_type": "Bearer",
   "access_expires_in": 900,
   "refresh_expires_in": 2592000,
@@ -32,22 +31,15 @@
     "name": "Office LanChat",
     "version": "2.0.0",
     "protocol": 2,
-    "min_protocol": 2,
+    "server_epoch": "4f2c9a1e7b3d",
     "epoch": "4f2c9a1e7b3d",
-    "fingerprint": "sha256:9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c",
-    "timezone": "Europe/Moscow",
-    "base_url": "https://192.168.1.10:8443/api/v1",
-    "ws_url": "wss://192.168.1.10:8443/api/v1/ws",
-    "features": {
-      "pairing": true,
-      "rdp": true,
-      "chat_pins": true,
-      "daily_extra_quota": true,
-      "saved_forwarding": true,
-      "tasks": true,
-      "presence": true,
-      "typing": true
+    "tls": {
+      "enabled": true,
+      "fingerprint_sha256": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c",
+      "https_port": 8443,
+      "ca_url": "https://192.168.1.10:8443/api/v1/server/ca"
     },
-    "server_time": "2026-11-23T09:15:00Z"
+    "fingerprint": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c",
+    "tls_fingerprint": "9f2c4e8a1b7d3f6c0e5a2d8b4f1c7e9a3b6d0f2c8e4a1b5d7f9c3e6a0b2d4f8c"
   }
 }

@@ -2,3 +2,6 @@ Makefile
 .qmake.stash
 *.pro.user
 /build/
+/tests/build/
+/tests/tasks/build/
+/tests/admin/build/

@@ -17,6 +17,13 @@ public:
     QString lastUsername() const;
     void setLastUsername(const QString &username);
 
+    // TLS: путь к CA-сертификату (PEM/DER) и/или SHA-256 fingerprint leaf.
+    // Оба параметра необязательны; проверка TLS не отключается.
+    QString tlsCaFile() const;
+    void setTlsCaFile(const QString &path);
+    QString tlsFingerprint() const;
+    void setTlsFingerprint(const QString &fingerprint);
+
     // Адрес сервера, к которому относится локальный кэш чатов.
     QString cacheServerUrl() const;
     void setCacheServerUrl(const QString &url);

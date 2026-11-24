@@ -6,7 +6,7 @@
 #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
 #  error "LanChat for Windows 7 requires Qt 5.15.19"
 #endif
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && !defined(LANCHAT_QT6_SYNTAX_CHECK)
 #  error "The legacy Windows 7 client must be built with Qt 5.15, not Qt 6"
 #endif
 
@@ -18,7 +18,6 @@
 #include <QLocalSocket>
 #include <QMessageBox>
 #include <QSslSocket>
-#include <QTextCodec>
 
 namespace {
 
@@ -60,20 +59,22 @@ bool hasMinimizedArgument(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    // Qt 5 high-DPI attributes; Qt 6 always scales and removed the opt-in.
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+#endif
 
     QApplication application(argc, argv);
 
     QCoreApplication::setOrganizationName(QStringLiteral("LanChat"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("lanchat.local"));
     QCoreApplication::setApplicationName(QStringLiteral("LanChat Win7"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
 
+    // The UI is Russian-only. QTextCodec is intentionally not used: Qt 6
+    // removed it, source files are UTF-8 and all protocol strings are UTF-8.
     QLocale::setDefault(QLocale(QLocale::Russian, QLocale::Russia));
-    QTextCodec *utf8 = QTextCodec::codecForName("UTF-8");
-    if (utf8)
-        QTextCodec::setCodecForLocale(utf8);
 
     QApplication::setQuitOnLastWindowClosed(false);
     QApplication::setWindowIcon(TrayController::applicationIcon());
@@ -83,7 +84,7 @@ int main(int argc, char *argv[])
         return 0;
 
     // Remove a stale named pipe/socket left after a crash. On Windows this is
-    // usually a no-op, but it keeps the Unix smoke build consistent.
+    // usually a no-op, but it keeps the Unix syntax-check build consistent.
     QLocalServer::removeServer(instanceKey);
 
     QLocalServer instanceServer;

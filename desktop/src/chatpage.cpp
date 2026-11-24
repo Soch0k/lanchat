@@ -2,24 +2,41 @@
 
 #include "apiclient.h"
 #include "cache.h"
+#include "rdpcontroller.h"
+#include "taskdialog.h"
+#include "taskutils.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QColor>
+#include <QCryptographicHash>
 #include <QCursor>
 #include <QDate>
 #include <QDateTime>
 #include <QDialog>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetrics>
 #include <QFrame>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
+#include <QImageReader>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QPainter>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -27,14 +44,18 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QStyledItemDelegate>
+#include <QStyle>
 #include <QStyleOptionViewItem>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QUuid>
+#include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
 
 namespace {
@@ -50,6 +71,106 @@ enum ChatListRole {
 
 constexpr int kMessagePageSize = 50;
 constexpr int kMessageTextLimit = 10000;
+constexpr int kMaxAttachments = 10;
+constexpr int kDefaultChunkSize = 4 * 1024 * 1024;
+
+const char *kRetentionNotice =
+    "Сервис для пересылки, не для хранения. "
+    "Файлы могут быть удалены автоочисткой.";
+
+struct HashResult
+{
+    bool ok = false;
+    QString error;
+    QByteArray sha256;
+};
+
+HashResult hashFileSha256(const QString &path)
+{
+    HashResult result;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        result.error = file.errorString();
+        return result;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    while (!file.atEnd()) {
+        const QByteArray chunk = file.read(1024 * 1024);
+        if (chunk.isEmpty() && file.error() != QFileDevice::NoError) {
+            result.error = file.errorString();
+            return result;
+        }
+        hash.addData(chunk);
+    }
+    result.sha256 = hash.result().toHex();
+    result.ok = result.sha256.size() == 64;
+    if (!result.ok) {
+        result.error = QStringLiteral("не удалось вычислить SHA-256");
+    }
+    return result;
+}
+
+QString sanitizeFileName(const QString &name)
+{
+    QString result = name.trimmed();
+    if (result.isEmpty()) {
+        return QStringLiteral("file");
+    }
+    for (QChar &character : result) {
+        if (character.unicode() < 0x20
+            || QStringLiteral("/\\:*?\"<>|").contains(character)) {
+            character = QLatin1Char('_');
+        }
+    }
+    result = result.trimmed();
+    if (result.isEmpty() || result == QStringLiteral(".")) {
+        return QStringLiteral("file");
+    }
+    return result;
+}
+
+QString uniqueDownloadPath(const QString &directory, const QString &fileName)
+{
+    const QDir dir(directory);
+    const QFileInfo info(fileName);
+    const QString base = info.completeBaseName().isEmpty()
+        ? sanitizeFileName(fileName)
+        : info.completeBaseName();
+    const QString suffix = info.suffix();
+    QString candidate = dir.filePath(fileName);
+    int counter = 1;
+    while (QFileInfo::exists(candidate)) {
+        const QString numbered = suffix.isEmpty()
+            ? QStringLiteral("%1 (%2)").arg(base).arg(counter)
+            : QStringLiteral("%1 (%2).%3").arg(base).arg(counter).arg(suffix);
+        candidate = dir.filePath(numbered);
+        ++counter;
+    }
+    return candidate;
+}
+
+QIcon attachmentIcon(const Attachment &attachment)
+{
+    QString themeName;
+    if (attachment.isImage()) {
+        themeName = QStringLiteral("image-x-generic");
+    } else if (attachment.kind == QStringLiteral("video")) {
+        themeName = QStringLiteral("video-x-generic");
+    } else if (attachment.kind == QStringLiteral("audio")) {
+        themeName = QStringLiteral("audio-x-generic");
+    } else if (attachment.kind == QStringLiteral("archive")) {
+        themeName = QStringLiteral("package-x-generic");
+    } else if (attachment.kind == QStringLiteral("document")) {
+        themeName = QStringLiteral("x-office-document");
+    } else {
+        themeName = QStringLiteral("text-x-generic");
+    }
+    QIcon icon = QIcon::fromTheme(themeName);
+    if (icon.isNull()) {
+        icon = QApplication::style()->standardIcon(QStyle::SP_FileIcon);
+    }
+    return icon;
+}
 
 class ChatListDelegate : public QStyledItemDelegate
 {
@@ -352,6 +473,21 @@ ChatPage::ChatPage(ApiClient *api, Cache *cache, WsClient *ws, QWidget *parent)
     m_readTimer->setInterval(400);
     connect(m_readTimer, &QTimer::timeout, this, &ChatPage::flushMarkRead);
 
+    m_taskNoticeTimer = new QTimer(this);
+    m_taskNoticeTimer->setSingleShot(true);
+    m_taskNoticeTimer->setInterval(9000);
+    connect(m_taskNoticeTimer, &QTimer::timeout, this, [this]() {
+        if (m_taskNoticeRow) {
+            m_taskNoticeRow->hide();
+        }
+    });
+
+    m_taskBadgeTimer = new QTimer(this);
+    m_taskBadgeTimer->setSingleShot(true);
+    m_taskBadgeTimer->setInterval(400);
+    connect(m_taskBadgeTimer, &QTimer::timeout, this,
+            &ChatPage::updateTaskBadge);
+
     connect(m_api, &ApiClient::chatsReceived, this, &ChatPage::handleChatsReceived);
     connect(m_api, &ApiClient::chatCreated, this, &ChatPage::handleChatCreated);
     connect(m_api, &ApiClient::messagesReceived, this,
@@ -368,17 +504,78 @@ ChatPage::ChatPage(ApiClient *api, Cache *cache, WsClient *ws, QWidget *parent)
             &ChatPage::handleRequestFailed);
     connect(m_api, &ApiClient::unauthorized, this, &ChatPage::handleUnauthorized);
 
+    connect(m_api, &ApiClient::uploadStarted, this,
+            &ChatPage::handleUploadStarted);
+    connect(m_api, &ApiClient::uploadChunkAccepted, this,
+            &ChatPage::handleUploadChunkAccepted);
+    connect(m_api, &ApiClient::uploadCompleted, this,
+            &ChatPage::handleUploadCompleted);
+    connect(m_api, &ApiClient::uploadFailed, this, &ChatPage::handleUploadFailed);
+    connect(m_api, &ApiClient::uploadCanceled, this,
+            &ChatPage::handleUploadCanceled);
+    connect(m_api, &ApiClient::downloadProgress, this,
+            &ChatPage::handleDownloadProgress);
+    connect(m_api, &ApiClient::downloadFinished, this,
+            &ChatPage::handleDownloadFinished);
+    connect(m_api, &ApiClient::downloadFailed, this,
+            &ChatPage::handleDownloadFailed);
+    connect(m_api, &ApiClient::downloadCanceled, this,
+            &ChatPage::handleDownloadCanceled);
+    connect(m_api, &ApiClient::thumbnailFetched, this,
+            &ChatPage::handleThumbnailFetched);
+    connect(m_api, &ApiClient::thumbnailFailed, this,
+            &ChatPage::handleThumbnailFailed);
+    connect(m_api, &ApiClient::savedItemsReceived, this,
+            &ChatPage::handleSavedItemsReceived);
+    connect(m_api, &ApiClient::messageSaved, this,
+            &ChatPage::handleMessageSaved);
+    connect(m_api, &ApiClient::fileSaved, this, &ChatPage::handleFileSaved);
+    connect(m_api, &ApiClient::savedRemoved, this,
+            &ChatPage::handleSavedRemoved);
+
+    connect(m_api, &ApiClient::tasksReceived, this,
+            &ChatPage::handleTasksReceived);
+    connect(m_api, &ApiClient::taskCreated, this, &ChatPage::handleTaskCreated);
+    connect(m_api, &ApiClient::taskUpdated, this, &ChatPage::handleTaskUpdated);
+    connect(m_api, &ApiClient::taskStatusChanged, this,
+            &ChatPage::handleTaskUpdated);
+    connect(m_api, &ApiClient::taskCancelled, this,
+            &ChatPage::handleTaskUpdated);
+    connect(m_api, &ApiClient::taskReopened, this,
+            &ChatPage::handleTaskUpdated);
+    connect(m_api, &ApiClient::supportInfoReceived, this,
+            &ChatPage::handleSupportInfoReceived);
+    connect(m_api, &ApiClient::rdpAuditRecorded, this,
+            &ChatPage::handleRdpAuditRecorded);
+
     connect(m_ws, &WsClient::stateChanged, this, &ChatPage::handleWsStateChanged);
     connect(m_ws, &WsClient::helloReceived, this, &ChatPage::handleWsHello);
     connect(m_ws, &WsClient::eventReceived, this, &ChatPage::handleWsEvent);
     connect(m_ws, &WsClient::tokenExpired, this, [this]() {
-        handleWsAuthFailure(
-            QStringLiteral("Сессия истекла. Войдите снова."), false);
+        if (!m_active || m_logoutRequested) {
+            return;
+        }
+        // 4401 не означает конец сессии: refresh-токен ещё может быть валиден.
+        showStatus(QStringLiteral("Access-токен истёк. Обновление сессии…"), 4000);
+        m_api->refreshSession();
     });
     connect(m_ws, &WsClient::sessionRevoked, this, [this]() {
         handleWsAuthFailure(
             QStringLiteral("Сессия отозвана администратором. Войдите снова."),
             true);
+    });
+    connect(m_api, &ApiClient::sessionRefreshed, this, [this]() {
+        if (!m_active) {
+            return;
+        }
+        // Обновляем токен для переподключения. Уже открытый WS не трогаем:
+        // его соединение не зависит от истечения access-токена.
+        m_ws->setAccessToken(m_api->accessToken());
+        if (m_ws->state() != WsClient::State::Online) {
+            m_ws->setServerUrl(m_api->serverUrl());
+            m_ws->open(m_api->accessToken());
+        }
+        showStatus(QStringLiteral("Сессия обновлена."), 3000);
     });
     connect(m_ws, &WsClient::protocolUnsupported, this, [this](int) {
         showStatus(
@@ -390,6 +587,7 @@ ChatPage::ChatPage(ApiClient *api, Cache *cache, WsClient *ws, QWidget *parent)
 
 void ChatPage::setupUi()
 {
+    setAcceptDrops(true);
     auto *rootLayout = new QHBoxLayout(this);
     rootLayout->setContentsMargins(0, 0, 0, 0);
     rootLayout->setSpacing(0);
@@ -418,8 +616,18 @@ void ChatPage::setupUi()
         "QLabel#connectionLabel { font-size: 11px; }"
         "QFrame#chatHeader { border-bottom: 1px solid palette(mid); }"
         "QFrame#composerFrame { border-top: 1px solid palette(mid); }"
+        "QFrame#taskCard { background: palette(alternate-base);"
+        " border: 1px solid palette(mid); border-radius: 8px; }"
+        "QLabel#taskNotice { background: #FFF4D6; color: #5A4300;"
+        " border: 1px solid #E3C46A; border-radius: 6px; padding: 7px 10px; }"
+        "QLabel#taskOverdueBadge { color: white; background: #B3261E;"
+        " border-radius: 4px; padding: 2px 7px; font-weight: 600; }"
         "QFrame#replyBanner { background: palette(alternate-base);"
         " border: 1px solid palette(mid); border-radius: 6px; }"
+        "QLabel#savedNotice { background: #FFF4D6; color: #5A4300;"
+        " border: 1px solid #E3C46A; border-radius: 6px; padding: 7px 10px; }"
+        "QFrame#attachmentCard { background: palette(alternate-base);"
+        " border: 1px solid palette(mid); border-radius: 8px; }"
         "QListWidget#chatList { border: none; outline: none; }"));
 }
 
@@ -438,6 +646,11 @@ QWidget *ChatPage::createSidebar()
     heading->setObjectName(QStringLiteral("chatsHeading"));
     header->addWidget(heading);
     header->addStretch(1);
+
+    m_savedButton = new QPushButton(QStringLiteral("Избранное"), sidebar);
+    m_savedButton->setToolTip(
+        QStringLiteral("Открыть личный чат «Избранное» (пересылка, не архив)"));
+    header->addWidget(m_savedButton);
 
     m_newChatButton = new QPushButton(QStringLiteral("Новый чат"), sidebar);
     m_newChatButton->setToolTip(QStringLiteral("Создать личный чат с сотрудником"));
@@ -476,6 +689,8 @@ QWidget *ChatPage::createSidebar()
 
     connect(m_newChatButton, &QPushButton::clicked, this,
             &ChatPage::createNewChat);
+    connect(m_savedButton, &QPushButton::clicked, this,
+            &ChatPage::openSavedChat);
     connect(m_chatList, &QListWidget::currentRowChanged, this, [this](int row) {
         if (!m_active || row < 0) {
             return;
@@ -513,6 +728,28 @@ QWidget *ChatPage::createSidebar()
                     chat->pinned ? QStringLiteral("Открепить")
                                  : QStringLiteral("Закрепить"));
 
+                QAction *createTaskAction = nullptr;
+                QAction *rdpAction = nullptr;
+                const QString peerId = directPeerId(*chat);
+                const QString peerName = peerId.isEmpty()
+                    ? QString()
+                    : userDisplayName(peerId);
+                if (chat->type == QStringLiteral("direct")
+                    && !peerId.isEmpty()) {
+                    if (canCreateTasks()) {
+                        menu.addSeparator();
+                        createTaskAction = menu.addAction(
+                            QStringLiteral("Создать задание"));
+                    }
+                    if (isAdmin()) {
+                        if (!createTaskAction) {
+                            menu.addSeparator();
+                        }
+                        rdpAction = menu.addAction(
+                            QStringLiteral("Подключиться RDP"));
+                    }
+                }
+
                 QAction *chosen =
                     menu.exec(m_chatList->viewport()->mapToGlobal(position));
                 if (chosen == openAction) {
@@ -529,6 +766,11 @@ QWidget *ChatPage::createSidebar()
                     } else {
                         m_api->pinChat(chatId);
                     }
+                } else if (createTaskAction && chosen == createTaskAction) {
+                    selectChat(chatId);
+                    startTaskCreationForUser(peerId, peerName);
+                } else if (rdpAction && chosen == rdpAction) {
+                    requestRdp(peerId, peerName);
                 }
             });
 
@@ -552,9 +794,11 @@ QWidget *ChatPage::createConversationArea()
     titles->setSpacing(1);
     m_chatTitle = new QLabel(QStringLiteral("Чат не выбран"), headerFrame);
     m_chatTitle->setObjectName(QStringLiteral("chatTitle"));
+    m_chatTitle->setTextFormat(Qt::PlainText);
     m_chatTitle->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_chatSubtitle = new QLabel(headerFrame);
     m_chatSubtitle->setObjectName(QStringLiteral("chatSubtitle"));
+    m_chatSubtitle->setTextFormat(Qt::PlainText);
     titles->addWidget(m_chatTitle);
     titles->addWidget(m_chatSubtitle);
     headerLayout->addLayout(titles, 1);
@@ -567,6 +811,14 @@ QWidget *ChatPage::createConversationArea()
     m_pinButton->setToolTip(QStringLiteral("Закрепить или открепить чат"));
     m_pinButton->setEnabled(false);
     headerLayout->addWidget(m_pinButton);
+
+    m_membersButton = new QPushButton(QStringLiteral("Участники"), headerFrame);
+    m_membersButton->setToolTip(
+        QStringLiteral("Профиль участника: задание и RDP для администратора"));
+    m_membersButton->setEnabled(false);
+    headerLayout->addWidget(m_membersButton);
+    connect(m_membersButton, &QPushButton::clicked, this,
+            &ChatPage::showMembersMenu);
 
     connect(m_pinButton, &QPushButton::clicked, this, [this]() {
         Chat *chat = findChat(m_currentChatId);
@@ -581,6 +833,34 @@ QWidget *ChatPage::createConversationArea()
     });
 
     layout->addWidget(headerFrame);
+
+    m_savedNotice = new QLabel(QString::fromUtf8(kRetentionNotice), page);
+    m_savedNotice->setObjectName(QStringLiteral("savedNotice"));
+    m_savedNotice->setWordWrap(true);
+    m_savedNotice->setTextFormat(Qt::PlainText);
+    QFont noticeFont = m_savedNotice->font();
+    noticeFont.setBold(true);
+    m_savedNotice->setFont(noticeFont);
+    m_savedNotice->setContentsMargins(0, 0, 0, 0);
+    auto *noticeRow = new QWidget(page);
+    auto *noticeLayout = new QVBoxLayout(noticeRow);
+    noticeLayout->setContentsMargins(14, 8, 14, 0);
+    noticeLayout->addWidget(m_savedNotice);
+    m_savedNoticeRow = noticeRow;
+    m_savedNoticeRow->hide();
+    layout->addWidget(m_savedNoticeRow);
+
+    m_taskNoticeRow = new QWidget(page);
+    auto *taskNoticeLayout = new QVBoxLayout(m_taskNoticeRow);
+    taskNoticeLayout->setContentsMargins(14, 8, 14, 0);
+    m_taskNoticeLabel = new QLabel(m_taskNoticeRow);
+    m_taskNoticeLabel->setObjectName(QStringLiteral("taskNotice"));
+    m_taskNoticeLabel->setWordWrap(true);
+    m_taskNoticeLabel->setTextFormat(Qt::PlainText);
+    m_taskNoticeLabel->setContentsMargins(0, 0, 0, 0);
+    taskNoticeLayout->addWidget(m_taskNoticeLabel);
+    m_taskNoticeRow->hide();
+    layout->addWidget(m_taskNoticeRow);
 
     m_scrollArea = new QScrollArea(page);
     m_scrollArea->setObjectName(QStringLiteral("messagesArea"));
@@ -618,8 +898,21 @@ QWidget *ChatPage::createConversationArea()
     m_replyBanner->hide();
     composerOuter->addWidget(m_replyBanner);
 
+    m_attachmentBar = new QWidget(composerFrame);
+    m_attachmentLayout = new QVBoxLayout(m_attachmentBar);
+    m_attachmentLayout->setContentsMargins(0, 0, 0, 0);
+    m_attachmentLayout->setSpacing(5);
+    m_attachmentBar->hide();
+    composerOuter->addWidget(m_attachmentBar);
+
     auto *composerRow = new QHBoxLayout;
     composerRow->setSpacing(8);
+    m_attachButton = new QPushButton(QStringLiteral("Прикрепить"), composerFrame);
+    m_attachButton->setToolTip(
+        QStringLiteral("Прикрепить файлы (до %1). Можно перетащить файлы в чат.")
+            .arg(kMaxAttachments));
+    m_attachButton->setMinimumWidth(108);
+    composerRow->addWidget(m_attachButton, 0, Qt::AlignBottom);
     m_composer = new QTextEdit(composerFrame);
     m_composer->setPlaceholderText(
         QStringLiteral("Напишите сообщение… Enter — отправить, Shift+Enter — новая строка"));
@@ -646,6 +939,7 @@ QWidget *ChatPage::createConversationArea()
     });
     connect(m_sendButton, &QPushButton::clicked, this,
             &ChatPage::sendComposerText);
+    connect(m_attachButton, &QPushButton::clicked, this, &ChatPage::pickFiles);
     connect(m_composer, &QTextEdit::textChanged, this,
             &ChatPage::updateComposerState);
 
@@ -684,6 +978,14 @@ QWidget *ChatPage::createEmptyArea()
 
 bool ChatPage::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_composer && event->type() == QEvent::DragEnter) {
+        dragEnterEvent(static_cast<QDragEnterEvent *>(event));
+        return true;
+    }
+    if (watched == m_composer && event->type() == QEvent::Drop) {
+        dropEvent(static_cast<QDropEvent *>(event));
+        return true;
+    }
     if (watched == m_composer && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
         if ((keyEvent->key() == Qt::Key_Return
@@ -709,6 +1011,39 @@ void ChatPage::showEvent(QShowEvent *event)
     }
 }
 
+void ChatPage::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (!m_active || m_currentChatId.isEmpty() || !event->mimeData()->hasUrls()) {
+        event->ignore();
+        return;
+    }
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile()) {
+            event->acceptProposedAction();
+            return;
+        }
+    }
+    event->ignore();
+}
+
+void ChatPage::dropEvent(QDropEvent *event)
+{
+    if (!m_active || m_currentChatId.isEmpty()) {
+        return;
+    }
+    QStringList paths;
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile()) {
+            paths.append(url.toLocalFile());
+        }
+    }
+    if (paths.isEmpty()) {
+        return;
+    }
+    event->acceptProposedAction();
+    attachFiles(paths);
+}
+
 bool ChatPage::isActive() const
 {
     return m_active;
@@ -717,6 +1052,40 @@ bool ChatPage::isActive() const
 QString ChatPage::currentChatId() const
 {
     return m_currentChatId;
+}
+
+void ChatPage::openChatById(const QString &chatId)
+{
+    if (!m_active || chatId.isEmpty()) {
+        return;
+    }
+    if (findChat(chatId)) {
+        selectChat(chatId);
+        return;
+    }
+    requestChats();
+    showStatus(QStringLiteral("Открытие чата…"), 3000);
+}
+
+void ChatPage::updateCurrentUser(const QJsonObject &user)
+{
+    const QString id = user.value(QStringLiteral("id")).toString();
+    if (!id.isEmpty()) {
+        m_currentUserId = id;
+    }
+    const QString fullName =
+        user.value(QStringLiteral("full_name")).toString().trimmed();
+    if (!fullName.isEmpty()) {
+        m_currentDisplayName = fullName;
+    }
+    const QString role = user.value(QStringLiteral("role")).toString();
+    if (!role.isEmpty()) {
+        m_currentRole = role;
+    }
+    updateChatHeader();
+    if (!m_currentChatId.isEmpty()) {
+        renderMessages(false);
+    }
 }
 
 void ChatPage::start(const QJsonObject &user)
@@ -734,6 +1103,26 @@ void ChatPage::start(const QJsonObject &user)
     m_currentChatId.clear();
     m_replyToId.clear();
     m_replyChatId.clear();
+    m_replySender.clear();
+    m_replyText.clear();
+    m_uploads.clear();
+    m_thumbnails.clear();
+    m_thumbnailRequests.clear();
+    m_downloadPercents.clear();
+    m_savedIdByMessage.clear();
+    m_savedIdByAttachment.clear();
+    m_retentionNotice.clear();
+    m_savedItemsRequested = false;
+    m_openSavedAfterChats = false;
+    m_tasks.clear();
+    m_rdpIntents.clear();
+    m_taskNotifySeen.clear();
+    m_lastTaskNotifyMs.clear();
+    m_pendingTaskAssigneeId.clear();
+    m_pendingTaskAssigneeName.clear();
+    if (m_taskNoticeRow) {
+        m_taskNoticeRow->hide();
+    }
 
     const UserSummary me = UserSummary::fromJson(user);
     m_currentUserId = me.id;
@@ -742,6 +1131,10 @@ void ChatPage::start(const QJsonObject &user)
     }
     m_currentDisplayName = me.id.isEmpty() ? QString()
                                            : me.displayName();
+    m_currentRole = me.role;
+    if (m_currentRole.isEmpty()) {
+        m_currentRole = user.value(QStringLiteral("role")).toString();
+    }
 
     if (m_cache->isOpen()) {
         m_chats = m_cache->loadChats();
@@ -751,12 +1144,15 @@ void ChatPage::start(const QJsonObject &user)
             m_users.insert(cachedUser.id, cachedUser);
         }
         m_syncState = m_cache->loadSyncState();
+        mergeSavedItems(m_cache->loadSavedItems());
     } else {
         showStatus(QStringLiteral(
                        "Локальный кэш недоступен: история не сохраняется."),
                    9000);
     }
 
+    updateAttachmentBar();
+    updateSavedNotice();
     updateChatList();
     if (m_chats.isEmpty()) {
         m_contentStack->setCurrentWidget(m_emptyPage);
@@ -769,6 +1165,8 @@ void ChatPage::start(const QJsonObject &user)
 
     requestChats();
     requestUsers();
+    m_api->listTasks(QStringLiteral("assignee"), QString(), QString(), false,
+                     QString(), 100);
 }
 
 void ChatPage::stop()
@@ -800,11 +1198,54 @@ void ChatPage::stop()
     m_syncState = SyncState();
     m_currentUserId.clear();
     m_currentDisplayName.clear();
+    m_currentRole.clear();
     m_currentChatId.clear();
+    m_tasks.clear();
+    m_rdpIntents.clear();
+    m_taskNotifySeen.clear();
+    m_lastTaskNotifyMs.clear();
+    m_pendingTaskAssigneeId.clear();
+    m_pendingTaskAssigneeName.clear();
+    if (m_taskNoticeTimer) {
+        m_taskNoticeTimer->stop();
+    }
+    if (m_taskNoticeRow) {
+        m_taskNoticeRow->hide();
+    }
+    if (m_taskBadgeTimer) {
+        m_taskBadgeTimer->stop();
+    }
+    m_taskBadgeCount = 0;
+    emit taskBadgeChanged(0);
     m_replyToId.clear();
     m_replyChatId.clear();
     m_replySender.clear();
     m_replyText.clear();
+    for (const UploadTask &task : m_uploads) {
+        if (!task.uploadId.isEmpty()) {
+            m_api->cancelUpload(task.localId, task.uploadId);
+        }
+    }
+    m_uploads.clear();
+    m_thumbnails.clear();
+    m_thumbnailRequests.clear();
+    m_downloadPercents.clear();
+    m_savedIdByMessage.clear();
+    m_savedIdByAttachment.clear();
+    m_savedItemsRequested = false;
+    m_openSavedAfterChats = false;
+
+    if (m_attachmentLayout) {
+        while (QLayoutItem *item = m_attachmentLayout->takeAt(0)) {
+            if (QWidget *widget = item->widget()) {
+                widget->deleteLater();
+            }
+            delete item;
+        }
+    }
+    if (m_attachmentBar) {
+        m_attachmentBar->hide();
+    }
 
     if (m_chatList) {
         const QSignalBlocker blocker(m_chatList);
@@ -841,6 +1282,8 @@ void ChatPage::refresh()
     if (!m_currentChatId.isEmpty()) {
         m_api->listMessages(m_currentChatId, QString(), kMessagePageSize);
     }
+    m_api->listTasks(QStringLiteral("assignee"), QString(), QString(), false,
+                     QString(), 100);
     showStatus(QStringLiteral("Обновление…"), 2500);
 }
 
@@ -886,6 +1329,23 @@ void ChatPage::createNewChat()
     }
     showStatus(QStringLiteral("Создание личного чата…"), 4000);
     m_api->createDirectChat(userId);
+}
+
+void ChatPage::openSavedChat()
+{
+    if (!m_active) {
+        return;
+    }
+    for (const Chat &chat : m_chats) {
+        if (chat.type == QStringLiteral("saved")) {
+            selectChat(chat.id);
+            return;
+        }
+    }
+
+    m_openSavedAfterChats = true;
+    requestChats();
+    showStatus(QStringLiteral("Открытие «Избранного»…"), 4000);
 }
 
 void ChatPage::updateChatList()
@@ -970,6 +1430,16 @@ void ChatPage::updateChatList()
         }
     }
 
+    if (m_openSavedAfterChats) {
+        for (const Chat &chat : m_chats) {
+            if (chat.type == QStringLiteral("saved")) {
+                m_openSavedAfterChats = false;
+                selectChat(chat.id);
+                break;
+            }
+        }
+    }
+
     if (!m_chats.isEmpty() && m_currentChatId.isEmpty()) {
         selectChat(m_chats.first().id);
     }
@@ -985,6 +1455,10 @@ void ChatPage::updateChatHeader()
         m_chatSubtitle->clear();
         m_pinButton->setEnabled(false);
         m_pinButton->setText(QStringLiteral("Закрепить"));
+        if (m_membersButton) {
+            m_membersButton->setEnabled(false);
+            m_membersButton->hide();
+        }
         return;
     }
 
@@ -993,6 +1467,31 @@ void ChatPage::updateChatHeader()
     m_pinButton->setEnabled(true);
     m_pinButton->setText(chat->pinned ? QStringLiteral("Открепить")
                                       : QStringLiteral("Закрепить"));
+    if (m_membersButton) {
+        const bool showMembers = chat->type != QStringLiteral("saved")
+            && !chat->members.isEmpty()
+            && (canCreateTasks() || isAdmin());
+        m_membersButton->setVisible(showMembers);
+        m_membersButton->setEnabled(showMembers);
+    }
+    updateSavedNotice();
+}
+
+void ChatPage::updateSavedNotice()
+{
+    const Chat *chat = findChat(m_currentChatId);
+    const bool saved = chat && chat->type == QStringLiteral("saved");
+    if (m_savedNoticeRow) {
+        m_savedNoticeRow->setVisible(saved);
+    }
+    if (m_savedNotice) {
+        m_savedNotice->setText(QString::fromUtf8(kRetentionNotice));
+        QString tooltip = QString::fromUtf8(kRetentionNotice);
+        if (!m_retentionNotice.isEmpty()) {
+            tooltip += QStringLiteral("\n\nСервер: %1").arg(m_retentionNotice);
+        }
+        m_savedNotice->setToolTip(tooltip);
+    }
 }
 
 void ChatPage::updateConnectionUi()
@@ -1050,8 +1549,13 @@ void ChatPage::updateComposerState()
     if (!m_sendButton || !m_composer) {
         return;
     }
-    m_sendButton->setEnabled(m_active && !m_currentChatId.isEmpty()
-                             && !m_composer->toPlainText().trimmed().isEmpty());
+    const bool hasChat = m_active && !m_currentChatId.isEmpty();
+    const bool hasText = !m_composer->toPlainText().trimmed().isEmpty();
+    const bool hasReady = hasChat && readyAttachmentCount(m_currentChatId) > 0;
+    m_sendButton->setEnabled(hasChat && (hasText || hasReady));
+    if (m_attachButton) {
+        m_attachButton->setEnabled(hasChat);
+    }
 }
 
 void ChatPage::selectChat(const QString &chatId)
@@ -1080,6 +1584,12 @@ void ChatPage::selectChat(const QString &chatId)
 
     updateChatHeader();
     updateReplyBanner();
+    updateAttachmentBar();
+    updateComposerState();
+
+    if (chat->type == QStringLiteral("saved")) {
+        ensureSavedItemsRequested();
+    }
 
     if (!m_messages.contains(chatId) || m_messages.value(chatId).isEmpty()) {
         const QVector<Message> cached =
@@ -1184,7 +1694,9 @@ void ChatPage::renderMessages(bool scrollToBottom, bool preserveScroll)
         if (!message.isDeleted() && !message.senderId.isEmpty()
             && message.senderId == m_currentUserId
             && (message.type == QStringLiteral("text")
-                || message.type == QStringLiteral("system"))) {
+                || message.type == QStringLiteral("file")
+                || message.type == QStringLiteral("system")
+                || !message.attachments.isEmpty())) {
             lastOwnId = message.id;
         }
     }
@@ -1237,6 +1749,8 @@ void ChatPage::renderMessages(bool scrollToBottom, bool preserveScroll)
         message.senderId = m_currentUserId;
         message.createdAtMs = pendingMessage.createdAtMs;
         message.clientMsgId = pendingMessage.clientMsgId;
+        message.attachments = pendingMessage.attachments;
+        message.attachmentCount = pendingMessage.attachments.size();
         QWidget *bubble =
             createMessageBubble(message, true, &pendingMessage, false);
         m_messagesLayout->addWidget(bubble);
@@ -1269,12 +1783,17 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
 
     if (message.type == QStringLiteral("system")) {
         auto *systemLabel = new QLabel(message.text, m_messagesWidget);
+        systemLabel->setTextFormat(Qt::PlainText);
         systemLabel->setAlignment(Qt::AlignCenter);
         systemLabel->setWordWrap(true);
         systemLabel->setStyleSheet(
             QStringLiteral("color: palette(mid); font-size: 11px; "
                            "padding: 2px 12px;"));
         return systemLabel;
+    }
+
+    if (message.type == QStringLiteral("task") && !message.isDeleted()) {
+        return createTaskCard(message, pending);
     }
 
     auto *row = new QWidget(m_messagesWidget);
@@ -1315,6 +1834,7 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
         && chat->type != QStringLiteral("saved")) {
         auto *sender = new QLabel(senderName(message.senderId), bubble);
         sender->setObjectName(QStringLiteral("sender"));
+        sender->setTextFormat(Qt::PlainText);
         sender->setContextMenuPolicy(Qt::NoContextMenu);
         contentLayout->addWidget(sender);
     }
@@ -1330,6 +1850,7 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
         }
         auto *reply = new QLabel(replyText, bubble);
         reply->setObjectName(QStringLiteral("reply"));
+        reply->setTextFormat(Qt::PlainText);
         reply->setWordWrap(true);
         reply->setContextMenuPolicy(Qt::NoContextMenu);
         contentLayout->addWidget(reply);
@@ -1340,28 +1861,34 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
         bodyText = QStringLiteral("Сообщение удалено");
     } else {
         bodyText = message.text;
-        if (message.attachmentCount > 0) {
+        if (message.attachmentCount > 0 && message.attachments.isEmpty()) {
             if (!bodyText.isEmpty()) {
                 bodyText += QLatin1Char('\n');
             }
             bodyText += QStringLiteral("[вложение]");
         }
-        if (bodyText.isEmpty()) {
+        if (bodyText.isEmpty() && message.attachments.isEmpty()) {
             bodyText = QStringLiteral("(пустое сообщение)");
         }
     }
 
-    auto *body = new QLabel(bodyText, bubble);
-    body->setWordWrap(true);
-    body->setTextFormat(Qt::PlainText);
-    body->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    body->setContextMenuPolicy(Qt::NoContextMenu);
-    if (message.isDeleted()) {
-        body->setStyleSheet(QStringLiteral("font-style: italic;"));
-    } else if (message.attachmentCount > 0) {
-        body->setToolTip(QStringLiteral("Просмотр файлов появится позже"));
+    if (!bodyText.isEmpty()) {
+        auto *body = new QLabel(bodyText, bubble);
+        body->setWordWrap(true);
+        body->setTextFormat(Qt::PlainText);
+        body->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        body->setContextMenuPolicy(Qt::NoContextMenu);
+        if (message.isDeleted()) {
+            body->setStyleSheet(QStringLiteral("font-style: italic;"));
+        }
+        contentLayout->addWidget(body);
     }
-    contentLayout->addWidget(body);
+
+    if (!message.isDeleted()) {
+        for (const Attachment &attachment : message.attachments) {
+            contentLayout->addWidget(createAttachmentWidget(attachment, bubble));
+        }
+    }
 
     QString meta = formatMessageTime(message.createdAtMs);
     if (message.editedAtMs > 0 && !message.isDeleted()) {
@@ -1385,6 +1912,7 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
 
     auto *metaLabel = new QLabel(meta, bubble);
     metaLabel->setObjectName(QStringLiteral("meta"));
+    metaLabel->setTextFormat(Qt::PlainText);
     metaLabel->setWordWrap(true);
     metaLabel->setContextMenuPolicy(Qt::NoContextMenu);
     contentLayout->addWidget(metaLabel);
@@ -1405,6 +1933,58 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
                 replyAction->setEnabled(!pending);
                 QAction *copyAction = menu.addAction(QStringLiteral("Копировать текст"));
                 copyAction->setEnabled(!message.text.isEmpty());
+                QAction *openTaskAction = nullptr;
+                QAction *createTaskAction = nullptr;
+                QAction *rdpAction = nullptr;
+                if (message.type == QStringLiteral("task")) {
+                    const Task cardTask = taskForMessage(message);
+                    if (cardTask.isValid()) {
+                        openTaskAction = menu.addAction(
+                            QStringLiteral("Открыть задание"));
+                    }
+                } else if (canCreateTasks() && !pending
+                           && !message.isDeleted()) {
+                    QString assigneeId = message.senderId;
+                    const Chat *messageChat = findChat(message.chatId);
+                    if (messageChat
+                        && messageChat->type == QStringLiteral("direct")) {
+                        const QString peer = directPeerId(*messageChat);
+                        if (!peer.isEmpty()) {
+                            assigneeId = peer;
+                        }
+                    }
+                    if (!assigneeId.isEmpty()) {
+                        menu.addSeparator();
+                        createTaskAction = menu.addAction(
+                            QStringLiteral("Создать задание"));
+                    }
+                }
+                if (isAdmin() && !message.senderId.isEmpty()
+                    && message.senderId != m_currentUserId) {
+                    if (!createTaskAction) {
+                        menu.addSeparator();
+                    }
+                    rdpAction = menu.addAction(
+                        QStringLiteral("Подключиться RDP"));
+                }
+                QAction *saveAction = nullptr;
+                QAction *unsaveAction = nullptr;
+                if (!pending && !message.isDeleted()) {
+                    const Chat *messageChat = findChat(message.chatId);
+                    if (!messageChat
+                        || messageChat->type != QStringLiteral("saved")) {
+                        saveAction = menu.addAction(
+                            QStringLiteral("Сохранить в Избранное"));
+                        saveAction->setEnabled(
+                            !message.text.trimmed().isEmpty()
+                            || !message.attachments.isEmpty());
+                    }
+                    const QString savedId = savedIdForMessage(message.id);
+                    if (!savedId.isEmpty()) {
+                        unsaveAction = menu.addAction(
+                            QStringLiteral("Удалить из Избранного"));
+                    }
+                }
                 QAction *retryAction = nullptr;
                 QAction *deleteAction = nullptr;
                 if (pending && pendingMessage) {
@@ -1422,6 +2002,20 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
                     showReplyFor(message);
                 } else if (chosen == copyAction) {
                     copyMessageText(message.text);
+                } else if (openTaskAction && chosen == openTaskAction) {
+                    const Task cardTask = taskForMessage(message);
+                    if (cardTask.isValid()) {
+                        emit taskOpenRequested(cardTask);
+                    }
+                } else if (createTaskAction && chosen == createTaskAction) {
+                    startTaskCreationForMessage(message);
+                } else if (rdpAction && chosen == rdpAction) {
+                    requestRdp(message.senderId,
+                               userDisplayName(message.senderId));
+                } else if (saveAction && chosen == saveAction) {
+                    saveMessageToFavorites(message);
+                } else if (unsaveAction && chosen == unsaveAction) {
+                    unsaveItem(savedIdForMessage(message.id));
                 } else if (retryAction && chosen == retryAction) {
                     retryPendingMessage(message.clientMsgId);
                 } else if (deleteAction && chosen == deleteAction) {
@@ -1430,6 +2024,217 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
             });
 
     return row;
+}
+
+QWidget *ChatPage::createAttachmentWidget(const Attachment &attachment,
+                                          QWidget *parent)
+{
+    auto *card = new QFrame(parent);
+    card->setObjectName(QStringLiteral("attachmentCard"));
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(8, 7, 8, 7);
+    layout->setSpacing(5);
+
+    if (attachment.isImage() && attachment.thumbnailAvailable
+        && !attachment.isDeleted()) {
+        const QPixmap thumbnail = m_thumbnails.value(attachment.id);
+        if (!thumbnail.isNull()) {
+            auto *preview = new QLabel(card);
+            preview->setPixmap(thumbnail.scaled(360, 220, Qt::KeepAspectRatio,
+                                                Qt::SmoothTransformation));
+            preview->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            preview->setTextFormat(Qt::PlainText);
+            layout->addWidget(preview);
+        } else {
+            requestThumbnail(attachment);
+        }
+    }
+
+    auto *row = new QHBoxLayout;
+    row->setSpacing(8);
+
+    auto *iconLabel = new QLabel(card);
+    iconLabel->setFixedSize(34, 34);
+    iconLabel->setPixmap(attachmentIcon(attachment).pixmap(32, 32));
+    iconLabel->setAlignment(Qt::AlignCenter);
+    row->addWidget(iconLabel, 0, Qt::AlignTop);
+
+    auto *textLayout = new QVBoxLayout;
+    textLayout->setSpacing(1);
+    auto *nameLabel = new QLabel(attachment.displayName(), card);
+    nameLabel->setWordWrap(true);
+    nameLabel->setTextFormat(Qt::PlainText);
+    nameLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    nameLabel->setStyleSheet(QStringLiteral("font-weight: 600;"));
+    textLayout->addWidget(nameLabel);
+
+    QString detail = formatByteSize(attachment.size);
+    if (!attachment.kind.isEmpty()) {
+        detail += QStringLiteral(" · ") + attachment.kind;
+    }
+    auto *detailLabel = new QLabel(detail, card);
+    detailLabel->setTextFormat(Qt::PlainText);
+    detailLabel->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 10px;"));
+    textLayout->addWidget(detailLabel);
+
+    if (attachment.isDeleted()) {
+        QString reason = attachment.deletedReason;
+        if (reason == QStringLiteral("cleanup")) {
+            reason = QStringLiteral("автоочистка");
+        } else if (reason == QStringLiteral("quota_exceeded")) {
+            reason = QStringLiteral("превышение квоты");
+        } else if (reason == QStringLiteral("disk_pressure")) {
+            reason = QStringLiteral("нехватка места на диске");
+        } else if (reason == QStringLiteral("message_deleted")) {
+            reason = QStringLiteral("сообщение удалено");
+        } else if (reason == QStringLiteral("admin_override")) {
+            reason = QStringLiteral("удалено администратором");
+        } else if (reason == QStringLiteral("unlinked")) {
+            reason = QStringLiteral("не привязано к сообщению");
+        } else if (reason.isEmpty()) {
+            reason = QStringLiteral("удалён");
+        }
+        auto *deletedLabel = new QLabel(
+            QStringLiteral("Файл удалён: %1").arg(reason), card);
+        deletedLabel->setWordWrap(true);
+        deletedLabel->setTextFormat(Qt::PlainText);
+        deletedLabel->setStyleSheet(QStringLiteral("color: #B3261E; font-size: 10px;"));
+        textLayout->addWidget(deletedLabel);
+    }
+    row->addLayout(textLayout, 1);
+
+    if (!attachment.isDeleted()) {
+        auto *downloadButton = new QToolButton(card);
+        downloadButton->setText(QStringLiteral("Скачать"));
+        downloadButton->setToolTip(QStringLiteral("Сохранить в папку загрузок"));
+        row->addWidget(downloadButton, 0, Qt::AlignTop);
+        connect(downloadButton, &QToolButton::clicked, this,
+                [this, attachment]() { downloadAttachment(attachment, false); });
+
+        auto *saveAsButton = new QToolButton(card);
+        saveAsButton->setText(QStringLiteral("Сохранить как…"));
+        row->addWidget(saveAsButton, 0, Qt::AlignTop);
+        connect(saveAsButton, &QToolButton::clicked, this,
+                [this, attachment]() { downloadAttachment(attachment, true); });
+
+        auto *menuButton = new QToolButton(card);
+        menuButton->setText(QStringLiteral("…"));
+        menuButton->setPopupMode(QToolButton::InstantPopup);
+        auto *menu = new QMenu(menuButton);
+        auto *saveFavorite = menu->addAction(
+            QStringLiteral("Сохранить в Избранное"));
+        connect(saveFavorite, &QAction::triggered, this,
+                [this, attachment]() { saveAttachmentToFavorites(attachment); });
+        const QString savedId = m_savedIdByAttachment.value(attachment.id);
+        if (!savedId.isEmpty()) {
+            auto *removeFavorite = menu->addAction(
+                QStringLiteral("Удалить из Избранного"));
+            connect(removeFavorite, &QAction::triggered, this,
+                    [this, savedId]() { unsaveItem(savedId); });
+        }
+        menuButton->setMenu(menu);
+        row->addWidget(menuButton, 0, Qt::AlignTop);
+    }
+
+    layout->addLayout(row);
+    return card;
+}
+
+void ChatPage::requestThumbnail(const Attachment &attachment)
+{
+    if (!m_active || !attachment.isValid() || !attachment.isImage()
+        || !attachment.thumbnailAvailable || attachment.isDeleted()) {
+        return;
+    }
+    if (m_thumbnails.contains(attachment.id)
+        || m_thumbnailRequests.contains(attachment.id)) {
+        return;
+    }
+    m_thumbnailRequests.insert(attachment.id);
+    m_api->fetchThumbnail(attachment.id, attachment.id);
+}
+
+void ChatPage::downloadAttachment(const Attachment &attachment, bool saveAs)
+{
+    if (!m_active || !attachment.isValid()) {
+        return;
+    }
+    if (attachment.isDeleted()) {
+        showStatus(QStringLiteral(
+                       "Файл удалён автоочисткой и больше недоступен."),
+                   7000);
+        return;
+    }
+
+    QString destination;
+    const QString fileName = sanitizeFileName(attachment.filename);
+    if (saveAs) {
+        destination = QFileDialog::getSaveFileName(
+            this, QStringLiteral("Сохранить файл"), fileName);
+        if (destination.isEmpty()) {
+            return;
+        }
+    } else {
+        QString directory =
+            QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        if (directory.isEmpty()) {
+            directory = QDir::homePath();
+        }
+        if (!QDir().mkpath(directory)) {
+            showStatus(QStringLiteral(
+                           "Не удалось открыть папку загрузок."),
+                       7000);
+            return;
+        }
+        destination = uniqueDownloadPath(directory, fileName);
+    }
+
+    const QString localId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_downloadPercents.insert(localId, 0);
+    m_api->downloadFile(attachment.id, destination, localId);
+    showStatus(QStringLiteral("Скачивание «%1»…").arg(attachment.displayName()),
+               4000);
+}
+
+QString ChatPage::savedIdForMessage(const QString &messageId) const
+{
+    return m_savedIdByMessage.value(messageId);
+}
+
+void ChatPage::saveMessageToFavorites(const Message &message)
+{
+    if (!m_active || message.id.isEmpty()) {
+        return;
+    }
+    QStringList attachmentIds;
+    for (const Attachment &attachment : message.attachments) {
+        if (attachment.isValid() && !attachment.isDeleted()) {
+            attachmentIds.append(attachment.id);
+        }
+    }
+    if (attachmentIds.size() > kMaxAttachments) {
+        attachmentIds = attachmentIds.mid(0, kMaxAttachments);
+    }
+    m_api->saveMessage(message.id, attachmentIds);
+    showStatus(QStringLiteral("Сохранение в «Избранное»…"), 3000);
+}
+
+void ChatPage::saveAttachmentToFavorites(const Attachment &attachment)
+{
+    if (!m_active || !attachment.isValid() || attachment.isDeleted()) {
+        return;
+    }
+    m_api->saveFile(attachment.id);
+    showStatus(QStringLiteral("Сохранение файла в «Избранное»…"), 3000);
+}
+
+void ChatPage::unsaveItem(const QString &savedId)
+{
+    if (!m_active || savedId.isEmpty()) {
+        return;
+    }
+    m_api->unsave(savedId);
+    showStatus(QStringLiteral("Удаление из «Избранного»…"), 3000);
 }
 
 void ChatPage::showReplyFor(const Message &message)
@@ -1452,13 +2257,718 @@ void ChatPage::copyMessageText(const QString &text)
     }
 }
 
+bool ChatPage::canCreateTasks() const
+{
+    return m_currentRole == QStringLiteral("manager")
+        || m_currentRole == QStringLiteral("admin");
+}
+
+bool ChatPage::isAdmin() const
+{
+    return m_currentRole == QStringLiteral("admin");
+}
+
+QString ChatPage::directPeerId(const Chat &chat) const
+{
+    if (chat.type != QStringLiteral("direct")) {
+        return QString();
+    }
+    for (const ChatMember &member : chat.members) {
+        if (!member.userId.isEmpty() && member.userId != m_currentUserId) {
+            return member.userId;
+        }
+    }
+    return QString();
+}
+
+QString ChatPage::userDisplayName(const QString &userId) const
+{
+    if (userId.isEmpty()) {
+        return QStringLiteral("Пользователь");
+    }
+    if (userId == m_currentUserId) {
+        return m_currentDisplayName.isEmpty()
+            ? QStringLiteral("Вы")
+            : m_currentDisplayName;
+    }
+    const auto userIt = m_users.constFind(userId);
+    if (userIt != m_users.cend() && userIt->isValid()) {
+        return userIt->displayName();
+    }
+    for (const Chat &chat : m_chats) {
+        for (const ChatMember &member : chat.members) {
+            if (member.userId == userId && member.user.isValid()) {
+                return member.user.displayName();
+            }
+        }
+    }
+    return QStringLiteral("Пользователь");
+}
+
+void ChatPage::addTaskActionsToMenu(QMenu *menu, const QString &chatId,
+                                    const QString &assigneeId,
+                                    const QString &sourceMessageId,
+                                    const QString &assigneeName)
+{
+    if (!menu || assigneeId.isEmpty()) {
+        return;
+    }
+    const QString displayName = assigneeName.isEmpty()
+        ? userDisplayName(assigneeId)
+        : assigneeName;
+    if (canCreateTasks()) {
+        QAction *taskAction = menu->addAction(
+            QStringLiteral("Создать задание"));
+        taskAction->setToolTip(
+            QStringLiteral("Исполнитель: %1").arg(displayName));
+        connect(taskAction, &QAction::triggered, this,
+                [this, chatId, assigneeId, sourceMessageId, displayName]() {
+                    if (!sourceMessageId.isEmpty()) {
+                        startTaskDialog(chatId.isEmpty() ? m_currentChatId
+                                                         : chatId,
+                                        sourceMessageId, assigneeId,
+                                        displayName);
+                    } else {
+                        startTaskCreationForUser(assigneeId, displayName);
+                    }
+                });
+    }
+    if (isAdmin()) {
+        QAction *rdpAction = menu->addAction(
+            QStringLiteral("Подключиться RDP"));
+        connect(rdpAction, &QAction::triggered, this,
+                [this, assigneeId, displayName]() {
+                    requestRdp(assigneeId, displayName);
+                });
+    }
+}
+
+void ChatPage::startTaskCreationForMessage(const Message &message)
+{
+    if (!canCreateTasks()) {
+        return;
+    }
+    const Chat *chat = findChat(message.chatId);
+    if (!chat) {
+        showStatus(QStringLiteral("Чат задания недоступен."), 6000);
+        return;
+    }
+    QString assigneeId = message.senderId;
+    QString sourceMessageId = message.id;
+    if (chat->type == QStringLiteral("direct")) {
+        const QString peer = directPeerId(*chat);
+        if (!peer.isEmpty()) {
+            assigneeId = peer;
+        }
+        // В 1:1 исходное сообщение не обязательно; сохраняем его только если
+        // оно принадлежит исполнителю, чтобы сервер не проверял чужой контекст.
+        if (message.senderId != assigneeId) {
+            sourceMessageId.clear();
+        }
+    }
+    if (assigneeId.isEmpty()) {
+        showStatus(QStringLiteral(
+                       "Не удалось определить исполнителя по сообщению."),
+                   7000);
+        return;
+    }
+    startTaskDialog(chat->id, sourceMessageId, assigneeId,
+                    userDisplayName(assigneeId));
+}
+
+void ChatPage::startTaskCreationForUser(const QString &userId,
+                                        const QString &userName)
+{
+    if (!m_active || !canCreateTasks() || userId.isEmpty()) {
+        return;
+    }
+    const QString displayName = userName.isEmpty()
+        ? userDisplayName(userId)
+        : userName;
+
+    for (const Chat &chat : m_chats) {
+        if (chat.type == QStringLiteral("direct")
+            && directPeerId(chat) == userId) {
+            selectChat(chat.id);
+            startTaskDialog(chat.id, QString(), userId, displayName);
+            return;
+        }
+    }
+
+    // Задание всегда публикуется в чате. Если прямого чата ещё нет, сначала
+    // идемпотентно создаём его, затем открываем форму.
+    m_pendingTaskAssigneeId = userId;
+    m_pendingTaskAssigneeName = displayName;
+    showStatus(QStringLiteral("Открытие личного чата с %1…")
+                   .arg(displayName),
+               5000);
+    m_api->createDirectChat(userId);
+}
+
+void ChatPage::startTaskDialog(const QString &chatId,
+                               const QString &sourceMessageId,
+                               const QString &assigneeId,
+                               const QString &assigneeName)
+{
+    if (!m_active || !canCreateTasks() || chatId.isEmpty()
+        || assigneeId.isEmpty()) {
+        return;
+    }
+    TaskDialog dialog(m_api, chatId, sourceMessageId, assigneeId,
+                      assigneeName, this);
+    if (dialog.exec() == QDialog::Accepted) {
+        showStatus(QStringLiteral("Задание выдано."), 4000);
+    }
+}
+
+Task ChatPage::taskForMessage(const Message &message) const
+{
+    if (message.hasTask && message.task.isValid()) {
+        return message.task;
+    }
+    if (!message.taskId.isEmpty()) {
+        return m_tasks.value(message.taskId);
+    }
+    return Task();
+}
+
+QWidget *ChatPage::createTaskCard(const Message &message, bool)
+{
+    const Task task = taskForMessage(message);
+    const bool hasTask = task.isValid();
+    const QString priority = hasTask ? task.priority
+                                     : QStringLiteral("normal");
+    const bool overdue = hasTask && TaskRules::isTaskOverdue(task);
+    const bool dark = palette().color(QPalette::Window).lightness() < 128;
+
+    auto *row = new QWidget(m_messagesWidget);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 2, 0, 2);
+    rowLayout->setSpacing(0);
+
+    auto *card = new QFrame(row);
+    card->setObjectName(QStringLiteral("taskCard"));
+    card->setMaximumWidth(600);
+    auto *cardLayout = new QHBoxLayout(card);
+    cardLayout->setContentsMargins(0, 0, 0, 0);
+    cardLayout->setSpacing(0);
+
+    auto *stripe = new QFrame(card);
+    stripe->setFixedWidth(6);
+    stripe->setStyleSheet(
+        QStringLiteral("background: %1; border-top-left-radius: 8px; "
+                       "border-bottom-left-radius: 8px;")
+            .arg(TaskRules::priorityColor(priority)));
+    cardLayout->addWidget(stripe);
+
+    auto *content = new QWidget(card);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(10, 8, 10, 8);
+    layout->setSpacing(4);
+
+    auto *topRow = new QHBoxLayout;
+    topRow->setSpacing(6);
+    auto *kindLabel = new QLabel(QStringLiteral("ЗАДАНИЕ"), content);
+    kindLabel->setStyleSheet(
+        QStringLiteral("color: palette(mid); font-size: 10px; "
+                       "font-weight: 600; letter-spacing: 1px;"));
+    topRow->addWidget(kindLabel);
+    auto *priorityLabel = new QLabel(
+        hasTask ? TaskRules::priorityLabel(priority)
+                : QStringLiteral("Задание"),
+        content);
+    priorityLabel->setStyleSheet(
+        QStringLiteral("background: %1; color: %2; border-radius: 4px; "
+                       "padding: 1px 6px; font-size: 10px; font-weight: 600;")
+            .arg(hasTask ? TaskRules::priorityColor(priority)
+                         : QStringLiteral("#8A8F98"),
+                 hasTask ? TaskRules::priorityTextColor(priority)
+                         : QStringLiteral("#FFFFFF")));
+    topRow->addWidget(priorityLabel);
+    if (overdue) {
+        auto *overdueLabel = new QLabel(QStringLiteral("Просрочено"), content);
+        overdueLabel->setObjectName(QStringLiteral("taskOverdueBadge"));
+        overdueLabel->setStyleSheet(
+            QStringLiteral("background: #B3261E; color: white; "
+                           "border-radius: 4px; padding: 1px 6px; "
+                           "font-size: 10px; font-weight: 600;"));
+        topRow->addWidget(overdueLabel);
+    }
+    topRow->addStretch(1);
+    layout->addLayout(topRow);
+
+    auto *title = new QLabel(
+        hasTask ? task.title : QStringLiteral("Карточка задания"),
+        content);
+    title->setWordWrap(true);
+    title->setTextFormat(Qt::PlainText);
+    title->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    title->setStyleSheet(
+        QStringLiteral("font-size: 14px; font-weight: 600;"));
+    layout->addWidget(title);
+
+    const QString assignee = hasTask
+        ? userDisplayName(task.assigneeId)
+        : QString();
+    auto *assigneeLabel = new QLabel(
+        assignee.isEmpty() ? QStringLiteral("Исполнитель: —")
+                           : QStringLiteral("Исполнитель: ") + assignee,
+        content);
+    assigneeLabel->setTextFormat(Qt::PlainText);
+    assigneeLabel->setStyleSheet(
+        QStringLiteral("color: palette(mid); font-size: 11px;"));
+    layout->addWidget(assigneeLabel);
+
+    auto *metaRow = new QHBoxLayout;
+    metaRow->setSpacing(8);
+    auto *dueLabel = new QLabel(
+        hasTask ? TaskRules::dueSummary(task)
+                : QStringLiteral("Срок не указан"),
+        content);
+    dueLabel->setTextFormat(Qt::PlainText);
+    dueLabel->setStyleSheet(
+        QStringLiteral("color: %1; font-size: 11px; font-weight: 600;")
+            .arg(priority == QStringLiteral("urgent")
+                     ? QStringLiteral("#B3261E")
+                     : (dark ? QStringLiteral("#D8C47A")
+                             : QStringLiteral("#6B5500"))));
+    metaRow->addWidget(dueLabel);
+    auto *statusLabel = new QLabel(
+        hasTask ? TaskRules::statusLabel(task.status)
+                : QStringLiteral("Новое"),
+        content);
+    statusLabel->setTextFormat(Qt::PlainText);
+    statusLabel->setStyleSheet(
+        QStringLiteral("color: palette(mid); font-size: 11px;"));
+    metaRow->addWidget(statusLabel);
+    metaRow->addStretch(1);
+
+    auto *openButton = new QPushButton(QStringLiteral("Открыть"), content);
+    openButton->setEnabled(hasTask);
+    openButton->setToolTip(
+        QStringLiteral("Открыть задание в разделе «Задания»"));
+    metaRow->addWidget(openButton);
+    layout->addLayout(metaRow);
+
+    if (hasTask) {
+        connect(openButton, &QPushButton::clicked, this, [this, task]() {
+            emit taskOpenRequested(task);
+        });
+    }
+
+    cardLayout->addWidget(content, 1);
+    rowLayout->addWidget(card);
+    rowLayout->addStretch(1);
+    return row;
+}
+
+void ChatPage::handleTasksReceived(const QString &, const QVector<Task> &tasks,
+                                   bool, const QString &)
+{
+    if (!m_active) {
+        return;
+    }
+    for (const Task &task : tasks) {
+        if (task.isValid()) {
+            mergeTask(task);
+            if (task.chatId == m_currentChatId) {
+                updateTaskCardMessages(task);
+            }
+        }
+    }
+    scheduleTaskBadgeRefresh();
+}
+
+void ChatPage::handleTaskCreated(const QString &, const Task &task,
+                                 const Message &card, qint64 seq)
+{
+    if (!m_active || !task.isValid()) {
+        return;
+    }
+    mergeTask(task);
+    Message message = card;
+    if (message.isValid()) {
+        message.task = task;
+        message.hasTask = true;
+        message.taskId = task.id;
+        if (message.type.isEmpty()) {
+            message.type = QStringLiteral("task");
+        }
+        if (message.chatId.isEmpty()) {
+            message.chatId = task.chatId;
+        }
+        upsertMessage(message);
+        m_cache->saveMessage(message);
+        Chat *chat = findChat(message.chatId);
+        if (chat
+            && (!chat->hasLastMessage || message.seq >= chat->lastMessage.seq)) {
+            chat->lastMessage = message;
+            chat->hasLastMessage = true;
+            chat->lastMessageAtMs = message.createdAtMs;
+            m_cache->saveChat(*chat);
+        }
+        if (message.chatId == m_currentChatId) {
+            renderMessages(true);
+        }
+        updateChatList();
+    }
+    updateTaskCardMessages(task);
+    scheduleTaskBadgeRefresh();
+
+    if (task.creatorId == m_currentUserId) {
+        const QString key = QStringLiteral("task.created:%1:%2")
+                                .arg(task.id)
+                                .arg(seq > 0 ? QString::number(seq)
+                                             : QString::number(task.createdAtMs));
+        notifyTask(key, QStringLiteral("Задание выдано"),
+                   task.title + QStringLiteral("\nИсполнитель: ")
+                       + userDisplayName(task.assigneeId),
+                   false);
+    }
+}
+
+void ChatPage::handleTaskUpdated(const Task &task)
+{
+    if (!m_active || !task.isValid()) {
+        return;
+    }
+    mergeTask(task);
+    updateTaskCardMessages(task);
+    scheduleTaskBadgeRefresh();
+}
+
+void ChatPage::mergeTask(const Task &task)
+{
+    if (!task.isValid()) {
+        return;
+    }
+    if (!m_tasks.contains(task.id)) {
+        m_tasks.insert(task.id, task);
+        return;
+    }
+    Task merged = task;
+    const Task previous = m_tasks.value(task.id);
+    if (merged.events.isEmpty()) {
+        merged.events = previous.events;
+    }
+    if (merged.title.isEmpty()) {
+        merged.title = previous.title;
+    }
+    if (merged.chatId.isEmpty()) {
+        merged.chatId = previous.chatId;
+    }
+    if (merged.description.isEmpty()) {
+        merged.description = previous.description;
+    }
+    m_tasks.insert(task.id, merged);
+}
+
+void ChatPage::updateTaskCardMessages(const Task &task)
+{
+    if (!task.isValid()) {
+        return;
+    }
+    bool changedCurrent = false;
+    QVector<Message> &messages = m_messages[task.chatId];
+    for (Message &message : messages) {
+        if (message.type != QStringLiteral("task")) {
+            continue;
+        }
+        const bool matches = message.taskId == task.id
+            || message.id == task.taskCardMessageId
+            || (message.hasTask && message.task.id == task.id);
+        if (!matches) {
+            continue;
+        }
+        message.task = task;
+        message.hasTask = true;
+        message.taskId = task.id;
+        m_cache->saveMessage(message);
+        if (task.chatId == m_currentChatId) {
+            changedCurrent = true;
+        }
+    }
+    Chat *chat = findChat(task.chatId);
+    if (chat && chat->hasLastMessage
+        && (chat->lastMessage.taskId == task.id
+            || chat->lastMessage.id == task.taskCardMessageId)) {
+        chat->lastMessage.task = task;
+        chat->lastMessage.hasTask = true;
+        chat->lastMessage.taskId = task.id;
+        m_cache->saveChat(*chat);
+    }
+    if (changedCurrent) {
+        renderMessages(false);
+    }
+    updateChatList();
+}
+
+void ChatPage::scheduleTaskBadgeRefresh()
+{
+    if (m_taskBadgeTimer && !m_taskBadgeTimer->isActive()) {
+        m_taskBadgeTimer->start();
+    }
+}
+
+void ChatPage::updateTaskBadge()
+{
+    int count = 0;
+    for (auto it = m_tasks.cbegin(); it != m_tasks.cend(); ++it) {
+        if (it->assigneeId == m_currentUserId && !it->isTerminal()) {
+            ++count;
+        }
+    }
+    if (count != m_taskBadgeCount) {
+        m_taskBadgeCount = count;
+        emit taskBadgeChanged(count);
+    }
+}
+
+void ChatPage::notifyTask(const QString &key, const QString &title,
+                          const QString &text, bool urgent)
+{
+    if (!m_active) {
+        return;
+    }
+    if (!key.isEmpty()) {
+        if (m_taskNotifySeen.contains(key)) {
+            return;
+        }
+        m_taskNotifySeen.insert(key);
+        if (m_taskNotifySeen.size() > 1000) {
+            m_taskNotifySeen.clear();
+        }
+    }
+    // Не спамим одинаковыми событиями подряд; разные события задания
+    // (создано → статус → отменено) проходят.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 last = m_lastTaskNotifyMs.value(key, 0);
+    if (last > 0 && now - last < 1500) {
+        return;
+    }
+    m_lastTaskNotifyMs.insert(key, now);
+    if (m_lastTaskNotifyMs.size() > 500) {
+        m_lastTaskNotifyMs.clear();
+        m_lastTaskNotifyMs.insert(key, now);
+    }
+
+    showTaskNotice(title, text, urgent);
+    emit taskNotification(title, text, urgent);
+    showStatus(text.isEmpty() ? title : title + QStringLiteral(": ") + text,
+               urgent ? 10000 : 7000);
+}
+
+void ChatPage::showTaskNotice(const QString &title, const QString &text,
+                              bool urgent)
+{
+    if (!m_taskNoticeRow || !m_taskNoticeLabel) {
+        return;
+    }
+    m_taskNoticeLabel->setText(
+        text.isEmpty() ? title : title + QStringLiteral("\n") + text);
+    m_taskNoticeLabel->setStyleSheet(
+        urgent
+            ? QStringLiteral("background: #FDE7E9; color: #7A1C1C; "
+                             "border: 1px solid #E0A0A5; border-radius: 6px; "
+                             "padding: 7px 10px;")
+            : QStringLiteral("background: #FFF4D6; color: #5A4300; "
+                             "border: 1px solid #E3C46A; border-radius: 6px; "
+                             "padding: 7px 10px;"));
+    m_taskNoticeRow->show();
+    if (m_taskNoticeTimer) {
+        m_taskNoticeTimer->start();
+    }
+}
+
+void ChatPage::showMembersMenu()
+{
+    if (!m_active) {
+        return;
+    }
+    Chat *chat = findChat(m_currentChatId);
+    if (!chat) {
+        return;
+    }
+    if (!canCreateTasks() && !isAdmin()) {
+        showStatus(QStringLiteral(
+                       "Задания и RDP доступны руководителю/администратору."),
+                   5000);
+        return;
+    }
+
+    QMenu menu(this);
+    int added = 0;
+    for (const ChatMember &member : chat->members) {
+        if (member.userId.isEmpty() || member.userId == m_currentUserId) {
+            continue;
+        }
+        const QString name = userDisplayName(member.userId);
+        QMenu *memberMenu = menu.addMenu(name);
+        addTaskActionsToMenu(memberMenu, chat->id, member.userId, QString(),
+                             name);
+        ++added;
+    }
+    if (added == 0) {
+        showStatus(QStringLiteral("В чате нет других участников."), 5000);
+        return;
+    }
+    menu.exec(m_membersButton->mapToGlobal(
+        QPoint(0, m_membersButton->height())));
+}
+
+void ChatPage::requestRdp(const QString &userId, const QString &userName)
+{
+    if (!m_active || !isAdmin() || userId.isEmpty()) {
+        return;
+    }
+    RdpIntent intent;
+    intent.userName = userName.isEmpty() ? userDisplayName(userId) : userName;
+    m_rdpIntents.insert(userId, intent);
+    showStatus(QStringLiteral("Получение RDP-данных: %1…")
+                   .arg(intent.userName),
+               5000);
+    m_api->getSupportInfo(userId);
+}
+
+void ChatPage::handleSupportInfoReceived(const QString &userId,
+                                         const QJsonObject &info)
+{
+    if (!m_active || !m_rdpIntents.contains(userId)) {
+        return;
+    }
+    RdpIntent intent = m_rdpIntents.value(userId);
+    const QString name = info.value(QStringLiteral("full_name")).toString();
+    if (!name.isEmpty()) {
+        intent.userName = name;
+    }
+    const bool enabled =
+        info.value(QStringLiteral("rdp_enabled")).toBool();
+    const QString host =
+        info.value(QStringLiteral("rdp_host")).toString().trimmed();
+    const bool available = info.value(QStringLiteral("available")).toBool();
+    int port = info.value(QStringLiteral("rdp_port")).toInt();
+    if (port <= 0) {
+        port = 3389;
+    }
+    const QString hostname =
+        info.value(QStringLiteral("hostname")).toString();
+    const QString lastIp = info.value(QStringLiteral("last_ip")).toString();
+    const QString instructions =
+        info.value(QStringLiteral("instructions")).toString();
+
+    if (!enabled) {
+        m_rdpIntents.remove(userId);
+        QMessageBox::information(
+            this, QStringLiteral("RDP не разрешён"),
+            QStringLiteral("Пользователь %1 не дал согласие на RDP "
+                           "(rdp_enabled=false). Подключение не запускается.")
+                .arg(intent.userName));
+        return;
+    }
+    if (!available || host.isEmpty()) {
+        m_rdpIntents.remove(userId);
+        QMessageBox::information(
+            this, QStringLiteral("RDP не настроен"),
+            QStringLiteral("Для пользователя %1 не задан rdp_host или RDP "
+                           "недоступен. Подключение не запускается.")
+                .arg(intent.userName));
+        return;
+    }
+
+    QString launchError;
+    const RdpController::Launch launch =
+        RdpController::prepareForCurrentPlatform(host, port, &launchError);
+    if (!launch.isValid()) {
+        m_rdpIntents.remove(userId);
+        QMessageBox::warning(
+            this, QStringLiteral("RDP-клиент не найден"),
+            launchError + QStringLiteral("\n\nRDP-трафик не пойдёт через "
+                                         "мессенджер: приложение только "
+                                         "запускает системный клиент."));
+        return;
+    }
+    intent.host = host;
+    intent.port = port;
+    intent.client = RdpController::clientId(launch.client);
+    intent.launch = launch;
+    m_rdpIntents.insert(userId, intent);
+
+    QString details = QStringLiteral(
+        "Пользователь: %1\nАдрес: %2\nКлиент: %3")
+        .arg(intent.userName, RdpController::formatEndpoint(host, port),
+             RdpController::clientDisplayName(launch.client));
+    if (!hostname.isEmpty()) {
+        details += QStringLiteral("\nКомпьютер: ") + hostname;
+    }
+    if (!lastIp.isEmpty()) {
+        details += QStringLiteral("\nПоследний IP: ") + lastIp;
+    }
+    if (!instructions.isEmpty()) {
+        details += QStringLiteral("\n\n") + instructions;
+    }
+    details += QStringLiteral(
+        "\n\nRDP-трафик идёт напрямую по LAN, минуя сервер мессенджера. "
+        "Пароль Windows не сохраняется и не передаётся. Продолжить?");
+
+    if (QMessageBox::question(this, QStringLiteral("Подключиться RDP"),
+                              details,
+                              QMessageBox::Yes | QMessageBox::No,
+                              QMessageBox::No)
+        != QMessageBox::Yes) {
+        m_rdpIntents.remove(userId);
+        return;
+    }
+
+    showStatus(QStringLiteral("Фиксация RDP-аудита…"), 4000);
+    m_api->recordRdpAudit(userId, host, port, intent.client);
+}
+
+void ChatPage::handleRdpAuditRecorded(const QString &userId,
+                                      const QJsonObject &entry)
+{
+    if (!m_rdpIntents.contains(userId)) {
+        return;
+    }
+    const RdpIntent intent = m_rdpIntents.take(userId);
+    QString launchError;
+    if (!RdpController::launch(intent.launch, &launchError)) {
+        QMessageBox::warning(this, QStringLiteral("RDP"),
+                             launchError
+                                 + QStringLiteral("\n\nУстановите системный "
+                                                  "RDP-клиент и повторите."));
+        return;
+    }
+    const QString auditId = entry.value(QStringLiteral("id")).toString();
+    showStatus(QStringLiteral("RDP: %1:%2, аудит %3")
+                   .arg(intent.host)
+                   .arg(intent.port)
+                   .arg(auditId.isEmpty() ? QStringLiteral("записан")
+                                          : auditId.left(8)),
+               8000);
+}
+
 void ChatPage::sendComposerText()
 {
     if (!m_active || m_currentChatId.isEmpty() || !m_composer) {
         return;
     }
     const QString text = m_composer->toPlainText();
-    if (text.trimmed().isEmpty()) {
+    const int inProgress = uploadingCount(m_currentChatId);
+    if (inProgress > 0) {
+        showStatus(QStringLiteral(
+                       "Дождитесь завершения загрузки файлов (%1) или отмените её.")
+                       .arg(inProgress),
+                   6000);
+        return;
+    }
+
+    QVector<Attachment> attachments = readyAttachments(m_currentChatId);
+    QStringList attachmentIds;
+    for (const Attachment &attachment : attachments) {
+        attachmentIds.append(attachment.id);
+    }
+
+    if (text.trimmed().isEmpty() && attachmentIds.isEmpty()) {
         return;
     }
     if (text.size() > kMessageTextLimit) {
@@ -1476,10 +2986,14 @@ void ChatPage::sendComposerText()
     m_replySender.clear();
     m_replyText.clear();
     updateReplyBanner();
-    queueMessage(text, replyToId);
+    clearReadyAttachments(m_currentChatId);
+    updateAttachmentBar();
+    queueMessage(text, replyToId, attachmentIds, attachments);
 }
 
-void ChatPage::queueMessage(const QString &text, const QString &replyToId)
+void ChatPage::queueMessage(const QString &text, const QString &replyToId,
+                            const QStringList &attachmentIds,
+                            const QVector<Attachment> &attachments)
 {
     PendingMessage pending;
     pending.clientMsgId =
@@ -1487,6 +3001,8 @@ void ChatPage::queueMessage(const QString &text, const QString &replyToId)
     pending.chatId = m_currentChatId;
     pending.text = text;
     pending.replyToId = replyToId;
+    pending.attachmentIds = attachmentIds;
+    pending.attachments = attachments;
     pending.createdAtMs = QDateTime::currentMSecsSinceEpoch();
     m_outbox.append(pending);
 
@@ -1533,7 +3049,7 @@ void ChatPage::attemptSend(const QString &clientMsgId)
 
     m_inFlight.insert(clientMsgId);
     m_api->sendMessage(pending->chatId, pending->text, clientMsgId,
-                       pending->replyToId);
+                       pending->replyToId, pending->attachmentIds);
 }
 
 void ChatPage::processOutbox()
@@ -1606,6 +3122,454 @@ void ChatPage::deletePendingMessage(const QString &clientMsgId)
     removePendingMessage(clientMsgId);
     updateChatList();
     renderMessages(false);
+}
+
+void ChatPage::pickFiles()
+{
+    if (!m_active || m_currentChatId.isEmpty()) {
+        return;
+    }
+    const QStringList paths = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("Прикрепить файлы"), QDir::homePath(),
+        QStringLiteral("Все файлы (*)"));
+    if (!paths.isEmpty()) {
+        attachFiles(paths);
+    }
+}
+
+void ChatPage::attachFiles(const QStringList &paths)
+{
+    if (!m_active || m_currentChatId.isEmpty() || paths.isEmpty()) {
+        return;
+    }
+
+    int existing = 0;
+    for (const UploadTask &task : m_uploads) {
+        if (task.chatId == m_currentChatId) {
+            ++existing;
+        }
+    }
+    int remaining = kMaxAttachments - existing;
+    if (remaining <= 0) {
+        showStatus(QStringLiteral(
+                       "К сообщению можно прикрепить не более %1 файлов.")
+                       .arg(kMaxAttachments),
+                   7000);
+        return;
+    }
+
+    const QString chatId = m_currentChatId;
+    int added = 0;
+    for (const QString &path : paths) {
+        if (remaining <= 0) {
+            break;
+        }
+        const QFileInfo info(path);
+        if (!info.exists() || !info.isFile() || info.size() <= 0) {
+            showStatus(QStringLiteral("Файл «%1» пуст или недоступен.")
+                           .arg(info.fileName()),
+                       6000);
+            continue;
+        }
+
+        UploadTask task;
+        task.localId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        task.chatId = chatId;
+        task.filePath = info.absoluteFilePath();
+        task.fileName = info.fileName();
+        task.size = info.size();
+        task.mime = QMimeDatabase().mimeTypeForFile(task.filePath).name();
+        if (task.mime.isEmpty()) {
+            task.mime = QStringLiteral("application/octet-stream");
+        }
+        task.hashing = true;
+        m_uploads.append(task);
+        --remaining;
+        ++added;
+
+        const QString localId = task.localId;
+        auto *watcher = new QFutureWatcher<HashResult>(this);
+        connect(watcher, &QFutureWatcher<HashResult>::finished, this,
+                [this, watcher, localId]() {
+                    const HashResult result = watcher->result();
+                    watcher->deleteLater();
+                    UploadTask *upload = findUpload(localId);
+                    if (!upload || upload->canceled) {
+                        return;
+                    }
+                    upload->hashing = false;
+                    if (!result.ok) {
+                        upload->failed = true;
+                        upload->error = QStringLiteral(
+                            "Не удалось прочитать файл: %1")
+                                            .arg(result.error);
+                        updateAttachmentBar();
+                        showStatus(QStringLiteral("Файл не добавлен: %1")
+                                       .arg(upload->error),
+                                   8000);
+                        return;
+                    }
+                    upload->sha256 = QString::fromLatin1(result.sha256);
+                    startUploadForTask(localId);
+                });
+        watcher->setFuture(QtConcurrent::run(
+            [path = task.filePath]() { return hashFileSha256(path); }));
+    }
+
+    updateAttachmentBar();
+    updateComposerState();
+    if (added > 0) {
+        showStatus(QStringLiteral("Подготовка файлов: %1").arg(added), 3000);
+    }
+}
+
+void ChatPage::startUploadForTask(const QString &localId)
+{
+    UploadTask *task = findUpload(localId);
+    if (!task || !m_active) {
+        return;
+    }
+    task->failed = false;
+    task->error.clear();
+    task->inFlight = false;
+    task->sentBytes = 0;
+    task->receivedBytes = 0;
+    task->uploadId.clear();
+    task->slotReserved = false;
+    task->queued = true;
+    updateAttachmentBar();
+    startQueuedUploads();
+}
+
+void ChatPage::startQueuedUploads()
+{
+    if (!m_active) {
+        return;
+    }
+    // Сервер разрешает 3 одновременные загрузки на пользователя.
+    for (UploadTask &task : m_uploads) {
+        if (activeUploadSlots() >= 3) {
+            break;
+        }
+        if (!task.queued || task.hashing || task.ready || task.failed
+            || task.canceled || task.slotReserved) {
+            continue;
+        }
+        task.queued = false;
+        task.slotReserved = true;
+        m_api->startUpload(task.fileName, task.size, task.sha256, task.mime,
+                          task.localId);
+    }
+    updateAttachmentBar();
+}
+
+int ChatPage::activeUploadSlots() const
+{
+    int count = 0;
+    for (const UploadTask &task : m_uploads) {
+        if (task.slotReserved && !task.ready && !task.failed && !task.canceled) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+void ChatPage::uploadNextChunk(const QString &localId)
+{
+    UploadTask *task = findUpload(localId);
+    if (!task || !m_active || task->failed || task->ready || task->canceled
+        || task->uploadId.isEmpty()) {
+        return;
+    }
+
+    if (task->sentBytes >= task->size) {
+        task->inFlight = true;
+        updateAttachmentBar();
+        m_api->completeUpload(task->localId, task->uploadId, task->sha256);
+        return;
+    }
+
+    const qint64 chunkSize = qBound<qint64>(
+        qint64(1),
+        task->chunkSize > 0 ? task->chunkSize : qint64(kDefaultChunkSize),
+        qint64(16 * 1024 * 1024));
+    const qint64 remaining = task->size - task->sentBytes;
+    const qint64 toRead = qMin(chunkSize, remaining);
+
+    QFile file(task->filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        task->failed = true;
+        task->slotReserved = false;
+        task->error = QStringLiteral("Не удалось открыть файл: %1")
+                          .arg(file.errorString());
+        updateAttachmentBar();
+        startQueuedUploads();
+        return;
+    }
+    if (!file.seek(task->sentBytes)) {
+        task->failed = true;
+        task->slotReserved = false;
+        task->error = QStringLiteral("Не удалось прочитать файл.");
+        updateAttachmentBar();
+        startQueuedUploads();
+        return;
+    }
+    const QByteArray data = file.read(toRead);
+    if (data.size() != toRead) {
+        task->failed = true;
+        task->slotReserved = false;
+        task->error = QStringLiteral("Файл изменился во время загрузки.");
+        updateAttachmentBar();
+        startQueuedUploads();
+        return;
+    }
+
+    task->inFlight = true;
+    updateAttachmentBar();
+    m_api->uploadChunk(task->localId, task->uploadId, task->sentBytes, data,
+                       task->size);
+}
+
+void ChatPage::cancelUploadTask(const QString &localId)
+{
+    UploadTask *task = findUpload(localId);
+    if (!task) {
+        return;
+    }
+    const QString uploadId = task->uploadId;
+    const bool wasReady = task->ready;
+    if (!uploadId.isEmpty()) {
+        m_api->cancelUpload(localId, uploadId);
+    }
+    removeUploadTask(localId);
+    updateAttachmentBar();
+    updateComposerState();
+    startQueuedUploads();
+    showStatus(wasReady ? QStringLiteral("Файл убран из сообщения.")
+                        : QStringLiteral("Загрузка файла отменена."),
+               4000);
+}
+
+void ChatPage::retryUploadTask(const QString &localId)
+{
+    UploadTask *task = findUpload(localId);
+    if (!task || !m_active) {
+        return;
+    }
+    if (task->sha256.isEmpty()) {
+        task->failed = false;
+        task->error.clear();
+        task->hashing = true;
+        updateAttachmentBar();
+        auto *watcher = new QFutureWatcher<HashResult>(this);
+        const QString path = task->filePath;
+        connect(watcher, &QFutureWatcher<HashResult>::finished, this,
+                [this, watcher, localId]() {
+                    const HashResult result = watcher->result();
+                    watcher->deleteLater();
+                    UploadTask *upload = findUpload(localId);
+                    if (!upload || upload->canceled) {
+                        return;
+                    }
+                    upload->hashing = false;
+                    if (!result.ok) {
+                        upload->failed = true;
+                        upload->error = result.error;
+                        updateAttachmentBar();
+                        return;
+                    }
+                    upload->sha256 = QString::fromLatin1(result.sha256);
+                    startUploadForTask(localId);
+                });
+        watcher->setFuture(QtConcurrent::run(
+            [path]() { return hashFileSha256(path); }));
+        return;
+    }
+    startUploadForTask(localId);
+}
+
+void ChatPage::removeUploadTask(const QString &localId)
+{
+    for (int index = m_uploads.size() - 1; index >= 0; --index) {
+        if (m_uploads.at(index).localId == localId) {
+            m_uploads.removeAt(index);
+        }
+    }
+}
+
+ChatPage::UploadTask *ChatPage::findUpload(const QString &localId)
+{
+    for (UploadTask &task : m_uploads) {
+        if (task.localId == localId) {
+            return &task;
+        }
+    }
+    return nullptr;
+}
+
+const ChatPage::UploadTask *ChatPage::findUpload(const QString &localId) const
+{
+    for (const UploadTask &task : m_uploads) {
+        if (task.localId == localId) {
+            return &task;
+        }
+    }
+    return nullptr;
+}
+
+int ChatPage::uploadingCount(const QString &chatId) const
+{
+    int count = 0;
+    for (const UploadTask &task : m_uploads) {
+        if (task.chatId == chatId && !task.ready && !task.failed
+            && !task.canceled) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+int ChatPage::readyAttachmentCount(const QString &chatId) const
+{
+    int count = 0;
+    for (const UploadTask &task : m_uploads) {
+        if (task.chatId == chatId && task.ready && task.attachment.isValid()) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+QVector<Attachment> ChatPage::readyAttachments(const QString &chatId) const
+{
+    QVector<Attachment> attachments;
+    for (const UploadTask &task : m_uploads) {
+        if (task.chatId == chatId && task.ready && task.attachment.isValid()) {
+            attachments.append(task.attachment);
+        }
+    }
+    return attachments;
+}
+
+void ChatPage::clearReadyAttachments(const QString &chatId)
+{
+    for (int index = m_uploads.size() - 1; index >= 0; --index) {
+        const UploadTask &task = m_uploads.at(index);
+        if (task.chatId == chatId && task.ready) {
+            m_uploads.removeAt(index);
+        }
+    }
+}
+
+void ChatPage::updateAttachmentBar()
+{
+    if (!m_attachmentBar || !m_attachmentLayout) {
+        return;
+    }
+
+    while (QLayoutItem *item = m_attachmentLayout->takeAt(0)) {
+        if (QWidget *widget = item->widget()) {
+            widget->deleteLater();
+        }
+        delete item;
+    }
+
+    int visible = 0;
+    for (const UploadTask &task : m_uploads) {
+        if (task.chatId != m_currentChatId) {
+            continue;
+        }
+        ++visible;
+
+        auto *row = new QFrame(m_attachmentBar);
+        row->setObjectName(QStringLiteral("attachmentCard"));
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(8, 5, 6, 5);
+        rowLayout->setSpacing(7);
+
+        auto *iconLabel = new QLabel(row);
+        iconLabel->setFixedSize(26, 26);
+        Attachment previewAttachment;
+        previewAttachment.filename = task.fileName;
+        previewAttachment.mime = task.mime;
+        previewAttachment.kind = task.mime.startsWith(QStringLiteral("image/"))
+            ? QStringLiteral("image")
+            : QStringLiteral("file");
+        iconLabel->setPixmap(attachmentIcon(previewAttachment).pixmap(24, 24));
+        rowLayout->addWidget(iconLabel, 0, Qt::AlignVCenter);
+
+        auto *textLayout = new QVBoxLayout;
+        textLayout->setSpacing(1);
+        auto *nameLabel = new QLabel(task.fileName, row);
+        nameLabel->setTextFormat(Qt::PlainText);
+        nameLabel->setWordWrap(false);
+        nameLabel->setStyleSheet(QStringLiteral("font-weight: 600;"));
+        QFontMetrics metrics(nameLabel->font());
+        nameLabel->setText(metrics.elidedText(task.fileName, Qt::ElideMiddle,
+                                              280));
+        nameLabel->setToolTip(task.fileName);
+        textLayout->addWidget(nameLabel);
+
+        QString status;
+        if (task.failed) {
+            status = QStringLiteral("Ошибка: ") + task.error;
+        } else if (task.ready) {
+            status = QStringLiteral("Готово · %1").arg(formatByteSize(task.size));
+        } else if (task.hashing) {
+            status = QStringLiteral("Вычисление SHA-256…");
+        } else if (task.inFlight) {
+            status = QStringLiteral("Загрузка…");
+        } else if (task.queued) {
+            status = QStringLiteral("В очереди (не более 3 загрузок)…");
+        } else if (!task.uploadId.isEmpty()) {
+            status = QStringLiteral("Ожидание загрузки…");
+        } else {
+            status = QStringLiteral("Подготовка…");
+        }
+        auto *statusLabel = new QLabel(status, row);
+        statusLabel->setTextFormat(Qt::PlainText);
+        statusLabel->setStyleSheet(
+            task.failed ? QStringLiteral("color: #B3261E; font-size: 10px;")
+                        : QStringLiteral("color: palette(mid); font-size: 10px;"));
+        statusLabel->setWordWrap(true);
+        textLayout->addWidget(statusLabel);
+
+        if (!task.failed && !task.ready) {
+            auto *progress = new QProgressBar(row);
+            progress->setRange(0, 100);
+            progress->setValue(
+                task.size > 0
+                    ? static_cast<int>(qBound<qint64>(
+                          qint64(0), task.sentBytes * 100 / task.size,
+                          qint64(100)))
+                    : 0);
+            progress->setTextVisible(true);
+            progress->setFixedHeight(14);
+            textLayout->addWidget(progress);
+        }
+        rowLayout->addLayout(textLayout, 1);
+
+        if (task.failed) {
+            auto *retryButton = new QToolButton(row);
+            retryButton->setText(QStringLiteral("Повторить"));
+            rowLayout->addWidget(retryButton, 0, Qt::AlignVCenter);
+            connect(retryButton, &QToolButton::clicked, this,
+                    [this, localId = task.localId]() { retryUploadTask(localId); });
+        }
+        auto *removeButton = new QToolButton(row);
+        removeButton->setText(task.failed ? QStringLiteral("Убрать")
+                                          : QStringLiteral("×"));
+        removeButton->setToolTip(
+            task.ready ? QStringLiteral("Убрать файл из сообщения")
+                       : QStringLiteral("Отменить загрузку и удалить временное состояние"));
+        rowLayout->addWidget(removeButton, 0, Qt::AlignVCenter);
+        connect(removeButton, &QToolButton::clicked, this,
+                [this, localId = task.localId]() { cancelUploadTask(localId); });
+
+        m_attachmentLayout->addWidget(row);
+    }
+
+    m_attachmentBar->setVisible(visible > 0);
 }
 
 void ChatPage::scheduleMarkRead(const QString &chatId, qint64 seq)
@@ -1695,6 +3659,18 @@ void ChatPage::handleChatsReceived(const QVector<Chat> &chats, bool hasMore,
     }
 
     m_cache->saveChats(m_chats);
+    bool hasSavedChat = false;
+    for (const Chat &chat : m_chats) {
+        if (chat.type == QStringLiteral("saved")) {
+            hasSavedChat = true;
+            break;
+        }
+    }
+    if (hasSavedChat) {
+        // Saved-чат мог появиться позже списка «Избранного»: переносим
+        // сохранённые копии из кэша в ленту.
+        mergeSavedItems(m_cache->loadSavedItems());
+    }
     updateChatList();
     updateChatHeader();
 }
@@ -1710,6 +3686,17 @@ void ChatPage::handleChatCreated(const Chat &chat)
     }
     updateChatList();
     selectChat(chat.id);
+
+    if (!m_pendingTaskAssigneeId.isEmpty()
+        && chat.type == QStringLiteral("direct")
+        && (directPeerId(chat).isEmpty()
+            || directPeerId(chat) == m_pendingTaskAssigneeId)) {
+        const QString assigneeId = m_pendingTaskAssigneeId;
+        const QString assigneeName = m_pendingTaskAssigneeName;
+        m_pendingTaskAssigneeId.clear();
+        m_pendingTaskAssigneeName.clear();
+        startTaskDialog(chat.id, QString(), assigneeId, assigneeName);
+    }
 }
 
 void ChatPage::handleMessagesReceived(const QString &chatId,
@@ -1985,7 +3972,73 @@ void ChatPage::handleRequestFailed(const QString &operation,
         || operation == QStringLiteral("login")
         || operation == QStringLiteral("me")
         || operation == QStringLiteral("logout")
-        || operation == QStringLiteral("sendMessage")) {
+        || operation == QStringLiteral("sendMessage")
+        || operation == QStringLiteral("startUpload")
+        || operation == QStringLiteral("uploadChunk")
+        || operation == QStringLiteral("completeUpload")
+        || operation == QStringLiteral("cancelUpload")
+        || operation == QStringLiteral("downloadFile")
+        || operation == QStringLiteral("thumbnail")
+        || operation == QStringLiteral("listTasks")
+        || operation == QStringLiteral("createTask")
+        || operation == QStringLiteral("updateTask")
+        || operation == QStringLiteral("changeTaskStatus")
+        || operation == QStringLiteral("cancelTask")
+        || operation == QStringLiteral("reopenTask")) {
+        return;
+    }
+
+    if (operation == QStringLiteral("getSupportInfo")) {
+        QString pendingId;
+        for (auto it = m_rdpIntents.cbegin(); it != m_rdpIntents.cend();
+             ++it) {
+            pendingId = it.key();
+            break;
+        }
+        const QString name = m_rdpIntents.value(pendingId).userName;
+        m_rdpIntents.remove(pendingId);
+        QMessageBox::warning(
+            this, QStringLiteral("RDP"),
+            QStringLiteral("Не удалось получить RDP-данные%1: %2")
+                .arg(name.isEmpty() ? QString()
+                                    : QStringLiteral(" для ") + name,
+                     message));
+        return;
+    }
+
+    if (operation == QStringLiteral("recordRdpAudit")) {
+        QString pendingId;
+        for (auto it = m_rdpIntents.cbegin(); it != m_rdpIntents.cend();
+             ++it) {
+            pendingId = it.key();
+            break;
+        }
+        m_rdpIntents.remove(pendingId);
+        if (code == QStringLiteral("RDP_DISABLED")) {
+            QMessageBox::information(
+                this, QStringLiteral("RDP не разрешён"),
+                QStringLiteral("Пользователь не дал согласие на RDP. "
+                               "Подключение не запускается."));
+        } else if (code == QStringLiteral("RDP_NOT_CONFIGURED")) {
+            QMessageBox::information(
+                this, QStringLiteral("RDP не настроен"),
+                QStringLiteral("Сервер не нашёл rdp_host для пользователя. "
+                               "Подключение не запускается."));
+        } else {
+            QMessageBox::warning(
+                this, QStringLiteral("RDP"),
+                QStringLiteral("Не удалось записать аудит RDP: ") + message
+                    + QStringLiteral("\n\nПодключение не запускается: "
+                                     "аудит обязателен."));
+        }
+        return;
+    }
+
+    if (operation == QStringLiteral("listSaved")) {
+        m_savedItemsRequested = false;
+        showStatus(QStringLiteral("Не удалось загрузить «Избранное»: ")
+                       + message,
+                   9000);
         return;
     }
 
@@ -2020,6 +4073,464 @@ void ChatPage::handleUnauthorized(const QString &)
     m_logoutRequested = true;
     m_ws->close();
     emit logoutRequested(QStringLiteral("Сессия истекла. Войдите снова."));
+}
+
+void ChatPage::handleUploadStarted(const QString &localId,
+                                   const UploadSession &session)
+{
+    if (!m_active) {
+        return;
+    }
+    UploadTask *task = findUpload(localId);
+    if (!task) {
+        // Пользователь отменил загрузку, пока сервер создавал сессию:
+        // освобождаем резерв, иначе он будет висеть до TTL.
+        if (!session.id.isEmpty()) {
+            m_api->cancelUpload(localId, session.id);
+        }
+        return;
+    }
+    task->uploadId = session.id;
+    if (session.chunkSize > 0) {
+        task->chunkSize = session.chunkSize;
+    }
+    task->receivedBytes = qBound<qint64>(0, session.receivedBytes, task->size);
+    task->sentBytes = task->receivedBytes;
+    task->inFlight = false;
+    updateAttachmentBar();
+    updateComposerState();
+    uploadNextChunk(localId);
+}
+
+void ChatPage::handleUploadChunkAccepted(const QString &localId,
+                                         const QString &uploadId,
+                                         qint64 receivedBytes)
+{
+    if (!m_active) {
+        return;
+    }
+    UploadTask *task = findUpload(localId);
+    if (!task) {
+        if (!uploadId.isEmpty()) {
+            m_api->cancelUpload(localId, uploadId);
+        }
+        return;
+    }
+    task->inFlight = false;
+    const qint64 previous = task->sentBytes;
+    task->receivedBytes = qBound<qint64>(0, receivedBytes, task->size);
+    if (task->receivedBytes <= previous && task->receivedBytes < task->size) {
+        task->failed = true;
+        task->slotReserved = false;
+        task->error = QStringLiteral(
+            "Сервер не подтвердил прогресс загрузки. Повторите загрузку.");
+        updateAttachmentBar();
+        startQueuedUploads();
+        return;
+    }
+    task->sentBytes = task->receivedBytes;
+    updateAttachmentBar();
+    uploadNextChunk(localId);
+}
+
+void ChatPage::handleUploadCompleted(const QString &localId,
+                                     const UploadSession &,
+                                     const Attachment &attachment)
+{
+    if (!m_active) {
+        return;
+    }
+    UploadTask *task = findUpload(localId);
+    if (!task) {
+        return;
+    }
+    task->inFlight = false;
+    task->ready = true;
+    task->failed = false;
+    task->slotReserved = false;
+    task->queued = false;
+    task->error.clear();
+    task->attachment = attachment;
+    task->sentBytes = task->size;
+    updateAttachmentBar();
+    updateComposerState();
+    startQueuedUploads();
+    showStatus(QStringLiteral("Файл загружен: «%1»")
+                   .arg(attachment.displayName()),
+               4000);
+}
+
+void ChatPage::handleUploadFailed(const QString &localId,
+                                  const QString &,
+                                  const QString &message,
+                                  const QString &code, bool)
+{
+    if (!m_active) {
+        return;
+    }
+    UploadTask *task = findUpload(localId);
+    if (!task) {
+        return;
+    }
+    task->inFlight = false;
+    task->failed = true;
+    task->slotReserved = false;
+    task->queued = false;
+    task->error = message;
+    if (code == QStringLiteral("QUOTA_EXCEEDED")
+        || code == QStringLiteral("DISK_FULL")
+        || code == QStringLiteral("CLEANUP_IN_PROGRESS")
+        || code == QStringLiteral("UPLOAD_EXPIRED")) {
+        task->uploadId.clear();
+        task->sentBytes = 0;
+        task->receivedBytes = 0;
+    }
+    updateAttachmentBar();
+    updateComposerState();
+    startQueuedUploads();
+    showStatus(QStringLiteral("Файл «%1» не загружен: %2")
+                   .arg(task->fileName, message),
+               10000);
+}
+
+void ChatPage::handleUploadCanceled(const QString &localId,
+                                    const QString &)
+{
+    if (!m_active) {
+        return;
+    }
+    UploadTask *task = findUpload(localId);
+    if (!task) {
+        return;
+    }
+    task->inFlight = false;
+    task->canceled = true;
+    task->slotReserved = false;
+    removeUploadTask(localId);
+    updateAttachmentBar();
+    updateComposerState();
+    startQueuedUploads();
+}
+
+void ChatPage::handleDownloadProgress(const QString &localId,
+                                      const QString &,
+                                      qint64 receivedBytes, qint64 totalBytes)
+{
+    if (!m_active) {
+        return;
+    }
+    if (totalBytes <= 0) {
+        showStatus(QStringLiteral("Скачивание: %1")
+                       .arg(formatByteSize(receivedBytes)),
+                   2000);
+        return;
+    }
+    const int percent = static_cast<int>(qBound<qint64>(
+        qint64(0), receivedBytes * 100 / totalBytes, qint64(100)));
+    if (m_downloadPercents.value(localId, -1) == percent) {
+        return;
+    }
+    m_downloadPercents.insert(localId, percent);
+    showStatus(QStringLiteral("Скачивание: %1% (%2 из %3)")
+                   .arg(percent)
+                   .arg(formatByteSize(receivedBytes),
+                        formatByteSize(totalBytes)),
+               2000);
+}
+
+void ChatPage::handleDownloadFinished(const QString &localId,
+                                      const QString &,
+                                      const QString &destinationPath)
+{
+    if (!m_active) {
+        return;
+    }
+    m_downloadPercents.remove(localId);
+    showStatus(QStringLiteral("Файл сохранён: %1").arg(destinationPath), 10000);
+}
+
+void ChatPage::handleDownloadFailed(const QString &localId,
+                                    const QString &,
+                                    const QString &message,
+                                    const QString &)
+{
+    if (!m_active) {
+        return;
+    }
+    m_downloadPercents.remove(localId);
+    showStatus(QStringLiteral("Не удалось скачать файл: ") + message, 10000);
+}
+
+void ChatPage::handleDownloadCanceled(const QString &localId,
+                                      const QString &)
+{
+    if (!m_active) {
+        return;
+    }
+    m_downloadPercents.remove(localId);
+    showStatus(QStringLiteral("Скачивание отменено."), 4000);
+}
+
+void ChatPage::handleThumbnailFetched(const QString &, const QString &attachmentId,
+                                      const QByteArray &data, const QString &mime)
+{
+    if (!m_active || attachmentId.isEmpty() || data.isEmpty()) {
+        return;
+    }
+    const QString normalizedMime = mime.toLower();
+    if (normalizedMime.contains(QStringLiteral("svg"))
+        || normalizedMime.contains(QStringLiteral("html"))) {
+        return;
+    }
+
+    QByteArray format = normalizedMime.mid(normalizedMime.indexOf('/') + 1)
+                            .toUtf8();
+    if (format == "jpg" || format == "pjpeg") {
+        format = "jpeg";
+    } else if (format == "x-icon") {
+        format = "ico";
+    }
+    if (format != "png" && format != "jpeg" && format != "webp"
+        && format != "gif" && format != "bmp" && format != "ico") {
+        return;
+    }
+    QImageReader reader;
+    reader.setFormat(format);
+    reader.setAutoTransform(true);
+    QBuffer buffer;
+    buffer.setData(data);
+    buffer.open(QIODevice::ReadOnly);
+    reader.setDevice(&buffer);
+    const QSize declaredSize = reader.size();
+    if (declaredSize.isValid()
+        && qint64(declaredSize.width()) * declaredSize.height()
+            > 4096LL * 4096LL) {
+        return;
+    }
+    const QImage image = reader.read();
+    if (image.isNull()) {
+        return;
+    }
+    if (qint64(image.width()) * image.height() > 4096LL * 4096LL) {
+        return;
+    }
+    m_thumbnails.insert(attachmentId, QPixmap::fromImage(image));
+    if (!m_currentChatId.isEmpty()) {
+        renderMessages(false, true);
+    }
+}
+
+void ChatPage::handleThumbnailFailed(const QString &, const QString &attachmentId,
+                                     const QString &)
+{
+    if (!m_active) {
+        return;
+    }
+    // Иконка остаётся; повторно превью не запрашиваем.
+    m_thumbnailRequests.insert(attachmentId);
+}
+
+void ChatPage::handleSavedItemsReceived(const QVector<SavedItem> &items,
+                                        bool hasMore,
+                                        const QString &nextCursor,
+                                        const QString &retentionNotice)
+{
+    if (!m_active) {
+        return;
+    }
+    m_savedItemsRequested = true;
+    if (!retentionNotice.trimmed().isEmpty()) {
+        m_retentionNotice = retentionNotice.trimmed();
+    }
+    mergeSavedItems(items);
+    updateSavedNotice();
+
+    if (hasMore && !nextCursor.isEmpty()) {
+        m_api->listSaved(100, nextCursor);
+    }
+
+    const Chat *savedChat = nullptr;
+    for (const Chat &chat : m_chats) {
+        if (chat.type == QStringLiteral("saved")) {
+            savedChat = &chat;
+            break;
+        }
+    }
+    if (savedChat && m_currentChatId == savedChat->id) {
+        renderMessages(false, true);
+    }
+}
+
+void ChatPage::handleMessageSaved(const QString &,
+                                  const QVector<SavedItem> &items)
+{
+    if (!m_active) {
+        return;
+    }
+    mergeSavedItems(items);
+    const Chat *savedChat = nullptr;
+    for (const Chat &chat : m_chats) {
+        if (chat.type == QStringLiteral("saved")) {
+            savedChat = &chat;
+            break;
+        }
+    }
+    if (savedChat) {
+        if (!items.isEmpty()) {
+            m_savedItemsRequested = true;
+        }
+        if (m_currentChatId == savedChat->id) {
+            renderMessages(false, true);
+        }
+    }
+    showStatus(items.isEmpty()
+                   ? QStringLiteral("Сохранено в «Избранное».")
+                   : QStringLiteral("Сохранено в «Избранное»: %1.")
+                         .arg(items.size()),
+               5000);
+}
+
+void ChatPage::handleFileSaved(const QString &, const SavedItem &item)
+{
+    if (!m_active) {
+        return;
+    }
+    mergeSavedItems(QVector<SavedItem>{item});
+    showStatus(QStringLiteral("Файл сохранён в «Избранное»."), 5000);
+}
+
+void ChatPage::handleSavedRemoved(const QString &savedId)
+{
+    if (!m_active || savedId.isEmpty()) {
+        return;
+    }
+
+    QSet<QString> removedMessageIds;
+    for (auto it = m_savedIdByMessage.cbegin();
+         it != m_savedIdByMessage.cend();) {
+        if (it.value() == savedId) {
+            removedMessageIds.insert(it.key());
+            it = m_savedIdByMessage.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = m_savedIdByAttachment.cbegin();
+         it != m_savedIdByAttachment.cend();) {
+        if (it.value() == savedId) {
+            it = m_savedIdByAttachment.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    m_cache->removeSavedItem(savedId);
+
+    // Убираем только копию в saved-чате: исходное сообщение в обычном чате
+    // не затрагивается.
+    for (const Chat &chat : m_chats) {
+        if (chat.type != QStringLiteral("saved")) {
+            continue;
+        }
+        QVector<Message> &messages = m_messages[chat.id];
+        for (int index = messages.size() - 1; index >= 0; --index) {
+            const Message &message = messages.at(index);
+            if (removedMessageIds.contains(message.id) && !message.id.isEmpty()) {
+                m_cache->removeMessage(message.id);
+                messages.removeAt(index);
+            }
+        }
+    }
+
+    if (!m_currentChatId.isEmpty()) {
+        renderMessages(false, true);
+    }
+    updateChatList();
+    showStatus(QStringLiteral("Удалено из «Избранного»."), 4000);
+}
+
+void ChatPage::ensureSavedItemsRequested()
+{
+    if (m_savedItemsRequested || !m_active) {
+        return;
+    }
+    m_savedItemsRequested = true;
+    m_api->listSaved(100);
+}
+
+void ChatPage::mergeSavedItems(const QVector<SavedItem> &items)
+{
+    QString savedChatId;
+    for (const Chat &chat : m_chats) {
+        if (chat.type == QStringLiteral("saved")) {
+            savedChatId = chat.id;
+            break;
+        }
+    }
+
+    QVector<SavedItem> persisted;
+    for (const SavedItem &item : items) {
+        if (!item.isValid()) {
+            continue;
+        }
+        persisted.append(item);
+        if (!item.messageId.isEmpty()) {
+            m_savedIdByMessage.insert(item.messageId, item.id);
+        }
+        if (!item.attachmentId.isEmpty()) {
+            m_savedIdByAttachment.insert(item.attachmentId, item.id);
+        }
+
+        if (savedChatId.isEmpty()) {
+            continue;
+        }
+
+        if (item.hasMessage && !item.message.id.isEmpty()) {
+            // Отдельная копия для saved-чата: id исходного сообщения
+            // остаётся в своём чате и не перезаписывается в кэше.
+            Message message = item.message;
+            const QString originalId = message.id;
+            message.id = QStringLiteral("saved:%1").arg(item.id);
+            message.seq = 0;
+            message.chatId = savedChatId;
+            message.clientMsgId.clear();
+            message.attachments = item.message.attachments;
+            if (item.hasAttachment && item.attachment.isValid()) {
+                bool present = false;
+                for (const Attachment &attachment : message.attachments) {
+                    if (attachment.id == item.attachment.id) {
+                        present = true;
+                        break;
+                    }
+                }
+                if (!present) {
+                    message.attachments.append(item.attachment);
+                }
+            }
+            message.attachmentCount = message.attachments.size();
+            upsertMessage(message);
+            m_cache->saveMessage(message);
+            m_savedIdByMessage.insert(message.id, item.id);
+            m_savedIdByMessage.insert(originalId, item.id);
+            if (!item.messageId.isEmpty()) {
+                m_savedIdByMessage.insert(item.messageId, item.id);
+            }
+        } else if (item.hasAttachment && item.attachment.isValid()) {
+            Message message;
+            message.id = QStringLiteral("saved-item:%1").arg(item.id);
+            message.chatId = savedChatId;
+            message.senderId = m_currentUserId;
+            message.type = QStringLiteral("file");
+            message.createdAtMs = item.createdAtMs;
+            message.attachments = {item.attachment};
+            message.attachmentCount = 1;
+            upsertMessage(message);
+            m_cache->saveMessage(message);
+            m_savedIdByMessage.insert(message.id, item.id);
+        }
+    }
+    if (!persisted.isEmpty()) {
+        m_cache->saveSavedItems(persisted);
+    }
 }
 
 void ChatPage::handleWsStateChanged(WsClient::State state)
@@ -2148,6 +4659,9 @@ void ChatPage::applyEvent(const EventEnvelope &event, bool fromSync)
         applyMessageUpdated(event.data);
     } else if (event.type == QStringLiteral("message.deleted")) {
         applyMessageDeleted(event.data);
+    } else if (event.type == QStringLiteral("file.deleted")
+               || event.type == QStringLiteral("attachment.deleted")) {
+        applyAttachmentDeleted(event.data);
     } else if (event.type == QStringLiteral("chat.created")) {
         applyChatCreated(event.data);
     } else if (event.type == QStringLiteral("chat.updated")) {
@@ -2162,6 +4676,14 @@ void ChatPage::applyEvent(const EventEnvelope &event, bool fromSync)
         applyChatPinned(event.data, false);
     } else if (event.type == QStringLiteral("read.updated")) {
         applyReadUpdated(event.data);
+    } else if (event.type == QStringLiteral("task.created")) {
+        applyTaskCreated(event.data, event.seq);
+    } else if (event.type == QStringLiteral("task.updated")) {
+        applyTaskUpdated(event.data);
+    } else if (event.type == QStringLiteral("task.status_changed")) {
+        applyTaskStatusChanged(event.data, event.seq);
+    } else if (event.type == QStringLiteral("task.cancelled")) {
+        applyTaskCancelled(event.data, event.seq);
     }
 
     if (event.seq > 0 && (fromSync || !gap)) {
@@ -2295,6 +4817,333 @@ void ChatPage::applyMessageDeleted(const QJsonObject &data)
         renderMessages(false);
     }
     updateChatList();
+}
+
+void ChatPage::applyAttachmentDeleted(const QJsonObject &data)
+{
+    const QString attachmentId =
+        data.value(QStringLiteral("attachment_id")).toString();
+    if (attachmentId.isEmpty()) {
+        return;
+    }
+    const qint64 deletedAt = parseIsoTimestamp(
+        data.value(QStringLiteral("deleted_at")).toString());
+    const QString reason =
+        data.value(QStringLiteral("reason")).toString();
+    const qint64 stamp = deletedAt > 0 ? deletedAt
+                                       : QDateTime::currentMSecsSinceEpoch();
+
+    bool changedCurrent = false;
+    for (auto chatIt = m_messages.begin(); chatIt != m_messages.end();
+         ++chatIt) {
+        for (Message &message : chatIt.value()) {
+            bool changed = false;
+            for (Attachment &attachment : message.attachments) {
+                if (attachment.id == attachmentId) {
+                    attachment.deletedAtMs = stamp;
+                    if (!reason.isEmpty()) {
+                        attachment.deletedReason = reason;
+                    }
+                    changed = true;
+                }
+            }
+            if (changed) {
+                m_cache->saveMessage(message);
+                if (chatIt.key() == m_currentChatId) {
+                    changedCurrent = true;
+                }
+            }
+        }
+    }
+
+    if (changedCurrent) {
+        renderMessages(false, true);
+    }
+    updateChatList();
+    showStatus(QStringLiteral(
+                   "Файл удалён автоочисткой или администратором."),
+               7000);
+}
+
+void ChatPage::applyTaskCreated(const QJsonObject &data, qint64 seq)
+{
+    Task task = Task::fromJson(data.value(QStringLiteral("task")).toObject());
+    Message message =
+        Message::fromJson(data.value(QStringLiteral("message")).toObject());
+    if (!task.isValid() && message.hasTask) {
+        task = message.task;
+    }
+    if (!task.isValid()) {
+        return;
+    }
+    mergeTask(task);
+    emit taskChanged(task);
+
+    if (message.isValid()) {
+        message.task = task;
+        message.hasTask = true;
+        message.taskId = task.id;
+        if (message.type.isEmpty()) {
+            message.type = QStringLiteral("task");
+        }
+        if (message.chatId.isEmpty()) {
+            message.chatId = task.chatId;
+        }
+        Chat *chat = findChat(message.chatId);
+        if (!chat) {
+            Chat placeholder;
+            placeholder.id = message.chatId;
+            m_chats.append(placeholder);
+            chat = findChat(message.chatId);
+            requestChats();
+        }
+        upsertMessage(message);
+        m_cache->saveMessage(message);
+        if (chat) {
+            if (!chat->hasLastMessage
+                || message.seq >= chat->lastMessage.seq) {
+                chat->lastMessage = message;
+                chat->hasLastMessage = true;
+                chat->lastMessageAtMs = message.createdAtMs;
+            }
+            const bool own = !message.senderId.isEmpty()
+                && message.senderId == m_currentUserId;
+            if (!own) {
+                if (isChatVisible(message.chatId)) {
+                    const qint64 lastSeq = latestSeq(message.chatId);
+                    if (lastSeq > 0) {
+                        markReadLocally(message.chatId, lastSeq);
+                        scheduleMarkRead(message.chatId, lastSeq);
+                    }
+                } else {
+                    ++chat->unreadCount;
+                }
+            }
+            m_cache->saveChat(*chat);
+        }
+        if (message.chatId == m_currentChatId) {
+            renderMessages(true);
+        }
+    }
+    updateTaskCardMessages(task);
+    updateChatList();
+    scheduleTaskBadgeRefresh();
+
+    const QString key = QStringLiteral("task.created:%1:%2")
+                            .arg(task.id)
+                            .arg(seq > 0 ? QString::number(seq)
+                                         : QString::number(task.createdAtMs));
+    if (task.assigneeId == m_currentUserId
+        && task.creatorId != m_currentUserId) {
+        QString text = task.title;
+        text += QStringLiteral("\n") + TaskRules::dueSummary(task)
+            + QStringLiteral(" · от ") + userDisplayName(task.creatorId);
+        notifyTask(key, QStringLiteral("Вам выдано задание"), text,
+                   task.priority == QStringLiteral("urgent"));
+    } else if (task.creatorId == m_currentUserId) {
+        notifyTask(key, QStringLiteral("Задание выдано"),
+                   task.title + QStringLiteral("\nИсполнитель: ")
+                       + userDisplayName(task.assigneeId),
+                   false);
+    }
+}
+
+void ChatPage::applyTaskUpdated(const QJsonObject &data)
+{
+    const Task task =
+        Task::fromJson(data.value(QStringLiteral("task")).toObject());
+    if (!task.isValid()) {
+        return;
+    }
+    mergeTask(task);
+    updateTaskCardMessages(task);
+    scheduleTaskBadgeRefresh();
+    emit taskChanged(task);
+}
+
+void ChatPage::applyTaskStatusChanged(const QJsonObject &data, qint64 seq)
+{
+    const QString taskId = data.value(QStringLiteral("task_id")).toString();
+    const QString chatId = data.value(QStringLiteral("chat_id")).toString();
+    const QString status = data.value(QStringLiteral("status")).toString();
+    const QString previous =
+        data.value(QStringLiteral("previous_status")).toString();
+    const QString actorId =
+        data.value(QStringLiteral("actor_id")).toString();
+    const qint64 at = parseIsoTimestamp(
+        data.value(QStringLiteral("at")).toString());
+    if (taskId.isEmpty() || status.isEmpty()) {
+        return;
+    }
+
+    Task task = m_tasks.value(taskId);
+    if (task.isValid()) {
+        task.status = status;
+        task.updatedAtMs = at > 0 ? at : QDateTime::currentMSecsSinceEpoch();
+        if (status == QStringLiteral("done") && task.completedAtMs == 0) {
+            task.completedAtMs = task.updatedAtMs;
+        }
+        if (status != QStringLiteral("done")) {
+            task.completedAtMs = 0;
+        }
+        mergeTask(task);
+        emit taskChanged(task);
+    }
+
+    bool changedCurrent = false;
+    QVector<Message> &messages = m_messages[chatId];
+    for (Message &message : messages) {
+        if (message.type != QStringLiteral("task")
+            || (message.taskId != taskId
+                && !(message.hasTask && message.task.id == taskId))) {
+            continue;
+        }
+        if (!message.hasTask) {
+            message.task = task;
+            if (message.task.id.isEmpty()) {
+                message.task.id = taskId;
+            }
+            if (message.task.chatId.isEmpty()) {
+                message.task.chatId = chatId;
+            }
+            message.hasTask = true;
+            message.taskId = taskId;
+        }
+        message.task.status = status;
+        message.task.updatedAtMs = at > 0 ? at
+                                          : QDateTime::currentMSecsSinceEpoch();
+        if (status == QStringLiteral("done")) {
+            message.task.completedAtMs = message.task.updatedAtMs;
+        } else if (status != QStringLiteral("done")) {
+            message.task.completedAtMs = 0;
+        }
+        m_cache->saveMessage(message);
+        if (chatId == m_currentChatId) {
+            changedCurrent = true;
+        }
+    }
+    Chat *chat = findChat(chatId);
+    if (chat && chat->hasLastMessage
+        && (chat->lastMessage.taskId == taskId
+            || (chat->lastMessage.hasTask
+                && chat->lastMessage.task.id == taskId))) {
+        chat->lastMessage.task.status = status;
+        m_cache->saveChat(*chat);
+    }
+    if (changedCurrent) {
+        renderMessages(false);
+    }
+    updateChatList();
+    scheduleTaskBadgeRefresh();
+
+    if (!m_currentUserId.isEmpty() && actorId == m_currentUserId) {
+        return;
+    }
+    if (task.isValid()
+        && (task.assigneeId == m_currentUserId
+            || task.creatorId == m_currentUserId)) {
+        QString title = QStringLiteral("Статус задания изменён");
+        if (status == QStringLiteral("done")) {
+            title = QStringLiteral("Задание выполнено");
+        }
+        QString text = task.title;
+        if (text.isEmpty()) {
+            text = QStringLiteral("Задание");
+        }
+        text += QStringLiteral(": ") + TaskRules::statusLabel(status);
+        if (!previous.isEmpty() && previous != status) {
+            text += QStringLiteral(" (было: ")
+                + TaskRules::statusLabel(previous) + QLatin1Char(')');
+        }
+        notifyTask(QStringLiteral("task.status_changed:%1:%2:%3")
+                       .arg(taskId, status)
+                       .arg(seq > 0 ? QString::number(seq)
+                                    : QString::number(at)),
+                   title, text, false);
+    }
+}
+
+void ChatPage::applyTaskCancelled(const QJsonObject &data, qint64 seq)
+{
+    const QString taskId = data.value(QStringLiteral("task_id")).toString();
+    const QString chatId = data.value(QStringLiteral("chat_id")).toString();
+    const QString actorId =
+        data.value(QStringLiteral("actor_id")).toString();
+    const QString reason = data.value(QStringLiteral("reason")).toString();
+    const qint64 at = parseIsoTimestamp(
+        data.value(QStringLiteral("at")).toString());
+    if (taskId.isEmpty()) {
+        return;
+    }
+    const qint64 stamp = at > 0 ? at : QDateTime::currentMSecsSinceEpoch();
+
+    Task task = m_tasks.value(taskId);
+    if (task.isValid()) {
+        task.status = QStringLiteral("cancelled");
+        task.cancelledAtMs = stamp;
+        task.updatedAtMs = stamp;
+        mergeTask(task);
+        emit taskChanged(task);
+    }
+
+    bool changedCurrent = false;
+    QVector<Message> &messages = m_messages[chatId];
+    for (Message &message : messages) {
+        if (message.type != QStringLiteral("task")
+            || (message.taskId != taskId
+                && !(message.hasTask && message.task.id == taskId))) {
+            continue;
+        }
+        if (!message.hasTask) {
+            message.task = task;
+            if (message.task.id.isEmpty()) {
+                message.task.id = taskId;
+            }
+            if (message.task.chatId.isEmpty()) {
+                message.task.chatId = chatId;
+            }
+            message.hasTask = true;
+            message.taskId = taskId;
+        }
+        message.task.status = QStringLiteral("cancelled");
+        message.task.cancelledAtMs = stamp;
+        message.task.updatedAtMs = stamp;
+        m_cache->saveMessage(message);
+        if (chatId == m_currentChatId) {
+            changedCurrent = true;
+        }
+    }
+    Chat *chat = findChat(chatId);
+    if (chat && chat->hasLastMessage
+        && (chat->lastMessage.taskId == taskId
+            || (chat->lastMessage.hasTask
+                && chat->lastMessage.task.id == taskId))) {
+        chat->lastMessage.task.status = QStringLiteral("cancelled");
+        m_cache->saveChat(*chat);
+    }
+    if (changedCurrent) {
+        renderMessages(false);
+    }
+    updateChatList();
+    scheduleTaskBadgeRefresh();
+
+    if (!m_currentUserId.isEmpty() && actorId == m_currentUserId) {
+        return;
+    }
+    if (task.isValid()
+        && (task.assigneeId == m_currentUserId
+            || task.creatorId == m_currentUserId)) {
+        QString text = task.title.isEmpty() ? QStringLiteral("Задание")
+                                            : task.title;
+        if (!reason.isEmpty()) {
+            text += QStringLiteral("\nПричина: ") + reason;
+        }
+        notifyTask(QStringLiteral("task.cancelled:%1:%2")
+                       .arg(taskId)
+                       .arg(seq > 0 ? QString::number(seq)
+                                    : QString::number(stamp)),
+                   QStringLiteral("Задание отменено"), text, false);
+    }
 }
 
 void ChatPage::applyChatCreated(const QJsonObject &data)
@@ -2528,7 +5377,7 @@ QString ChatPage::chatTitle(const Chat &chat) const
 QString ChatPage::chatSubtitle(const Chat &chat) const
 {
     if (chat.type == QStringLiteral("saved")) {
-        return QStringLiteral("Личное хранилище для пересылки");
+        return QStringLiteral("Пересылка, не архив");
     }
     if (chat.type == QStringLiteral("direct")) {
         return QStringLiteral("Личный чат");
@@ -2540,8 +5389,16 @@ QString ChatPage::chatPreview(const Chat &chat) const
 {
     if (const PendingMessage *pending = lastPendingForChat(chat.id)) {
         if (pending->createdAtMs >= chat.lastMessageAtMs) {
-            QString text = QStringLiteral("Вы: ")
-                + pending->text.simplified();
+            QString preview = pending->text.simplified();
+            if (preview.isEmpty() && !pending->attachments.isEmpty()) {
+                preview = QStringLiteral("[файл] ")
+                    + pending->attachments.first().displayName();
+                if (pending->attachments.size() > 1) {
+                    preview += QStringLiteral(" +%1")
+                                   .arg(pending->attachments.size() - 1);
+                }
+            }
+            QString text = QStringLiteral("Вы: ") + preview;
             if (pending->permanentFailure) {
                 text += QStringLiteral(" · не отправлено");
             } else {
@@ -2631,8 +5488,30 @@ QString ChatPage::messagePreviewText(const Message &message, int maxLength) cons
     if (message.isDeleted()) {
         return QStringLiteral("Сообщение удалено");
     }
+    if (message.type == QStringLiteral("task")) {
+        const Task task = taskForMessage(message);
+        if (task.isValid()) {
+            QString preview = QStringLiteral("Задание: ") + task.title;
+            preview += QStringLiteral(" · ")
+                + TaskRules::statusLabel(task.status);
+            if (maxLength > 0 && preview.size() > maxLength) {
+                preview = preview.left(maxLength - 1) + QStringLiteral("…");
+            }
+            return preview;
+        }
+        return QStringLiteral("Задание");
+    }
     QString text = message.text.simplified();
-    if (message.attachmentCount > 0) {
+    if (!message.attachments.isEmpty()) {
+        if (!text.isEmpty()) {
+            text += QLatin1Char(' ');
+        }
+        const Attachment &first = message.attachments.first();
+        text += QStringLiteral("[файл] ") + first.displayName();
+        if (message.attachments.size() > 1) {
+            text += QStringLiteral(" +%1").arg(message.attachments.size() - 1);
+        }
+    } else if (message.attachmentCount > 0) {
         if (!text.isEmpty()) {
             text += QLatin1Char(' ');
         }

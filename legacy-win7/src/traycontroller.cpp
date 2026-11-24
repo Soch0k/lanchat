@@ -102,13 +102,17 @@ void TrayController::setUnreadCount(int count)
     updateToolTip();
 }
 
-void TrayController::notify(const QString &title, const QString &message)
+void TrayController::notify(const QString &title, const QString &message,
+                            bool critical)
 {
     if (m_doNotDisturb)
         return;
     if (!m_tray->isVisible() || !QSystemTrayIcon::supportsMessages())
         return;
-    m_tray->showMessage(title, message, QSystemTrayIcon::Information, 5000);
+    m_tray->showMessage(title, message,
+                        critical ? QSystemTrayIcon::Critical
+                                 : QSystemTrayIcon::Information,
+                        5000);
 }
 
 void TrayController::createMenu()

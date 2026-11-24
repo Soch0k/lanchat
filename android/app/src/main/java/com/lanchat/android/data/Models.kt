@@ -1,6 +1,6 @@
 package com.lanchat.android.data
 
-/** Адрес сервера и отпечаток CA, полученные из QR или введённые вручную. */
+/** Адрес сервера и SHA-256 fingerprint сертификата (leaf), полученные из QR или введённые вручную. */
 data class ServerConfig(
     val host: String,
     val port: Int,

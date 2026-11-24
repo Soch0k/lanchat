@@ -1,0 +1,4 @@
+Makefile
+.qmake.stash
+target_wrapper.sh
+/build/
