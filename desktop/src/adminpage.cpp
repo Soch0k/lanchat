@@ -835,15 +835,15 @@ AdminPage::AdminPage(ApiClient *api, QWidget *parent)
                 setBusy(false);
                 m_storageError->hide();
                 QString text = QStringLiteral(
-                    "Очистка: %1 · освобождено %2 · удалено файлов: %3 · "
-                    "вложений: %4 · пропущено защищённых: %5")
+                    "Очистка: %1 | освобождено %2 | удалено файлов: %3 | "
+                    "вложений: %4 | пропущено защищённых: %5")
                     .arg(AdminRules::cleanupStatusLabel(run.status),
                          formatByteSize(run.freedBytes),
                          QString::number(run.deletedBlobs),
                          QString::number(run.deletedAttachments),
                          formatByteSize(run.skippedProtectedBytes));
                 if (!run.error.isEmpty()) {
-                    text += QStringLiteral(" · ошибка: ") + run.error;
+                    text += QStringLiteral(" | ошибка: ") + run.error;
                 }
                 m_storageRun->setText(text);
                 m_storageRun->setWordWrap(true);
@@ -1696,7 +1696,7 @@ void AdminPage::populateUsers()
             const AdminUser &user = visible.at(row);
             const QString contacts = QStringList{
                 user.email, user.phone}
-                .join(QStringLiteral(" · "));
+                .join(QStringLiteral(" | "));
             const QString lastSeen = user.lastSeenAtMs > 0
                 ? AdminRules::formatDateTime(user.lastSeenAtMs)
                 : QStringLiteral("—");
@@ -1778,11 +1778,11 @@ void AdminPage::updateUserActions()
         return;
     }
 
-    QString details = QStringLiteral("%1 · %2 · %3")
+    QString details = QStringLiteral("%1 | %2 | %3")
         .arg(user.displayName(), user.username,
              AdminRules::statusLabel(user.status));
     if (!user.position.isEmpty()) {
-        details += QStringLiteral(" · ") + user.position;
+        details += QStringLiteral(" | ") + user.position;
     }
     m_userSelection->setText(details);
 
@@ -2047,7 +2047,7 @@ void AdminPage::updateStorageEditors()
             formatByteSize(m_storage.cleanupBytes));
         m_storageQuotaLabel->setText(
             QStringLiteral(
-                "Q = %1 · E = %2 · Q + E сегодня = %3 · C = %4")
+                "Q = %1 | E = %2 | Q + E сегодня = %3 | C = %4")
                 .arg(formatByteSize(m_storage.quotaBytes),
                      formatByteSize(m_storage.dailyExtraQuotaBytes),
                      formatByteSize(m_storage.quotaEffectiveToday),
@@ -2099,8 +2099,8 @@ void AdminPage::updateStorageSummary()
     if (m_storageLoaded) {
         m_storageUsageLabel->setText(
             QStringLiteral(
-                "Занято: %1 · резерв: %2 · эффективно: %3 · защищено: %4 "
-                "· «Избранное»: %5 (может быть очищено)")
+                "Занято: %1 | резерв: %2 | эффективно: %3 | защищено: %4 "
+                "| «Избранное»: %5 (может быть очищено)")
                 .arg(formatByteSize(m_usage.usedBytes),
                      formatByteSize(m_usage.reservedBytes),
                      formatByteSize(m_usage.effectiveUsedBytes),
@@ -2108,19 +2108,19 @@ void AdminPage::updateStorageSummary()
                      formatByteSize(m_usage.savedBytes)));
         m_storageDiskLabel->setText(
             QStringLiteral(
-                "Диск: %1 свободно из %2 · резерв: %3 · занято томом: %4%")
+                "Диск: %1 свободно из %2 | резерв: %3 | занято томом: %4%")
                 .arg(formatByteSize(m_usage.diskFreeBytes),
                      formatByteSize(m_usage.diskTotalBytes),
                      formatByteSize(m_usage.diskReserveBytes))
                 .arg(qRound(m_usage.volumeUsedRatio * 100.0)));
         m_storageCleanupLabel->setText(
             QStringLiteral(
-                "Последняя очистка: %1 · следующая: %2 · C: %3%4")
+                "Последняя очистка: %1 | следующая: %2 | C: %3%4")
                 .arg(AdminRules::formatDateTime(m_usage.lastCleanupAtMs),
                      AdminRules::formatDateTime(m_usage.nextCleanupAtMs),
                      formatByteSize(m_usage.cleanupBytes),
                      m_usage.cleanupRunning
-                         ? QStringLiteral(" · очистка выполняется…")
+                         ? QStringLiteral(" | очистка выполняется…")
                          : QString()));
     } else {
         m_storageUsageLabel->setText(

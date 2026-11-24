@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,6 +48,10 @@ type App struct {
 	storage *storage.Service
 	hub     *wsHub
 	tls     *TLSInfo
+	// updateDir contains manifest.json and client update files. Access is
+	// restricted to explicit platform names; the manifest is never served
+	// directly.
+	updateDir string
 
 	now func() time.Time
 
@@ -61,6 +67,7 @@ type App struct {
 	auditRetention       time.Duration
 	auditCleanupInterval time.Duration
 	auditStarted         atomic.Bool
+	historyStarted       atomic.Bool
 	bgWG                 sync.WaitGroup
 
 	startedAt time.Time
@@ -100,6 +107,18 @@ func New(opts Options) (*App, error) {
 		return nil, fmt.Errorf("api: storage: %w", err)
 	}
 
+	updateDir := opts.Config.UpdateDir
+	if updateDir == "" {
+		updateDir = filepath.Join(opts.Config.DataDir, "updates")
+	}
+	updateDir, err = filepath.Abs(updateDir)
+	if err != nil {
+		return nil, fmt.Errorf("api: resolve update dir: %w", err)
+	}
+	if err := os.MkdirAll(updateDir, 0o700); err != nil {
+		return nil, fmt.Errorf("api: create update dir: %w", err)
+	}
+
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -117,6 +136,7 @@ func New(opts Options) (*App, error) {
 		storage:              storageService,
 		hub:                  newWSHub(),
 		tls:                  opts.TLS,
+		updateDir:            updateDir,
 		now:                  nowFn,
 		loginLimiter:         newLoginLimiter(opts.Config.LoginRateLimit, opts.Config.LoginLockout, nowFn),
 		messageLimiter:       newTokenBucketLimiter(opts.Config.MessageRateLimit, nowFn),
@@ -148,6 +168,7 @@ func (a *App) Storage() *storage.Service {
 // job. They stop when ctx is cancelled (server graceful shutdown).
 func (a *App) StartBackground(ctx context.Context) {
 	a.storage.StartBackground(ctx)
+	a.startHistoryPrune(ctx)
 	if a.auditRetention <= 0 || !a.auditStarted.CompareAndSwap(false, true) {
 		return
 	}
@@ -229,6 +250,9 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/refresh", a.handleRefresh)
 	mux.HandleFunc("POST /api/v1/auth/logout", a.handleLogout)
 	mux.HandleFunc("POST /api/v1/auth/pairing/redeem", a.handlePairingRedeem)
+	mux.HandleFunc("GET /api/v1/client/update", a.handleClientUpdate)
+	mux.HandleFunc("GET /api/v1/client/update/file/{platform}", a.handleClientUpdateFile)
+	mux.HandleFunc("HEAD /api/v1/client/update/file/{platform}", a.handleClientUpdateFile)
 
 	// Authenticated user endpoints.
 	mux.Handle("GET /api/v1/me", a.requireAuth(http.HandlerFunc(a.handleMe)))

@@ -72,13 +72,13 @@ C:\Qt\6.8.0\msvc2022_64\bin\windeployqt.exe ^
 ```bat
 cd /d <repo>\desktop
 "C:\Program Files (x86)\NSIS\makensis.exe" ^
-  /DVERSION=0.2.0 ^
-  /DVERSION_QUAD=0.2.0.0 ^
+  /DVERSION=0.3.0 ^
+  /DVERSION_QUAD=0.3.0.0 ^
   /DPAYLOAD_DIR=dist ^
   packaging\windows\lanchat.nsi
 ```
 
-Результат по умолчанию: `desktop\LanChat-Setup-Win10+-0.2.0.exe`
+Результат по умолчанию: `desktop\LanChat-Setup-Win10+-0.3.0.exe`
 (переопределяется `/DOUTFILE=...`). `PAYLOAD_DIR` можно задать абсолютным
 путём; в скрипте нет путей вида `C:\Users\...`.
 
@@ -116,9 +116,9 @@ LanChat вручную перед обновлением/удалением.
 
 ```bat
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
-  /f cert.pfx /p <password> LanChat-Setup-Win10+-0.2.0.exe
-signtool verify /pa /all /v LanChat-Setup-Win10+-0.2.0.exe
-certutil -hashfile LanChat-Setup-Win10+-0.2.0.exe SHA256
+  /f cert.pfx /p <password> LanChat-Setup-Win10+-0.3.0.exe
+signtool verify /pa /all /v LanChat-Setup-Win10+-0.3.0.exe
+certutil -hashfile LanChat-Setup-Win10+-0.3.0.exe SHA256
 ```
 
 - Подписывать и установщик, и `lanchat.exe` (и по возможности uninstaller).
@@ -159,9 +159,9 @@ sudo apt install build-essential qt6-base-dev qt6-base-dev-tools \
 
 ```bash
 cd desktop
-./packaging/linux/build-appimage.sh --version 0.2.0
-# результат: desktop/dist/LanChat-0.2.0-x86_64.AppImage
-#            desktop/dist/LanChat-0.2.0-x86_64.AppImage.sha256
+./packaging/linux/build-appimage.sh --version 0.3.0
+# результат: desktop/dist/LanChat-0.3.0-x86_64.AppImage
+#            desktop/dist/LanChat-0.3.0-x86_64.AppImage.sha256
 ```
 
 Полезные варианты:
@@ -218,9 +218,9 @@ LanChat.AppDir/
 
 ```bash
 cd desktop/dist
-sha256sum -c LanChat-0.2.0-x86_64.AppImage.sha256
-chmod +x LanChat-0.2.0-x86_64.AppImage
-./LanChat-0.2.0-x86_64.AppImage
+sha256sum -c LanChat-0.3.0-x86_64.AppImage.sha256
+chmod +x LanChat-0.3.0-x86_64.AppImage
+./LanChat-0.3.0-x86_64.AppImage
 # вход, чат, файл, задания, трей, автозапуск, закрытие/выход
 ```
 

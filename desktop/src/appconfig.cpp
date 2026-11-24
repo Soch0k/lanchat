@@ -27,7 +27,67 @@ AppConfig::AppConfig()
 
 QString AppConfig::defaultServerUrl()
 {
-    return QStringLiteral("http://127.0.0.1:8080");
+    return QStringLiteral("https://192.168.10.6:8443");
+}
+
+QString AppConfig::bundledCaResource()
+{
+    return QStringLiteral(":/lanchat-ca.crt");
+}
+
+QString AppConfig::ensureBundledCa()
+{
+    const QString configured = tlsCaFile().trimmed();
+    if (!configured.isEmpty()) {
+        return configured;
+    }
+
+    // Первый запуск: CA из ресурса копируется в пользовательский каталог,
+    // чтобы его можно было заменить/проверить без пересборки приложения.
+    QString base = QStandardPaths::writableLocation(
+        QStandardPaths::AppConfigLocation);
+    if (base.isEmpty()) {
+        base = QDir::homePath() + QStringLiteral("/.config");
+    }
+    const QString dirPath = base + QStringLiteral("/LanChat");
+    const QString target = dirPath + QStringLiteral("/ca.crt");
+
+    QFile resource(bundledCaResource());
+    if (!resource.exists()) {
+        qWarning() << "Встроенный CA не найден:" << bundledCaResource();
+        return QString();
+    }
+    if (!QDir().mkpath(dirPath)) {
+        qWarning() << "Не удалось создать каталог для CA:" << dirPath;
+        return QString();
+    }
+
+    if (!QFile::exists(target)) {
+        if (!resource.open(QIODevice::ReadOnly)) {
+            qWarning() << "Не удалось открыть встроенный CA:" << resource.errorString();
+            return QString();
+        }
+        QFile out(target);
+        if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            qWarning() << "Не удалось записать CA:" << out.errorString();
+            return QString();
+        }
+        const QByteArray data = resource.readAll();
+        if (out.write(data) != data.size()) {
+            qWarning() << "Не удалось полностью записать CA:" << target;
+            out.close();
+            QFile::remove(target);
+            return QString();
+        }
+        out.close();
+        QFile::setPermissions(target, QFileDevice::ReadOwner
+                                         | QFileDevice::WriteOwner
+                                         | QFileDevice::ReadGroup
+                                         | QFileDevice::ReadOther);
+    }
+
+    setTlsCaFile(target);
+    return target;
 }
 
 QString AppConfig::serverUrl() const

@@ -60,6 +60,15 @@ class PairingPayloadTest {
     }
 
     @Test
+    fun defaultServerInputIsReadyForFallbackLogin() {
+        val config = ServerConfig.fromUserInput(ServerConfig.DEFAULT_SERVER_INPUT, fingerprint)
+        assertEquals("192.168.10.6", config.host)
+        assertEquals(8443, config.port)
+        assertEquals("https://192.168.10.6:8443/api/v1", config.apiBaseUrl)
+        assertEquals("https://192.168.10.6:8443", config.originUrl)
+    }
+
+    @Test
     fun fingerprintNormalizationAcceptsColonsAndPrefix() {
         val grouped = fingerprint.chunked(2).joinToString(":")
         assertEquals(fingerprint, PairingPayload.normalizeFingerprint("SHA256:$grouped"))

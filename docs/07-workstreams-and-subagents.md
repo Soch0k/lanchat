@@ -177,7 +177,7 @@ Acceptance:
 2) завершение upload с SHA-256 и атомарным rename;
 3) ежедневный job 00:00 + catch-up + DST;
 4) Q+E: в течение дня — force cleanup до Q+E; в 00:00 — target Q и freed≥C;
-5) «Избранное» не protected; защищены только active tasks; tombstone/cleanup_runs;
+5) «Избранное» и task files не protected; tombstone/cleanup_runs;
 6) property-тесты и crash-injection.
 Acceptance: docs/03 §14; тесты `go test ./internal/storage/...`.
 ```

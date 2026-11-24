@@ -12,11 +12,18 @@ data class ServerConfig(
     val webSocketUrl: String
         get() = "wss://${hostForUrl(host)}:$port/api/v1/ws"
 
+    /** Корень сервера без `/api/v1`: для публичных ссылок обновлений и CA. */
+    val originUrl: String
+        get() = "https://${hostForUrl(host)}:$port"
+
     val displayAddress: String
         get() = if (host.contains(':')) "[$host]:$port" else "$host:$port"
 
     companion object {
         const val DEFAULT_PORT = 8443
+
+        /** Подставляется в резервный вход, если QR ещё не сканировали. */
+        const val DEFAULT_SERVER_INPUT = "https://192.168.10.6:8443"
 
         fun hostForUrl(host: String): String {
             val trimmed = host.trim().removeSurrounding("[", "]")
@@ -123,4 +130,13 @@ data class ServerInfoDto(
     val version: String,
     val protocol: Int,
     val serverEpoch: String?,
+)
+
+/** Ответ `GET /me` после смены пароля; токены здесь не возвращаются. */
+data class MeProfileDto(
+    val userId: String,
+    val username: String,
+    val fullName: String,
+    val role: String,
+    val mustChangePassword: Boolean,
 )

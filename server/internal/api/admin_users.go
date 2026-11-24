@@ -56,6 +56,11 @@ type adminCreateUserRequest struct {
 	TemporaryPassword string  `json:"temporary_password"`
 }
 
+// defaultTemporaryPassword is used when an administrator does not provide a
+// temporary password. The account is always flagged must_change_password so the
+// well-known value cannot be used for normal work.
+const defaultTemporaryPassword = "11111111"
+
 func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 	actor, ok := userFrom(r.Context())
 	if !ok {
@@ -87,14 +92,9 @@ func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 
 	temporaryPassword := req.TemporaryPassword
 	if temporaryPassword == "" {
-		value, err := security.RandomPassword(16)
-		if err != nil {
-			a.internalError(w, r, err)
-			return
-		}
-		temporaryPassword = value
+		temporaryPassword = defaultTemporaryPassword
 	}
-	if err := security.ValidatePassword(temporaryPassword); err != nil {
+	if err := security.ValidateTemporaryPassword(temporaryPassword); err != nil {
 		a.fail(w, r, validationError(map[string]string{"temporary_password": err.Error()}))
 		return
 	}
@@ -386,7 +386,7 @@ func (a *App) handleAdminResetPassword(w http.ResponseWriter, r *http.Request) {
 		temporaryPassword = value
 		generated = true
 	}
-	if err := security.ValidatePassword(temporaryPassword); err != nil {
+	if err := security.ValidateTemporaryPassword(temporaryPassword); err != nil {
 		a.fail(w, r, validationError(map[string]string{"temporary_password": err.Error()}))
 		return
 	}

@@ -205,22 +205,19 @@ func (e *testEnv) uploadFile(token, filename string, content []byte, mime string
 	return attachment
 }
 
-func seedUsedBlob(t *testing.T, env *testEnv, size int64, protected bool, createdAt time.Time) (blobID, attachmentID string) {
+func seedUsedBlob(t *testing.T, env *testEnv, size int64, refType string, createdAt time.Time) (blobID, attachmentID string) {
 	t.Helper()
 	blobID = id.New()
 	attachmentID = id.New()
 	refID := id.New()
 	ts := store.FormatTime(createdAt)
-	protectedInt := 0
-	refType := "message"
-	if protected {
-		protectedInt = 1
-		refType = "task"
+	if refType == "" {
+		refType = "message"
 	}
 	if _, err := env.database.Exec(`
 		INSERT INTO blobs (id, sha256, size, path, ref_count, protected_ref_count, created_at)
-		VALUES (?, ?, ?, '', 1, ?, ?)`,
-		blobID, strings.Repeat("a", 64), size, protectedInt, ts); err != nil {
+		VALUES (?, ?, ?, '', 1, 0, ?)`,
+		blobID, strings.Repeat("a", 64), size, ts); err != nil {
 		t.Fatalf("seed blob: %v", err)
 	}
 	if _, err := env.database.Exec(`
@@ -476,14 +473,18 @@ func TestUploadLimitsDiskAndQuota(t *testing.T) {
 	t.Run("quota exceeded with no candidates", func(t *testing.T) {
 		env := newStorageTestEnv(t, storage.Options{})
 		adminToken := storageAdminToken(t, env)
-		_, token := env.createActiveUser(adminToken, "alice", "alice-password-123")
+		_, aliceToken := env.createActiveUser(adminToken, "alice", "alice-password-123")
+		_, bobToken := env.createActiveUser(adminToken, "bob", "bob-password-123")
 		env.setStorageQuota(100, 0, 1)
-		seedUsedBlob(t, env, 90, true, time.Now().Add(-time.Hour))
-		content := bytes.Repeat([]byte("z"), 20)
+		// Another user's open upload holds half of Q. Alice's 60-byte file
+		// would exceed Q; there are no blobs to evict, so admission fails.
+		reserved := bytes.Repeat([]byte("r"), 50)
+		env.startUpload(bobToken, "reserve.bin", reserved, "application/octet-stream")
+		content := bytes.Repeat([]byte("z"), 60)
 		status, data, _ := env.request("POST", "/api/v1/uploads", map[string]any{
 			"filename": "quota.bin", "size": len(content),
 			"sha256": sha256Hex(content), "mime": "application/octet-stream",
-		}, token, "")
+		}, aliceToken, "")
 		if status != http.StatusInsufficientStorage {
 			t.Fatalf("quota exceeded = %d, body = %s", status, data)
 		}
@@ -588,9 +589,9 @@ func TestScheduledCleanupAtMidnightWithFakeClock(t *testing.T) {
 
 	// Three 400-byte blobs: used=1200 > Q=1000. One eviction (400 bytes)
 	// satisfies both used<=Q and freed>=C.
-	seedUsedBlob(t, env, 400, false, clock.Now().Add(-3*time.Hour))
-	seedUsedBlob(t, env, 400, false, clock.Now().Add(-2*time.Hour))
-	seedUsedBlob(t, env, 400, false, clock.Now().Add(-1*time.Hour))
+	seedUsedBlob(t, env, 400, "message", clock.Now().Add(-3*time.Hour))
+	seedUsedBlob(t, env, 400, "message", clock.Now().Add(-2*time.Hour))
+	seedUsedBlob(t, env, 400, "message", clock.Now().Add(-1*time.Hour))
 
 	clock.Set(time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC))
 	run, err := env.app.Storage().RunScheduledCleanup(t.Context())
@@ -651,6 +652,45 @@ func TestScheduledCleanupAtMidnightWithFakeClock(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // Attachment linking, saved items, tombstone
+
+func TestTaskRefsDoNotProtectBlobFromCleanup(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)}
+	env := newStorageTestEnv(t, storage.Options{Now: clock.Now})
+	adminToken := storageAdminToken(t, env)
+	env.setStorageQuota(50, 0, 1)
+
+	// A blob referenced only as a task attachment is a normal retention
+	// candidate. Task refs are ACL-only.
+	blobID, attachmentID := seedUsedBlob(t, env, 80, "task", clock.Now().Add(-time.Hour))
+	run, err := env.app.Storage().RunCleanup(t.Context(), "manual", "task-ref-test")
+	if err != nil {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if run.DeletedBlobs != 1 || run.FreedBytes != 80 {
+		t.Fatalf("task refs protected the blob: %+v", run)
+	}
+	var deletedAt sql.NullString
+	var reason sql.NullString
+	if err := env.database.QueryRow(`
+		SELECT deleted_at, deleted_reason FROM attachments WHERE id = ?`,
+		attachmentID).Scan(&deletedAt, &reason); err != nil {
+		t.Fatalf("load attachment: %v", err)
+	}
+	if !deletedAt.Valid || reason.String != "manual" {
+		t.Fatalf("attachment not tombstoned: %v %v", deletedAt, reason)
+	}
+	var blobDeleted sql.NullString
+	if err := env.database.QueryRow(
+		`SELECT deleted_at FROM blobs WHERE id = ?`, blobID).Scan(&blobDeleted); err != nil {
+		t.Fatalf("load blob: %v", err)
+	}
+	if !blobDeleted.Valid {
+		t.Fatal("task-referenced blob was not deleted")
+	}
+	if usage := storageUsage(t, env, adminToken); usage.Used != 0 || usage.Protected != 0 {
+		t.Fatalf("unexpected usage after task-ref cleanup: %+v", usage)
+	}
+}
 
 func TestAttachmentLinkIdempotencyAndSavedTombstone(t *testing.T) {
 	env := newStorageTestEnv(t, storage.Options{})

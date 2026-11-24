@@ -20,6 +20,7 @@ import (
 	"lanchat/server/internal/db"
 	"lanchat/server/internal/storage"
 	"lanchat/server/internal/store"
+	"lanchat/server/internal/version"
 )
 
 const testBootstrapToken = "test-bootstrap-token-123"
@@ -236,7 +237,7 @@ func TestPublicEndpointsAndBootstrap(t *testing.T) {
 		DB      string `json:"db"`
 		Storage string `json:"storage"`
 	}](t, data)
-	if health.Status != "ok" || health.Version == "" || health.DB != "ok" || health.Storage != "ok" {
+	if health.Status != "ok" || health.Version != version.Version || health.DB != "ok" || health.Storage != "ok" {
 		t.Fatalf("unexpected health: %s", data)
 	}
 
@@ -257,7 +258,7 @@ func TestPublicEndpointsAndBootstrap(t *testing.T) {
 			QuotaEffectiveToday  int64 `json:"quota_effective_today"`
 		} `json:"quota"`
 	}](t, data)
-	if info.Name != "Test LanChat" || info.Protocol != 2 || info.ServerEpoch == "" {
+	if info.Name != "Test LanChat" || info.Protocol != 2 || info.Version != version.Version || info.ServerEpoch == "" {
 		t.Fatalf("unexpected server info: %s", data)
 	}
 	if info.Quota.QuotaBytes != 10<<30 || info.Quota.DailyExtraQuotaBytes != 3<<30 ||
@@ -518,22 +519,45 @@ func TestAdminUsersLifecycle(t *testing.T) {
 		t.Fatalf("invalid user status = %d, body = %s", status, data)
 	}
 
-	// Create with a generated password.
+	// Create without a temporary password: the server uses the well-known
+	// 11111111 default, still forcing a change at first login.
 	status, generatedData, _ := env.request("POST", "/api/v1/admin/users", map[string]any{
 		"username": "sidorova", "full_name": "Сидорова Анна", "role": "manager",
 	}, adminToken, "")
 	if status != http.StatusCreated {
-		t.Fatalf("create generated user status = %d, body = %s", status, generatedData)
+		t.Fatalf("create default-password user status = %d, body = %s", status, generatedData)
 	}
 	generated := decode[struct {
 		TemporaryPassword string `json:"temporary_password"`
 	}](t, generatedData)
-	if len(generated.TemporaryPassword) < 10 {
-		t.Fatalf("generated password too short: %q", generated.TemporaryPassword)
+	if generated.TemporaryPassword != "11111111" {
+		t.Fatalf("default temporary password = %q, want 11111111", generated.TemporaryPassword)
 	}
 	status, generatedLogin, _ := env.login("sidorova", generated.TemporaryPassword)
 	if status != http.StatusOK || !generatedLogin.MustChangePassword {
-		t.Fatalf("generated-password login = %d, must_change=%v", status, generatedLogin.MustChangePassword)
+		t.Fatalf("default-password login = %d, must_change=%v", status, generatedLogin.MustChangePassword)
+	}
+	status, data, _ = env.request("GET", "/api/v1/me", nil, generatedLogin.AccessToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("default-password /me = %d, body = %s", status, data)
+	}
+	status, data, _ = env.request("GET", "/api/v1/users", nil, generatedLogin.AccessToken, "")
+	if status != http.StatusForbidden {
+		t.Fatalf("default-password protected endpoint = %d, body = %s", status, data)
+	}
+	if errBody := decode[errorBody](t, data); errBody.Code != "PASSWORD_CHANGE_REQUIRED" {
+		t.Fatalf("default-password error = %s", data)
+	}
+	status, data, _ = env.request("POST", "/api/v1/me/password", map[string]any{
+		"current_password": generated.TemporaryPassword,
+		"new_password":     "sidorova-new-pass-123",
+	}, generatedLogin.AccessToken, "")
+	if status != http.StatusNoContent {
+		t.Fatalf("default-password change = %d, body = %s", status, data)
+	}
+	status, generatedLogin, _ = env.login("sidorova", "sidorova-new-pass-123")
+	if status != http.StatusOK || generatedLogin.MustChangePassword {
+		t.Fatalf("login after default-password change = %d, must_change=%v", status, generatedLogin.MustChangePassword)
 	}
 
 	// Admin list.

@@ -9,6 +9,10 @@ import (
 
 // Settings is the single settings row. It contains the v2 storage quota model:
 // Q = quota_bytes, E = daily_extra_quota_bytes, C = cleanup_bytes.
+//
+// ProtectActiveTasks/TaskGraceDays/TaskProtectionMaxDays are deprecated no-ops
+// kept for schema/API compatibility: all attachments are retention candidates
+// and task refs are ACL-only.
 type Settings struct {
 	QuotaBytes            int64
 	DailyExtraQuotaBytes  int64
@@ -19,6 +23,7 @@ type Settings struct {
 	ProtectActiveTasks    bool
 	TaskGraceDays         int
 	TaskProtectionMaxDays int
+	HistoryPrunedYear     int
 	UpdatedAt             string
 }
 
@@ -33,13 +38,14 @@ func (s *Store) GetSettings(ctx context.Context) (Settings, error) {
 		SELECT quota_bytes, daily_extra_quota_bytes, cleanup_bytes,
 		       server_epoch, timezone, disk_pressure_cleanup,
 		       protect_active_tasks, task_grace_days,
-		       task_protection_max_days, updated_at
+		       task_protection_max_days, history_pruned_year, updated_at
 		FROM settings WHERE id = 1`,
 	).Scan(
 		&settings.QuotaBytes, &settings.DailyExtraQuotaBytes,
 		&settings.CleanupBytes, &settings.ServerEpoch, &settings.Timezone,
 		&diskPressure, &protectTasks, &settings.TaskGraceDays,
-		&settings.TaskProtectionMaxDays, &settings.UpdatedAt,
+		&settings.TaskProtectionMaxDays, &settings.HistoryPrunedYear,
+		&settings.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Settings{}, fmt.Errorf("settings row is missing")

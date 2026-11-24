@@ -1,0 +1,240 @@
+name: Windows builds
+
+# Windows 10/11 client: GitHub-hosted windows-2022 + Qt 6.8 LTS (MSVC2022).
+# Windows 7 client: self-hosted Windows x64 runner with Qt 5.15.19-lts-lgpl
+# MSVC2019 preinstalled. Qt 5.15.19 is not available as an official
+# open-source binary and is not installed by this workflow. See
+# docs/13-windows-builds.md. The windows7 matrix entry stays queued until a
+# runner with the labels below is registered; fail-fast is disabled so the
+# windows10 and server jobs still run.
+#
+# Signing is optional. Configure repository secrets/variables:
+#   secret   WINDOWS_SIGN_PFX_BASE64     base64 of a PFX (Code Signing, SHA-256)
+#   secret   WINDOWS_SIGN_PFX_PASSWORD   PFX password
+#   variable WINDOWS_SIGN_TIMESTAMP_URL  RFC3161 timestamp URL
+#   variable QT5_ROOT                    Qt 5.15.19 prefix (optional; defaults
+#                                        to C:\Qt\5.15.19\msvc2019_64)
+#   variable WIN7_OPENSSL_DIR            OpenSSL x64 DLL directory (optional;
+#                                        otherwise Qt's bin directory is used)
+# Without signing secrets the installers are produced unsigned; they must not
+# be published as release artifacts in that state.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "desktop/**"
+      - "legacy-win7/**"
+      - "server/**"
+      - "scripts/windows/**"
+      - "docs/13-windows-builds.md"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "legacy-win7/**"
+      - "server/**"
+      - "scripts/windows/**"
+      - "docs/13-windows-builds.md"
+      - ".github/workflows/windows.yml"
+
+permissions:
+  contents: read
+
+env:
+  QT6_VERSION: "6.8.3"
+
+jobs:
+  clients:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: windows10
+            name: Windows 10/11 x64 client (Qt 6.8 LTS, MSVC2022)
+            runner: windows-2022
+            artifact: lanchat-windows10-client
+          - id: windows7
+            name: Windows 7 SP1 x64 legacy client (Qt 5.15.19, MSVC2019)
+            runner: [self-hosted, Windows, X64, win7-qt515]
+            artifact: lanchat-windows7-client
+    env:
+      SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+      LANCHAT_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+      LANCHAT_SIGN_TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
+      WIN7_OPENSSL_DIR: ${{ vars.WIN7_OPENSSL_DIR }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC x64 environment (VS2022)
+        if: matrix.id == 'windows10'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up MSVC x64 environment (VS2019, v142)
+        if: matrix.id == 'windows7'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.2"
+
+      - name: Install Qt 6.8 LTS (MSVC2022 x64)
+        if: matrix.id == 'windows10'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT6_VERSION }}
+          arch: win64_msvc2022_64
+          modules: qtwebsockets
+          cache: true
+
+      - name: Ensure NSIS (hosted runner)
+        if: matrix.id == 'windows10'
+        run: |
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe"),
+            (Join-Path $env:ProgramFiles "NSIS\makensis.exe")
+          )
+          if (-not ($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) {
+            Write-Host "NSIS not found; installing with Chocolatey"
+            choco install nsis -y --no-progress
+          }
+          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue) -and
+              -not ($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) {
+            throw "NSIS (makensis.exe) is not available after installation"
+          }
+
+      - name: Check Qt 5.15.19 provisioning (self-hosted)
+        if: matrix.id == 'windows7'
+        env:
+          QT5_ROOT: ${{ vars.QT5_ROOT }}
+        run: |
+          $qt = $env:QT5_ROOT
+          if (-not $qt) {
+            $qt = "C:\Qt\5.15.19\msvc2019_64"
+          }
+          $qmake = Join-Path $qt "bin\qmake.exe"
+          if (-not (Test-Path -LiteralPath $qmake -PathType Leaf)) {
+            throw "Qt 5.15.19-lts-lgpl is not provisioned at '$qt'. This workflow does not download it: official open-source binaries stop at 5.15.2. Build/provision Qt 5.15.19 MSVC2019 x64 on the self-hosted runner or set the QT5_ROOT repository variable. See docs/13-windows-builds.md."
+          }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "QT5_ROOT=$qt`n", $utf8)
+
+      - name: Prepare code-signing certificate (optional)
+        if: env.SIGN_PFX_BASE64 != ''
+        run: |
+          $encoded = ($env:SIGN_PFX_BASE64 -replace '\s', '')
+          $bytes = [Convert]::FromBase64String($encoded)
+          $path = Join-Path $env:RUNNER_TEMP "lanchat-sign.pfx"
+          [IO.File]::WriteAllBytes($path, $bytes)
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "SIGN_PFX_PATH=$path`n", $utf8)
+
+      - name: Build and package Windows 10/11 client
+        if: matrix.id == 'windows10'
+        run: |
+          $params = @{
+            OutputDir = "dist\windows10\client"
+          }
+          if ($env:QT_ROOT_DIR) {
+            $params.QtDir = $env:QT_ROOT_DIR
+          }
+          if ($env:SIGN_PFX_PATH) {
+            $params.Sign = $true
+            $params.PfxPath = $env:SIGN_PFX_PATH
+          }
+          .\scripts\windows\build-windows10.ps1 @params
+
+      - name: Build and package Windows 7 client
+        if: matrix.id == 'windows7'
+        run: |
+          $params = @{
+            OutputDir = "dist\windows7\client"
+            QtDir = $env:QT5_ROOT
+          }
+          if ($env:WIN7_OPENSSL_DIR) {
+            $params.OpenSslDir = $env:WIN7_OPENSSL_DIR
+          }
+          if ($env:SIGN_PFX_PATH) {
+            $params.Sign = $true
+            $params.PfxPath = $env:SIGN_PFX_PATH
+          }
+          .\scripts\windows\build-windows7.ps1 @params
+
+      - name: Verify installer checksum
+        run: |
+          $clientDir = Join-Path "dist" (Join-Path $env:MATRIX_ID "client")
+          $sums = Join-Path $clientDir "SHA256SUMS.txt"
+          $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match '\S' } | Select-Object -First 1
+          if (-not $line) {
+            throw "empty checksum file: $sums"
+          }
+          $parts = $line -split '\s+', 2
+          $expected = $parts[0].ToLowerInvariant()
+          $name = $parts[1].Trim()
+          $file = Join-Path (Split-Path -Parent $sums) $name
+          $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "checksum mismatch for $file`: expected $expected, got $actual"
+          }
+          Write-Host "checksum OK: $name $actual"
+        env:
+          MATRIX_ID: ${{ matrix.id }}
+
+      - name: Remove temporary signing certificate
+        if: always()
+        run: |
+          if ($env:SIGN_PFX_PATH -and (Test-Path -LiteralPath $env:SIGN_PFX_PATH -PathType Leaf)) {
+            Remove-Item -LiteralPath $env:SIGN_PFX_PATH -Force
+          }
+
+      - name: Upload client installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/${{ matrix.id }}/client/LanChat-Setup*.exe
+            dist/${{ matrix.id }}/client/SHA256SUMS.txt
+            dist/${{ matrix.id }}/client/build-info.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  server-windows:
+    name: Windows 10/11 x64 server (Go cross-compile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+
+      - name: Cross-compile Windows server
+        run: bash scripts/windows/build-server-windows.sh
+
+      - name: Verify server artifact
+        run: |
+          cd dist/windows10/server
+          sha256sum -c SHA256SUMS
+          cat BUILD-INFO.txt
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanchat-windows10-server
+          path: dist/windows10/server/
+          if-no-files-found: error
+          retention-days: 14

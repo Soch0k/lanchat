@@ -61,6 +61,24 @@ func TestValidatePassword(t *testing.T) {
 	}
 }
 
+func TestValidateTemporaryPassword(t *testing.T) {
+	cases := []struct {
+		password string
+		valid    bool
+	}{
+		{"1234567", false},
+		{"11111111", true},
+		{"12345678", true},
+		{strings.Repeat("a", 1025), false},
+	}
+	for _, tc := range cases {
+		err := ValidateTemporaryPassword(tc.password)
+		if (err == nil) != tc.valid {
+			t.Fatalf("ValidateTemporaryPassword(%q) error = %v, want valid=%v", tc.password, err, tc.valid)
+		}
+	}
+}
+
 func TestTokensAndPasswords(t *testing.T) {
 	one, err := RandomToken(32)
 	if err != nil {

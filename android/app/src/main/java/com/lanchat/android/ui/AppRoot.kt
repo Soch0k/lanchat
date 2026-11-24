@@ -31,6 +31,7 @@ fun AppRoot(
     onOpenLogin: () -> Unit,
     onBackToPairing: () -> Unit,
     onLogin: (String, String, String, String) -> Unit,
+    onChangePassword: (String, String, String) -> Unit,
     onLogout: () -> Unit,
     onCameraDenied: () -> Unit,
     onRefreshChats: () -> Unit,
@@ -75,6 +76,10 @@ fun AppRoot(
     onTaskCancel: (String) -> Unit,
     onTaskReopen: (String) -> Unit,
     onTaskEdit: (String) -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onDismissUpdate: () -> Unit,
+    onOpenUpdateSettings: () -> Unit,
 ) {
     when (state.screen) {
         Screen.Loading -> LoadingScreen()
@@ -90,6 +95,12 @@ fun AppRoot(
             state = state,
             onLogin = onLogin,
             onBackToPairing = onBackToPairing,
+        )
+
+        Screen.ChangePassword -> ChangePasswordScreen(
+            state = state,
+            onChangePassword = onChangePassword,
+            onLogout = onLogout,
         )
 
         Screen.Chats -> {
@@ -183,6 +194,16 @@ fun AppRoot(
                     onDueDateChange = onTaskDueDateChange,
                     onSubmit = onTaskSubmit,
                     onDismiss = onTaskDialogDismiss,
+                )
+            }
+
+            if (state.updateDialogVisible && state.updateInfo != null) {
+                UpdateDialog(
+                    state = state,
+                    onDownload = onDownloadUpdate,
+                    onInstall = onInstallUpdate,
+                    onDismiss = onDismissUpdate,
+                    onOpenSettings = onOpenUpdateSettings,
                 )
             }
         }

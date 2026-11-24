@@ -6,8 +6,9 @@
 «Избранное», сообщения, прочтения, персональные закрепления, задания
 (поручения) с карточкой в чате, RDP support/audit, журнал событий `/sync`,
 snapshot и realtime WebSocket, локальный TLS CA с HTTPS и QR-пейринг Android,
-файлы (chunked upload, скачивание с Range/ETag, «Избранное») и
-retention-очистка Q+E/00:00/disk pressure.
+файлы (chunked upload, скачивание с Range/ETag, «Избранное»), публичная
+раздача обновлений клиентов, retention-очистка Q+E/00:00/disk pressure и
+ежегодная очистка текстовой истории (10 последних сообщений на чат).
 
 Текущий этап **не реализует** mDNS, запуск RDP-клиента на сервере (сервер
 только хранит opt-in и пишет аудит), планировщик уведомлений о сроках задач и
@@ -85,6 +86,7 @@ bootstrap автоматически отключается; повторный 
 | `LANCHAT_TLS_HOSTS` | — | Дополнительные DNS/IP через запятую для SAN сертификата |
 | `LANCHAT_PAIRING_TTL` | `10m` | TTL pairing-токена (60s–600s) |
 | `LANCHAT_DATA_DIR` | `./data` | Каталог БД, TLS, blob'ов и временных загрузок |
+| `LANCHAT_UPDATE_DIR` | `<data>/updates` | `manifest.json` и файлы обновлений клиентов для публичного `/api/v1/client/update` |
 | `LANCHAT_SERVER_NAME` | `LanChat` | Имя сервера в `/server/info` и login |
 | `LANCHAT_BOOTSTRAP_TOKEN` | — | Одноразовый токен первого админа; если не задан, генерируется |
 | `LANCHAT_BOOTSTRAP_TTL` | `30m` | Срок жизни bootstrap-токена; `0` — без истечения |
@@ -200,7 +202,7 @@ LOGIN=$(curl -sS -X POST http://127.0.0.1:8080/api/v1/auth/login \
     "password": "admin-password-123",
     "device_name": "Admin-PC",
     "platform": "linux",
-    "app_version": "0.1.0"
+    "app_version": "0.3.0"
   }')
 
 ACCESS=$(printf '%s' "$LOGIN" | jq -r .access_token)
@@ -315,7 +317,7 @@ curl -sS -X POST https://192.168.1.5:8443/api/v1/auth/pairing/redeem \
     \"pairing_token\":\"$PAIR_TOKEN\",
     \"device_name\":\"Pixel 8\",
     \"platform\":\"android\",
-    \"app_version\":\"0.1.0\"
+    \"app_version\":\"0.3.0\"
   }" > android-login.json
 
 ANDROID_ACCESS=$(jq -r .access_token android-login.json)
@@ -359,8 +361,9 @@ curl -sS 'http://127.0.0.1:8080/api/v1/users?query=Иван' \
 curl -sS 'http://127.0.0.1:8080/api/v1/admin/users?limit=100&offset=0' \
   -H "Authorization: Bearer $ACCESS"
 
-# Создание сотрудника. Если temporary_password не передан, сервер сгенерирует
-# его и вернёт один раз в ответе.
+# Создание сотрудника. Если temporary_password не передан, используется
+# временный пароль 11111111 (must_change_password=true), который возвращается
+# в ответе и требует смены при первом входе.
 curl -sS -X POST http://127.0.0.1:8080/api/v1/admin/users \
   -H "Authorization: Bearer $ACCESS" \
   -H 'Content-Type: application/json' \
@@ -400,7 +403,7 @@ curl -sS -X PATCH "http://127.0.0.1:8080/api/v1/admin/users/$USER_ID" \
 # 16 символов. Пароль возвращается один раз, хранится только Argon2id-хэш.
 # Устанавливается must_change_password=1, password_changed_at, отзываются все
 # сессии пользователя. 404 — нет пользователя, 409 — попытка сбросить свой
-# пароль через админский endpoint, 422 — пароль короче 10 символов.
+# пароль через админский endpoint, 422 — временный пароль короче 8 символов.
 curl -sS -X POST "http://127.0.0.1:8080/api/v1/admin/users/$USER_ID/reset-password" \
   -H "Authorization: Bearer $ACCESS" \
   -H 'Content-Type: application/json' \
@@ -646,11 +649,12 @@ curl -sS -X POST "http://127.0.0.1:8080/api/v1/tasks/$TASK_ID/reopen" \
 через `/sync`, snapshot содержит задачи пользователя (admin — все).
 
 Вложения задания — это вложения карточки (`attachment_ids` при создании, до
-10). Они получают `task` ref и защищены от retention-очистки, пока задание
-активно (`new`/`in_progress`); вложения исходного сообщения получают
-`task_source` ref и защищены так же. При `done`/`cancelled` refs отзываются,
-при `reopen` — создаются снова. Редактирование набора вложений через PATCH в
-v1 не поддерживается.
+10). Они получают `task` ref, а вложения исходного сообщения — `task_source`
+ref; эти refs нужны только для ACL (участники задания могут скачать файл) и
+**не защищают** blob от retention-очистки. Любое вложение, включая карточку
+активного задания и «Избранное», является кандидатом автоочистки. При
+`done`/`cancelled` task refs отзываются, при `reopen` — создаются снова.
+Редактирование набора вложений через PATCH в v1 не поддерживается.
 
 ## Файлы: загрузка, скачивание, «Избранное»
 
@@ -754,7 +758,8 @@ curl -sS -i -X DELETE "http://127.0.0.1:8080/api/v1/saved/$SAVED_ID" \
 транзакции, что и сама операция. `GET /sync` отдаёт только события, доступные
 пользователю: события чата — его участникам, события задания — участникам
 задания/чата и admin, `chat.pinned`/`chat.unpinned`/`read.updated` — только
-владельцу пина/прочтения.
+владельцу пина/прочтения. Служебное событие `history.pruned` (ежегодная
+очистка текста) доставляется участникам соответствующего чата.
 
 ```bash
 # since_seq обязателен. limit 1..500. server_epoch опционален: несовпадение
@@ -828,9 +833,10 @@ logout сервер **сразу** закрывает соответствующ
 загрузки; в плановой очистке он не участвует.
 
 Что удаляется: самые старые **blob'ы** с активными refs и
-`protected_ref_count = 0`. «Избранное» (`saved`) не protected и может быть
-удалено. Вложения активных заданий (`task`/`task_source`) protected, пока
-задание в статусе `new`/`in_progress`; при `done`/`cancelled` защита снимается.
+`protected_ref_count = 0`. Защищённых вложений больше нет:
+`protected_ref_count` всегда равен 0, task/task_source refs нужны только для
+ACL. «Избранное» (`saved`), вложения карточек активных заданий и вложения
+исходных сообщений заданий — обычные кандидаты очистки.
 
 ```bash
 curl -sS http://127.0.0.1:8080/api/v1/admin/storage \
@@ -857,9 +863,10 @@ curl -sS -X POST http://127.0.0.1:8080/api/v1/admin/storage/cleanup \
 ```
 
 `used_bytes = SUM(blobs.size) WHERE deleted_at IS NULL AND ref_count > 0`;
-`saved_bytes` входит в used, но не в protected. `reserved_bytes` — сумма
-`reserved_bytes` сессий `open`/`complete`; после `complete` резерв сохраняется
-до привязки вложения (не более 24 часов). `disk_reserve = max(1 ГиБ, 10% тома)`.
+`saved_bytes` входит в used. `protected_bytes` всегда 0 (поле сохранено для
+совместимости API). `reserved_bytes` — сумма `reserved_bytes` сессий
+`open`/`complete`; после `complete` резерв сохраняется до привязки вложения
+(не более 24 часов). `disk_reserve = max(1 ГиБ, 10% тома)`.
 
 При каждой загрузке проверяется `disk_free - size - disk_reserve - reserved`.
 Если свободного места меньше резерва, новые загрузки запрещены. В 00:00 и при
@@ -877,10 +884,27 @@ tombstone'ит вложения и пишет события `attachment.deleted
 
 Фоновые задачи запускаются вместе с сервером и останавливаются по SIGTERM:
 проверка просроченных сессий каждые 15 минут, catch-up и планировщик 00:00,
-retention `audit_log` при старте и раз в 24 часа.
+retention `audit_log` при старте и раз в 24 часа, ежегодная очистка текстовой
+истории 1 января 00:00 (с catch-up при старте).
 `max_file_bytes` пока фиксирован (2 ГиБ, дополнительно ограничен Q);
 `max_reserved_bytes_per_user`/лимит одновременных загрузок не применяются —
 это ограничение текущего этапа.
+
+## Ежегодная очистка текстовой истории
+
+1 января в 00:00 по IANA-зоне сервера (`LANCHAT_TIMEZONE`) в каждом чате
+(`direct`, `group`, `saved`) остаются только **10 последних сообщений**;
+более старые удаляются из `messages`. Если в чате 10 сообщений или меньше,
+ничего не удаляется. Пропущенный запуск догоняется при старте, если за текущий
+год очистка ещё не выполнялась.
+
+Запуск идемпотентен: год хранится в `settings.history_pruned_year`, поэтому
+повторный старт/планировщик не удаляет сообщения дважды. Перед удалением
+отзываются `attachment_refs` удаляемых сообщений, и их blob'ы становятся
+кандидатами retention-очистки. Карточки старых заданий удаляются вместе с
+сообщениями, но сами `tasks`/`task_events` сохраняются. На каждый затронутый
+чат пишется событие `history.pruned` (`data.chat_id`, `data.count`, `data.year`)
+и строка в лог сервера.
 
 ## Аудит
 
@@ -911,11 +935,54 @@ Retention аудита: фоновый job при старте и далее р�
 записи не трогаются. `LANCHAT_AUDIT_RETENTION_DAYS=0` отключает очистку
 (журнал растёт без ограничения).
 
+## Обновления клиентов
+
+Публичный endpoint не требует Bearer-токена:
+
+```bash
+curl -sS 'http://127.0.0.1:8080/api/v1/client/update?platform=windows10&version=0.2.0'
+# 200 {"update_available":true,"latest_version":"0.3.0",
+#      "download_url":"/api/v1/client/update/file/windows10",
+#      "sha256":"…","mandatory":false,"notes":"…"}
+# 204 No Content — manifest.json ещё не настроен
+```
+
+`platform` — только `windows10`, `windows7`, `linux`, `android`; неизвестная
+платформа — `422 VALIDATION`. `version` — текущая версия клиента (необязательна).
+`mandatory=true`, если версия ниже `minimum.<platform>`. `download_url` —
+относительный путь; файл скачивается без авторизации:
+
+```bash
+curl -sS -OJ 'http://127.0.0.1:8080/api/v1/client/update/file/windows10'
+```
+
+Файлы и `manifest.json` лежат в `LANCHAT_UPDATE_DIR` (по умолчанию
+`<LANCHAT_DATA_DIR>/updates`). Формат:
+
+```json
+{
+  "latest": {
+    "windows10": {"version": "0.3.0", "file": "lanchat-win10.exe", "sha256": "…"},
+    "windows7":  {"version": "0.3.0", "file": "lanchat-win7.exe", "sha256": "…"},
+    "linux":     {"version": "0.3.0", "file": "lanchat-linux.tar.gz", "sha256": "…"},
+    "android":   {"version": "0.3.0", "file": "lanchat.apk", "sha256": "…"}
+  },
+  "minimum": {"windows10": "0.2.5", "android": {"version": "0.2.0"}},
+  "notes": "Критичные исправления"
+}
+```
+
+`file` — только имя файла в каталоге обновлений: пути, `..` и подкаталоги
+отклоняются, сам `manifest.json` через file-endpoint не отдаётся. SHA-256
+передаётся в JSON и заголовке `X-Checksum-Sha256`; проверка подписи/хэша —
+на клиенте.
+
 ## Публичные endpoint'ы
 
 ```bash
 curl -sS http://127.0.0.1:8080/api/v1/health
 curl -sS http://127.0.0.1:8080/api/v1/server/info
+curl -sS 'http://127.0.0.1:8080/api/v1/client/update?platform=linux&version=0.2.0'
 curl -sS --cacert lanchat-ca.crt https://192.168.1.5:8443/api/v1/server/ca -o ca.crt
 ```
 
@@ -934,6 +1001,8 @@ curl -sS --cacert lanchat-ca.crt https://192.168.1.5:8443/api/v1/server/ca -o ca
 | GET | `/api/v1/health` | публичный |
 | GET | `/api/v1/server/info` | публичный |
 | GET | `/api/v1/server/ca` | публичный (PEM; HTTPS) |
+| GET | `/api/v1/client/update` | публичный (manifest) |
+| GET/HEAD | `/api/v1/client/update/file/{platform}` | публичный (файл обновления) |
 | POST | `/api/v1/setup/bootstrap` | одноразовый токен |
 | POST | `/api/v1/auth/login` | публичный |
 | POST | `/api/v1/auth/refresh` | refresh-токен |
@@ -1031,6 +1100,8 @@ CORS не включён.
 │                       # foreign_keys=ON
 ├── blobs/ab/cd/<id>    # оригиналы; путь строится из blob ID, не из имени
 ├── tmp/uploads/<id>.part # незавершённые загрузки; чистятся по TTL
+├── updates/            # manifest.json и файлы обновлений (LANCHAT_UPDATE_DIR)
+│                       # по умолчанию; каталог можно вынести наружу
 └── tls/                # если LANCHAT_TLS_DIR не переопределён
     ├── ca.crt
     ├── ca.key          # 0600
@@ -1038,7 +1109,7 @@ CORS не включён.
     └── server.key      # 0600
 ```
 
-Схема создаётся встроенными миграциями при старте (текущая версия — 4):
+Схема создаётся встроенными миграциями при старте (текущая версия — 5):
 `schema_migrations`, `users`, `sessions`, `devices`, `pairing_tokens`,
 `settings`, `audit_log`, `chats`, `chat_members`, `messages`, `events`,
 `blobs`, `attachments`, `attachment_refs`, `saved_items`, `chat_pins`,
@@ -1060,14 +1131,21 @@ CORS не включён.
 CHECK-инварианты `tasks` (priority ↔ due_date) сохранены. RDP-поля уже были в
 `users`; новых секретов/таблиц для RDP нет.
 
+Миграция `0005_unprotected_history_prune.sql` обнуляет legacy
+`blobs.protected_ref_count` (защиты вложений больше нет) и добавляет
+`settings.history_pruned_year` для идемпотентной ежегодной очистки истории.
+Поля `protect_active_tasks`/`task_grace_days`/`task_protection_max_days`
+остаются в legacy-схеме и `store.Settings` как deprecated no-op: они не влияют
+на retention-очистку.
+
 У `users` уже есть `rdp_host`, `rdp_port`, `rdp_enabled`, `hostname`,
-`last_ip`. У `settings` — Q/E/C и `server_epoch`. `saved_items` намеренно не
-имеет признака `protected`; «Избранное» не защищено от автоочистки.
-`pairing_tokens` используется pairing API: хранится только SHA-256 токена, TTL
-и `used_at`. `blobs`, `attachments`, `attachment_refs`, `upload_sessions` и
-`cleanup_runs` обслуживаются storage-сервисом; `tasks`/`task_events`
-обслуживаются task API, refs `task`/`task_source` создаются при активном
-задании.
+`last_ip`. У `settings` — Q/E/C, `server_epoch` и `history_pruned_year`.
+`saved_items` намеренно не имеет признака `protected`; «Избранное» не защищено
+от автоочистки. `pairing_tokens` используется pairing API: хранится только
+SHA-256 токена, TTL и `used_at`. `blobs`, `attachments`, `attachment_refs`,
+`upload_sessions` и `cleanup_runs` обслуживаются storage-сервисом;
+`tasks`/`task_events` обслуживаются task API. Refs `task`/`task_source`
+создаются для ACL и никогда не увеличивают `protected_ref_count`.
 
 Сервер рассчитан на один процесс (SQLite — один писатель). Не запускайте две
 копии на одном файле БД. Для backup нужен `sqlite3 .backup` и копирование
@@ -1085,7 +1163,8 @@ go test -race ./...
 Покрыты: миграции/прагмы/обязательные таблицы и поля v2, конфиг (включая
 TLS/host/PAIRING_TTL), Argon2id, health, server info, bootstrap (включая
 сгенерированный токен и повтор 409), login, me, refresh-ротация, logout,
-must_change_password, создание/список/патч пользователей, admin reset-password
+must_change_password, создание/список/патч пользователей (включая временный
+пароль по умолчанию `11111111`), admin reset-password
 (старый/новый пароль, `must_change_password`, отзыв сессий и audit),
 revoke-sessions, disable/enable, список/отзыв admin-сессий и IDOR,
 `GET /admin/status`, валидация Q/E/C,
@@ -1107,9 +1186,14 @@ WebSocket `hello` и broadcast `message.created` через `websocket.Dial` +
 освобождение TTL-сессий. Для заданий: создание manager/admin, запрет employee,
 контекст исполнителя (direct/группа/source), offline/disabled, priority/due
 инварианты и компанийная дата, роли и фильтры списка, сортировка,
-overdue, карточка в чате, защита вложений `task`/`task_source`, статусы,
+overdue, карточка в чате, отсутствие защиты вложений `task`/`task_source`
+(ACL-only refs), статусы,
 идемпотентность, cancel/reopen, reassign только admin, IDOR, sync-события и
-snapshot. Для RDP: opt-in через `PATCH /me`, support-карточка admin,
+snapshot. Для ежегодной истории: 31.12/01.01, catch-up при старте, пустой чат,
+ровно 10 сообщений, все типы чатов, отзыв attachment refs и `history.pruned`.
+Для обновлений клиентов: manifest/ответ с mandatory, отсутствие manifest,
+неизвестная платформа, безопасное имя файла и скачивание с checksum-заголовком.
+Для RDP: opt-in через `PATCH /me`, support-карточка admin,
 `user.rdp_updated`, `support.rdp_launched`, проверка target host/port и
 `RDP_DISABLED`. `go test -race ./...` также проходит.
 
@@ -1148,7 +1232,8 @@ sudo journalctl -u lanchat -f
   проверку `Q + E ≤ 80%`: уменьшите квоту через `PUT /admin/storage`.
 - Задания: один исполнитель, нет комментариев/треда, чек-листов, повторяющихся
   задач и планировщика уведомлений «скоро срок»/«просрочено». Набор вложений
-  задания нельзя изменить после создания. RDP-запуск выполняет клиент; сервер
+  задания нельзя изменить после создания. Вложения заданий не защищены от
+  автоочистки (ACL-only refs). RDP-запуск выполняет клиент; сервер
   не проксирует трафик и не хранит пароли.
 - Нет управления участниками группы (`POST/DELETE /chats/{id}/members`),
   переименования чата, поиска и forward.
@@ -1187,8 +1272,9 @@ sudo journalctl -u lanchat -f
 - Opaque access/refresh токены: 256/384 бит энтропии, в БД только SHA-256.
 - Access — 15 минут, refresh — 30 дней с ротацией; logout/disable отзывают
   сессии.
-- Пароль минимум 10 символов; временные пароли генерируются без неоднозначных
-  символов и требуют смены.
+- Пароль минимум 10 символов; временные пароли администратора — минимум 8
+  (по умолчанию `11111111`) и всегда требуют смены; сгенерированные reset-пароли
+  содержат 16 символов без неоднозначных символов.
 - Pairing-токен: 256 бит энтропии, в БД только SHA-256, TTL 60–600 секунд,
   одноразовый, создаётся только по Bearer и передаётся только по HTTPS. В QR
   нет пароля и refresh-токена.

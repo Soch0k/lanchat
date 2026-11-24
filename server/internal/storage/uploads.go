@@ -168,15 +168,6 @@ func (s *Service) StartUpload(ctx context.Context, userID string, req StartUploa
 		ReservedBytes:        usage.ReservedBytes,
 	}
 
-	if usage.ProtectedBytes > settings.QuotaBytes {
-		// Protected files alone exceed Q: uploads must stop until an admin
-		// closes a task or removes protection.
-		return UploadSession{}, &QuotaExceededError{
-			Used: usage.UsedBytes, Reserved: usage.ReservedBytes,
-			Size: req.Size, Target: target, Protected: usage.ProtectedBytes,
-		}
-	}
-
 	if usage.UsedBytes+usage.ReservedBytes+req.Size > target {
 		freed, err := s.evictForQuotaLocked(ctx, settings, req.Size, now)
 		if err != nil {
@@ -416,13 +407,13 @@ func (s *Service) CancelUpload(ctx context.Context, userID, uploadID string) err
 				return fmt.Errorf("load completed attachment blob: %w", err)
 			}
 			if blobID.Valid && blobID.String != "" {
-				var refs, protected int64
+				var refs int64
 				if err := s.db.QueryRowContext(ctx,
-					`SELECT ref_count, protected_ref_count FROM blobs WHERE id = ?`,
-					blobID.String).Scan(&refs, &protected); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					`SELECT ref_count FROM blobs WHERE id = ?`,
+					blobID.String).Scan(&refs); err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return fmt.Errorf("load completed attachment counters: %w", err)
 				}
-				if refs > 0 || protected > 0 {
+				if refs > 0 {
 					return ErrConflict
 				}
 				if _, _, _, err := s.deleteBlobLocked(ctx, blobID.String, "manual", s.Now()); err != nil {

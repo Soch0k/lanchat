@@ -1,11 +1,22 @@
 openapi: 3.1.0
 info:
   title: LanChat API
-  version: 2.0.0-draft
-  summary: LAN messenger REST contract (v2 draft)
+  version: 2.1.0-draft
+  summary: LAN messenger REST contract (v2.1 draft)
   description: |
-    Машинночитаемый контракт LanChat v2. Статус: **DRAFT**, не контракт.
+    Машинночитаемый контракт LanChat v2.1. Статус: **DRAFT**, не контракт.
     Владелец — поток W1; изменения — через review W2/W7/W8 и интегратора.
+
+    ## Изменения v2.1
+
+    - Публичные `GET /client/update` и `GET|HEAD /client/update/file/{platform}`
+      для доставки обновлений клиентов из операторского манифеста.
+    - Персистентное событие `history.pruned`: ежегодная очистка текстовой
+      истории, по событию на затронутый чат (`chat_id`, `count`, `year`).
+    - Вложения `task`/`task_source` **не защищают** blob: `protected` всегда
+      `false`, `protected_bytes` всегда `0`; такие refs нужны только для ACL.
+    - `POST /admin/users` без `temporary_password` использует `11111111` и
+      всегда устанавливает `must_change_password=true`.
 
     База: `https://<host>:8443/api/v1`. WebSocket описан в `asyncapi.yaml`.
     Формат JSON UTF-8. Время — UTC ISO-8601, даты заданий — `YYYY-MM-DD`
@@ -57,12 +68,15 @@ info:
     - `daily_extra_quota_bytes` (E) — дневная надбавка, default 3 ГиБ, может быть 0.
     - `quota_effective_today = Q + E`; действует до 00:00 IANA-зоны сервера.
     - Загрузка разрешена, если `used + reserved + size <= Q + E`. Иначе сервер
-      принудительно удаляет самые старые **незащищённые** blob'ы; если места
-      всё равно нет — `507 QUOTA_EXCEEDED`. При нехватке диска — `507 DISK_FULL`.
+      принудительно удаляет самые старые blob'ы; защищённых классов вложений
+      нет; если места всё равно нет — `507 QUOTA_EXCEEDED`. При нехватке
+      диска — `507 DISK_FULL`.
     - В 00:00 надбавка сгорает: сервер возвращает занятость к Q, освобождая
       минимум `cleanup_bytes` (C), если это возможно.
-    - Защищены только активные задания (`task`/`task_source`). «Избранное»
-      (`saved`) **не protected** и является кандидатом на очистку.
+    - «Избранное» (`saved`) **не protected** и является кандидатом на очистку.
+    - `task`/`task_source` refs — только ACL для доступа к файлам задания; они
+      **не защищают** blob. `Attachment.protected` всегда `false`,
+      `StorageUsage.protected_bytes` всегда `0`.
     - Очистка дольше 10 секунд — `503 CLEANUP_IN_PROGRESS` + `Retry-After`;
       она продолжается в фоне.
 
@@ -102,7 +116,7 @@ servers:
         description: DNS-имя, mDNS-имя или IP-адрес сервера
 tags:
   - name: Server
-    description: Информация о сервере и health
+    description: Информация о сервере, health и обновления клиентов
   - name: Auth
     description: Вход, refresh, logout, bootstrap, pairing
   - name: Users
@@ -143,13 +157,17 @@ x-policies:
     reset_target: quota_bytes
     reset_min_freed: cleanup_bytes
     upload_admission: used_bytes + reserved_bytes + size <= quota_effective_today
-    force_cleanup: oldest_blobs_without_protected_refs
-    protected_ref_types:
-      - task
-      - task_source
+    force_cleanup: oldest_blobs
+    protected_ref_types: []
     unprotected_ref_types:
       - message
       - saved
+      - task
+      - task_source
+    protected_bytes: 0
+    notes:
+      - 'Защищённых типов вложений нет: task/task_source refs используются только для ACL.'
+      - '`Attachment.protected` всегда false; `StorageUsage.protected_bytes` всегда 0.'
   saved:
     protected: false
     counts_toward_quota: true
@@ -279,6 +297,143 @@ paths:
                 message: TLS не включён
                 details: {}
                 request_id: req_ca_01
+  /api/v1/client/update:
+    get:
+      tags: [Server]
+      operationId: getClientUpdate
+      summary: Проверить обновление клиента
+      description: |
+        Публичный endpoint проверки обновлений. Читает операторский
+        `manifest.json` из `LANCHAT_UPDATE_DIR` (вне БД). `platform`
+        обязателен; неизвестная платформа — `422 VALIDATION`. Если манифеста
+        нет или для платформы отсутствует запись `latest` — `204 No Content`
+        без тела.
+        `update_available=true`, если `version` не передан или он меньше
+        `latest_version`. `mandatory=true` только когда передан `version`,
+        он меньше `minimum` из манифеста и обновление доступно.
+        `download_url` — относительный путь
+        `/api/v1/client/update/file/{platform}`; файл отдаётся отдельным
+        запросом. Авторизация не требуется; секретов в ответе нет.
+      security: []
+      parameters:
+        - name: platform
+          in: query
+          required: true
+          description: Платформа клиента; регистр не важен (сервер нормализует)
+          schema:
+            type: string
+            enum: [windows10, windows7, linux, android]
+        - name: version
+          in: query
+          required: false
+          description: Текущая версия клиента; неразбираемая считается старее latest
+          schema:
+            type: string
+            maxLength: 64
+      responses:
+        '200':
+          description: Данные обновления
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientUpdate'
+        '204':
+          description: Манифест или запись для платформы отсутствует (тела нет)
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/client/update/file/{platform}:
+    get:
+      tags: [Server]
+      operationId: downloadClientUpdate
+      summary: Скачать файл обновления
+      description: |
+        Публичная отдача бинарника из `LANCHAT_UPDATE_DIR`. Имя файла берётся
+        из `latest[platform].file` манифеста; unsafe имена, symlink и
+        не-regular файлы отклоняются. Поддерживаются `Range` (`206`),
+        `If-Range`, `If-Modified-Since` и `HEAD`. `X-Checksum-Sha256`
+        возвращается, если `sha256` задан в манифесте.
+        Нет манифеста или файла — `404 NOT_FOUND`; неизвестная платформа —
+        `422 VALIDATION`. `Content-Type` всегда `application/octet-stream`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/UpdatePlatform'
+        - $ref: '#/components/parameters/Range'
+      responses:
+        '200':
+          description: Файл обновления целиком
+          headers:
+            X-Checksum-Sha256:
+              $ref: '#/components/headers/XChecksumSha256'
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Часть файла (Range)
+          headers:
+            X-Checksum-Sha256:
+              $ref: '#/components/headers/XChecksumSha256'
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Content-Range:
+              $ref: '#/components/headers/ContentRange'
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    head:
+      tags: [Server]
+      operationId: checkClientUpdateFile
+      summary: Заголовки файла обновления (HEAD)
+      description: |
+        Тот же файл, что `GET /client/update/file/{platform}`, без тела.
+        Позволяет проверить `Content-Length`, `Content-Type: application/octet-stream`,
+        `X-Checksum-Sha256` и поддержку Range перед скачиванием. Ошибки и коды —
+        как у `GET`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/UpdatePlatform'
+      responses:
+        '200':
+          description: Заголовки файла без тела
+          headers:
+            X-Checksum-Sha256:
+              $ref: '#/components/headers/XChecksumSha256'
+            Content-Disposition:
+              $ref: '#/components/headers/ContentDisposition'
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+        '206':
+          description: Заголовки части файла без тела
+          headers:
+            X-Checksum-Sha256:
+              $ref: '#/components/headers/XChecksumSha256'
+            Content-Range:
+              $ref: '#/components/headers/ContentRange'
+            Accept-Ranges:
+              $ref: '#/components/headers/AcceptRanges'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /api/v1/setup/bootstrap:
     post:
       tags: [Auth]
@@ -749,9 +904,10 @@ paths:
       operationId: adminCreateUser
       summary: Создать пользователя
       description: |
-        Пароль задаётся `temporary_password` (минимум 10 символов) или
-        генерируется сервером (16 символов). Показывается один раз,
-        `must_change_password=true`. Plaintext не хранится; Argon2id-хеш.
+        Пароль задаётся `temporary_password` (минимум 8 символов). Если поле
+        не передано или пустое, используется `11111111`. Пароль показывается
+        один раз, `must_change_password=true` устанавливается всегда.
+        Plaintext не хранится; Argon2id-хеш.
         `workplace`/`department` — строки, не объекты. Неизвестный
         `manager_id` — `422`. Заголовок `Idempotency-Key` текущей реализацией
         не обрабатывается: повтор создаёт `409 CONFLICT` по username.
@@ -1149,8 +1305,9 @@ paths:
       summary: Использование хранилища
       description: |
         `used_bytes` — физические blob'ы с активными ссылками;
-        `protected_bytes` — только активные задания; `saved_bytes` входит в
-        `used_bytes`, но не в `protected_bytes`.
+        `protected_bytes` всегда `0` (защищённых типов вложений нет);
+        `saved_bytes` входит в `used_bytes`, но не в `protected_bytes`.
+        `task`/`task_source` refs — только ACL и не защищают файлы задания.
       responses:
         '200':
           description: Текущее использование
@@ -1166,12 +1323,13 @@ paths:
       operationId: runStorageCleanup
       summary: Запустить очистку вручную
       description: |
-        Тот же алгоритм, что в 00:00, с `trigger=manual`; protected-файлы не
-        удаляются. Может идти дольше запроса — возвращается запуск (`202`) и
-        прогресс виден в `CleanupRun`/`/admin/status`. `dry_run=true` пока не
-        поддерживается — `422 VALIDATION`. Если очистка уже идёт —
-        `409 CLEANUP_IN_PROGRESS`. Idempotency-Key текущей реализацией не
-        обрабатывается; каждый вызов создаёт новый запуск.
+        Тот же алгоритм, что в 00:00, с `trigger=manual`; защищённых типов
+        вложений нет, `task`/`task_source` refs не защищают blob. Может идти
+        дольше запроса — возвращается запуск (`202`) и прогресс виден в
+        `CleanupRun`/`/admin/status`. `dry_run=true` пока не поддерживается —
+        `422 VALIDATION`. Если очистка уже идёт — `409 CLEANUP_IN_PROGRESS`.
+        Idempotency-Key текущей реализацией не обрабатывается; каждый вызов
+        создаёт новый запуск.
       requestBody:
         required: false
         content:
@@ -1243,11 +1401,12 @@ paths:
     post:
       tags: [Admin]
       operationId: adminRemoveProtectedAttachment
-      summary: Снять защиту и удалить protected-вложение
+      summary: 'Запланировано: удалить вложение (legacy protected API)'
       description: |
         Запланировано; текущая реализация не регистрирует этот маршрут
-        (`404`). «Избранное» не protected и удаляется обычным
-        `DELETE /saved/{savedId}`/очисткой.
+        (`404`). В v2.1 защищённых вложений нет: `task`/`task_source` refs
+        используются только для ACL, `protected` всегда `false`.
+        «Избранное» удаляется обычным `DELETE /saved/{savedId}`/очисткой.
       x-implemented: false
       parameters:
         - $ref: '#/components/parameters/AttachmentId'
@@ -1831,7 +1990,7 @@ paths:
         Проверяет имя (UTF-8, 1–255 runes, без `\\ / CR LF NUL`), MIME,
         sha256 (64 hex), лимит файла (`min(2 ГиБ, Q)`) и квоту. При
         `used + reserved + size > Q + E` запускает force cleanup старейших
-        незащищённых blob'ов. Если не удалось — `507 QUOTA_EXCEEDED`; если
+        blob'ов (защищённых типов нет). Если не удалось — `507 QUOTA_EXCEEDED`; если
         мало диска (учитывается резерв `max(1 ГиБ, 10% тома)` и активные
         резервы) — `507 DISK_FULL`; если очистка идёт дольше 10 секунд —
         `503 CLEANUP_IN_PROGRESS` + `Retry-After`. Создаёт upload-сессию
@@ -2637,6 +2796,14 @@ components:
       schema:
         type: string
         format: uuid
+    UpdatePlatform:
+      name: platform
+      in: path
+      required: true
+      description: Платформа клиента; регистр не важен (сервер нормализует), значение — allow-list файлов
+      schema:
+        type: string
+        enum: [windows10, windows7, linux, android]
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -2700,6 +2867,11 @@ components:
       schema:
         type: string
         examples: ['bytes 0-1048575/104857600']
+    XChecksumSha256:
+      description: SHA-256 файла обновления (hex, нижний регистр); отсутствует, если не задан в манифесте
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
     XUploadReceived:
       description: Принято байт
       schema:
@@ -2900,7 +3072,7 @@ components:
                   reserved_bytes: 104857600
                   size: 104857600
                   quota_effective: 13958643712
-                  protected_bytes: 2147483648
+                  protected_bytes: 0
                 request_id: req_quota_01
             disk:
               value:
@@ -2915,7 +3087,9 @@ components:
   schemas:
     ErrorCode:
       type: string
-      description: Стабильный машинный код ошибки.
+      description: |
+        Стабильный машинный код ошибки. `PROTECTED_FILE` — legacy-код:
+        в v2.1 не возвращается, так как защищённых вложений нет.
       enum:
         - VALIDATION
         - AUTH_INVALID
@@ -3452,6 +3626,42 @@ components:
         disk_free_bytes:
           type: integer
           format: int64
+    ClientUpdate:
+      type: object
+      description: |
+        Ответ `GET /client/update` при наличии записи `latest[platform]` в
+        операторском манифесте. `sha256` и `notes` могут быть пустыми; клиент
+        проверяет hash после скачивания по `download_url`.
+      required:
+        - update_available
+        - latest_version
+        - download_url
+        - sha256
+        - mandatory
+        - notes
+      properties:
+        update_available:
+          type: boolean
+          description: true, если version не передан или старее latest_version
+        latest_version:
+          type: string
+          description: Версия последнего доступного файла из манифеста
+        download_url:
+          type: string
+          description: Относительный URL файла обновления на этом же сервере
+          example: /api/v1/client/update/file/windows10
+        sha256:
+          type: string
+          pattern: '^([0-9a-fA-F]{64})?$'
+          description: SHA-256 файла из манифеста; пустая строка, если не задан
+        mandatory:
+          type: boolean
+          description: |
+            true только если передан version, обновление доступно и version
+            ниже `minimum` для платформы
+        notes:
+          type: string
+          description: Примечания к релизу из манифеста; может быть пустой строкой
     LoginResponse:
       type: object
       required: [user, access_token, refresh_token, token_type, access_expires_in, refresh_expires_in, must_change_password, server]
@@ -3725,9 +3935,12 @@ components:
           maxLength: 254
         temporary_password:
           type: string
-          minLength: 10
+          minLength: 8
           maxLength: 256
-          description: Если не задан — сервер генерирует 16-символьный пароль
+          default: '11111111'
+          description: |
+            Если не задан — используется `11111111`; аккаунт всегда получает
+            `must_change_password=true`
     AdminUserCreateResponse:
       type: object
       required: [user, temporary_password]
@@ -3736,7 +3949,7 @@ components:
           $ref: '#/components/schemas/AdminUser'
         temporary_password:
           type: string
-          description: Показывается один раз; plaintext не хранится
+          description: Показывается один раз; это `11111111` или значение из запроса; plaintext не хранится
     AdminUserUpdateRequest:
       type: object
       minProperties: 1
@@ -3786,12 +3999,12 @@ components:
       properties:
         temporary_password:
           type: string
-          minLength: 10
+          minLength: 8
           maxLength: 256
         generate:
           type: boolean
           default: false
-          description: true или пустой temporary_password — сгенерировать
+          description: true или пустой temporary_password — сгенерировать 16-символьный
     ResetPasswordResponse:
       type: object
       required: [temporary_password, must_change_password, user]
@@ -3996,6 +4209,8 @@ components:
         Фактические счётчики `GET /admin/storage/usage`. `used`/`reserved`/
         `protected` и `*_bytes` — алиасы одинаковых значений; `saved_bytes`
         входит в `used`, но никогда не в `protected`.
+        `protected_bytes`/`protected` всегда `0`: защищённых типов вложений
+        нет, `task`/`task_source` refs не защищают blob.
       required:
         - quota_bytes
         - daily_extra_quota_bytes
@@ -4061,7 +4276,8 @@ components:
         protected_bytes:
           type: integer
           format: int64
-          description: Только активные задания (task/task_source)
+          const: 0
+          description: Всегда 0; task/task_source refs — только ACL, не защита от очистки
         saved_bytes:
           type: integer
           format: int64
@@ -4077,7 +4293,8 @@ components:
         protected:
           type: integer
           format: int64
-          description: Alias protected_bytes
+          const: 0
+          description: Alias protected_bytes; всегда 0
         effective_used:
           type: integer
           format: int64
@@ -4119,6 +4336,7 @@ components:
           description: '`quota_exceeded`, `disk_full`, `protected_over_quota`, `cleanup_in_progress` или null'
         protected_over_quota:
           type: boolean
+          description: Всегда false в v2.1, так как protected_bytes всегда 0
         cleanup_running:
           type: boolean
         last_cleanup_at:
@@ -4181,6 +4399,7 @@ components:
         skipped_protected_bytes:
           type: integer
           format: int64
+          description: Всегда 0; защищённых типов вложений нет
         error:
           type: [string, 'null']
         details:
@@ -4465,7 +4684,8 @@ components:
           enum: [cleanup, quota_exceeded, disk_pressure, manual, admin_override, message_deleted, unlinked, null]
         protected:
           type: boolean
-          description: Активное задание (task/task_source) защищает blob
+          const: false
+          description: Legacy-поле; всегда false — task/task_source не защищают blob
         saved_reference:
           type: boolean
           description: Есть saved ref; никогда не означает protected
@@ -5123,6 +5343,8 @@ components:
         asyncapi.yaml. `task.reopened` добавлен вместе с reopen API.
         `chat.updated` и `chat.member_removed` зарезервированы в контракте,
         но текущая реализация их пока не пишет.
+        `history.pruned` (v2.1) пишется по одному событию на затронутый чат
+        после ежегодной очистки истории; data: `chat_id`, `count`, `year`.
       enum:
         - message.created
         - message.updated
@@ -5141,6 +5363,7 @@ components:
         - task.cancelled
         - task.reopened
         - read.updated
+        - history.pruned
     EventEnvelope:
       type: object
       required: [seq, type, ts, data]

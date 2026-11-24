@@ -8,9 +8,12 @@
 #include <QDate>
 #include <QDateEdit>
 #include <QDateTime>
+#include <QFile>
+#include <QFrame>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -18,6 +21,7 @@
 #include <QSharedPointer>
 #include <QSignalSpy>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QtTest>
@@ -258,6 +262,68 @@ private:
                             {QStringLiteral("message"), taskMessageJson()},
                             {QStringLiteral("seq"), 10},
                         });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/v1/uploads") {
+            const qint64 size = static_cast<qint64>(
+                payload.value(QStringLiteral("size")).toDouble());
+            respondJson(
+                socket, 201,
+                QJsonObject{
+                    {QStringLiteral("id"), QStringLiteral("task-up")},
+                    {QStringLiteral("user_id"), QStringLiteral("user-1")},
+                    {QStringLiteral("filename"),
+                     payload.value(QStringLiteral("filename")).toString()},
+                    {QStringLiteral("size"), static_cast<double>(size)},
+                    {QStringLiteral("sha256"),
+                     payload.value(QStringLiteral("sha256")).toString()},
+                    {QStringLiteral("mime"),
+                     payload.value(QStringLiteral("mime")).toString()},
+                    {QStringLiteral("chunk_size"), 4},
+                    {QStringLiteral("received_bytes"), 0},
+                    {QStringLiteral("reserved_bytes"),
+                     static_cast<double>(size)},
+                    {QStringLiteral("status"), QStringLiteral("active")},
+                    {QStringLiteral("created_at"), isoNow()},
+                });
+            return;
+        }
+
+        if (method == "PUT" && path == "/api/v1/uploads/task-up") {
+            respond(socket, 204, QByteArray(), QByteArray());
+            return;
+        }
+
+        if (method == "POST"
+            && path == "/api/v1/uploads/task-up/complete") {
+            respondJson(
+                socket, 200,
+                QJsonObject{
+                    {QStringLiteral("upload"),
+                     QJsonObject{
+                         {QStringLiteral("id"), QStringLiteral("task-up")},
+                         {QStringLiteral("status"),
+                          QStringLiteral("completed")},
+                         {QStringLiteral("attachment_id"),
+                          QStringLiteral("att-task-1")},
+                     }},
+                    {QStringLiteral("attachment"),
+                     QJsonObject{
+                         {QStringLiteral("id"),
+                          QStringLiteral("att-task-1")},
+                         {QStringLiteral("filename"),
+                          QStringLiteral("task.txt")},
+                         {QStringLiteral("mime"),
+                          QStringLiteral("text/plain")},
+                         {QStringLiteral("size"), 8},
+                         {QStringLiteral("sha256"),
+                          QString(64, QLatin1Char('c'))},
+                         {QStringLiteral("kind"), QStringLiteral("file")},
+                         {QStringLiteral("created_at"), isoNow()},
+                         {QStringLiteral("protected"), false},
+                     }},
+                });
             return;
         }
 
@@ -532,6 +598,25 @@ private slots:
         QVERIFY(normal->isChecked());
         QVERIFY(!due->isEnabled());
         QCOMPARE(dialog.dueDate(), QString());
+        QCOMPARE(normal->text(), QStringLiteral("Обычное"));
+        QCOMPARE(deadline->text(), QStringLiteral("К сроку"));
+        QCOMPARE(urgent->text(), QStringLiteral("Срочно"));
+        QVERIFY(!normal->text().contains(QStringLiteral("сер")));
+        QVERIFY(!deadline->text().contains(QStringLiteral("жёлт")));
+        QVERIFY(!urgent->text().contains(QStringLiteral("красн")));
+        auto *priorityBox = dialog.findChild<QFrame *>(
+            QStringLiteral("taskPriorityBox"));
+        QVERIFY(priorityBox);
+        QVERIFY(priorityBox->styleSheet().contains(QStringLiteral("#7A7A7A")));
+        QVERIFY(priorityBox->styleSheet().contains(QStringLiteral("#D4A017")));
+        QVERIFY(priorityBox->styleSheet().contains(QStringLiteral("#C62828")));
+        auto *attach = dialog.findChild<QPushButton *>(
+            QStringLiteral("taskAttachButton"));
+        QVERIFY(attach);
+        auto *attachHint = dialog.findChild<QLabel *>(
+            QStringLiteral("taskAttachmentsHint"));
+        QVERIFY(attachHint);
+        QVERIFY(attachHint->text().contains(QStringLiteral("автоочист")));
 
         urgent->setChecked(true);
         QVERIFY(urgent->isChecked());
@@ -624,6 +709,49 @@ private slots:
         QVERIFY(!m_server.lastCreateIdempotency.isEmpty());
         QVERIFY(!m_server.lastCreateBody.contains("password"));
         QVERIFY(!m_server.lastCreateBody.contains("attachment_ids"));
+    }
+
+    void taskDialogUploadsAttachmentAndSubmitsIds()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath(QStringLiteral("task.txt"));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("taskbody");
+        file.close();
+
+        TaskDialog dialog(m_api, QStringLiteral("chat-1"),
+                          QStringLiteral("msg-1"), QStringLiteral("user-2"),
+                          QStringLiteral("Иван Петров"), nullptr);
+        dialog.attachFiles(QStringList{path});
+        QTRY_COMPARE_WITH_TIMEOUT(dialog.attachmentCount(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(dialog.attachmentIds().size(), 1, 5000);
+        QCOMPARE(dialog.attachmentIds().first(),
+                 QStringLiteral("att-task-1"));
+        auto *attachHint = dialog.findChild<QLabel *>(
+            QStringLiteral("taskAttachmentsHint"));
+        QVERIFY(attachHint);
+        QVERIFY(attachHint->text().contains(QStringLiteral("не защищены")));
+
+        auto *title = dialog.findChild<QLineEdit *>(
+            QStringLiteral("taskTitleEdit"));
+        auto *issue = dialog.findChild<QPushButton *>(
+            QStringLiteral("taskIssueButton"));
+        QVERIFY(title);
+        QVERIFY(issue);
+        title->setText(QStringLiteral("Задание с файлом"));
+        QSignalSpy created(m_api, &ApiClient::taskCreated);
+        QTRY_VERIFY_WITH_TIMEOUT(issue->isEnabled(), 5000);
+        issue->click();
+        QTRY_COMPARE_WITH_TIMEOUT(created.count(), 1, 5000);
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+        const QJsonObject body =
+            QJsonDocument::fromJson(m_server.lastCreateBody).object();
+        const QJsonArray ids =
+            body.value(QStringLiteral("attachment_ids")).toArray();
+        QCOMPARE(ids.size(), 1);
+        QCOMPARE(ids.first().toString(), QStringLiteral("att-task-1"));
     }
 
     void taskApiListCreateStatusCancelReopen()

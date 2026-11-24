@@ -19,16 +19,16 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("schema version = %d, want 5", version)
 	}
 	// Re-running migrations must be a no-op.
 	again, err := Migrate(context.Background(), database)
 	if err != nil {
 		t.Fatalf("Migrate again: %v", err)
 	}
-	if again != 4 {
-		t.Fatalf("second schema version = %d, want 4", again)
+	if again != 5 {
+		t.Fatalf("second schema version = %d, want 5", again)
 	}
 
 	requiredTables := []string{
@@ -67,7 +67,7 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 		}
 	}
 	columns = tableColumns(t, database, "settings")
-	for _, column := range []string{"quota_bytes", "daily_extra_quota_bytes", "cleanup_bytes", "server_epoch"} {
+	for _, column := range []string{"quota_bytes", "daily_extra_quota_bytes", "cleanup_bytes", "server_epoch", "history_pruned_year"} {
 		if !columns[column] {
 			t.Errorf("settings missing column %q", column)
 		}
@@ -99,6 +99,19 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 		if !tableColumns(t, database, "tasks")[column] {
 			t.Errorf("tasks missing column %q", column)
 		}
+	}
+	// Retention/history migration (v5). Task refs are ACL-only and must not
+	// mark blobs as protected.
+	if !tableColumns(t, database, "settings")["history_pruned_year"] {
+		t.Error("settings missing history_pruned_year column")
+	}
+	var protectedRows int
+	if err := database.QueryRow(
+		`SELECT COUNT(*) FROM blobs WHERE protected_ref_count <> 0`).Scan(&protectedRows); err != nil {
+		t.Fatalf("count protected blobs: %v", err)
+	}
+	if protectedRows != 0 {
+		t.Errorf("blobs with protected_ref_count <> 0: %d", protectedRows)
 	}
 	// "Saved" must not be protected from cleanup.
 	if tableColumns(t, database, "saved_items")["protected"] {

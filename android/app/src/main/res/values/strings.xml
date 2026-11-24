@@ -30,14 +30,14 @@
     <string name="login_title">Вход по логину и паролю</string>
     <string name="login_subtitle">Резервный способ. Основной — QR-код из desktop-клиента.</string>
     <string name="login_server_label">Адрес сервера</string>
-    <string name="login_server_hint">Например, 192.168.1.10:8443</string>
+    <string name="login_server_hint">По умолчанию https://192.168.10.6:8443</string>
     <string name="login_fingerprint_label">Отпечаток сертификата (SHA-256)</string>
     <string name="login_fingerprint_hint">64 шестнадцатеричных символа</string>
     <string name="login_username_label">Логин</string>
     <string name="login_password_label">Пароль</string>
     <string name="login_button">Войти</string>
     <string name="login_back">Назад к QR-коду</string>
-    <string name="login_password_note">Пароль не сохраняется на устройстве.</string>
+    <string name="login_password_note">Пароль не сохраняется на устройстве. Адрес по умолчанию — 192.168.10.6:8443; его можно изменить.</string>
 
     <string name="chats_title">Чаты</string>
     <string name="chats_empty_title">Пока нет чатов</string>
@@ -102,7 +102,28 @@
     <string name="new_chat_empty">Сотрудники не найдены. Проверьте Wi-Fi/LAN и повторите.</string>
     <string name="cancel">Отмена</string>
     <string name="password_change_required_title">Требуется смена пароля</string>
-    <string name="password_change_required_text">Сервер требует сменить временный пароль. Смена пароля в Android-клиенте пока не реализована: смените пароль в desktop-клиенте и войдите заново.</string>
+    <string name="password_change_required_text">Сервер требует сменить временный пароль. Смена пароля доступна в этом приложении: после успеха чаты откроются автоматически.</string>
+    <string name="password_change_title">Смена временного пароля</string>
+    <string name="password_change_subtitle">Администратор выдал временный пароль. Замените его, чтобы открыть чаты и задания.</string>
+    <string name="password_change_current_label">Текущий (временный) пароль</string>
+    <string name="password_change_new_label">Новый пароль</string>
+    <string name="password_change_confirm_label">Повторите новый пароль</string>
+    <string name="password_change_hint">Не менее 10 символов; новый пароль должен отличаться от временного. Пароль не сохраняется на устройстве.</string>
+    <string name="password_change_submit">Сменить пароль</string>
+    <string name="password_change_logout">Выйти из аккаунта</string>
+
+    <string name="update_title">Доступно обновление LanChat</string>
+    <string name="update_version">Версия %1$s</string>
+    <string name="update_mandatory">Обязательное обновление: эта версия больше не поддерживается сервером.</string>
+    <string name="update_notes_label">Что нового:</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_install">Установить</string>
+    <string name="update_later">Позже</string>
+    <string name="update_downloading">Скачивание обновления… %1$d%%</string>
+    <string name="update_downloading_unknown">Скачивание обновления…</string>
+    <string name="update_ready">Обновление скачано. Нажмите «Установить» и подтвердите установку в Android.</string>
+    <string name="update_open_settings">Открыть настройки</string>
+    <string name="update_install_note">APK скачивается с вашего сервера по защищённому соединению. Android предупредит об установке из неизвестного источника.</string>
     <string name="notifications_disabled_title">Уведомления отключены</string>
     <string name="notifications_disabled_text">Сообщения и задания не будут показываться в шторке. Включите уведомления в настройках Android.</string>
     <string name="notifications_open_settings">Открыть настройки</string>

@@ -1,14 +1,21 @@
-# Protocol v2 (DRAFT, synced with server)
+# Protocol v2.1 (DRAFT, synced with server)
 
-**Статус:** DRAFT v2, синхронизирован с текущей реализацией `server/` (2026-11-24). Не финальный контракт. Владелец — поток W1. Любое изменение API/схемы/события — через review W2/W7/W8 и интегратора.
+**Статус:** DRAFT v2.1, синхронизирован с текущей реализацией `server/` (2026-11-24). Не финальный контракт. Владелец — поток W1. Любое изменение API/схемы/события — через review W2/W7/W8 и интегратора.
 
 ## 0. Машинночитаемые контракты
 
-- [`openapi.yaml`](openapi.yaml) — OpenAPI 3.1: REST `/api/v1`, auth/pairing, users/admin, storage Q/E/C, chats/messages/saved, uploads/files, tasks, sync/snapshot, server info/health/CA, TLS. Явно описаны коды ошибок, идемпотентность (только `POST /tasks` + `client_msg_id`), правило Q+E, «Избранное» как не-protected и admin RDP. Операции, которых ещё нет в сервере, помечены `x-implemented: false`.
-- [`asyncapi.yaml`](asyncapi.yaml) — AsyncAPI 3.0: WSS `/api/v1/ws`, `hello`, `event`, `ping`/`pong`, каталог событий `message.*`, `file.deleted`/`attachment.deleted`, `chat.*`, `task.*` (включая `task.reopened` и карточку задания), `read.updated`, ephemeral `presence.changed`/`typing`.
+- [`openapi.yaml`](openapi.yaml) — OpenAPI 3.1: REST `/api/v1`, auth/pairing, users/admin, storage Q/E/C, chats/messages/saved, uploads/files, tasks, sync/snapshot, server info/health/CA, TLS, client update. Явно описаны коды ошибок, идемпотентность (только `POST /tasks` + `client_msg_id`), правило Q+E, «Избранное» и task/task_source как не-protected, admin RDP. Операции, которых ещё нет в сервере, помечены `x-implemented: false`.
+- [`asyncapi.yaml`](asyncapi.yaml) — AsyncAPI 3.0: WSS `/api/v1/ws`, `hello`, `event`, `ping`/`pong`, каталог событий `message.*`, `file.deleted`/`attachment.deleted`, `chat.*`, `task.*` (включая `task.reopened` и карточку задания), `read.updated`, `history.pruned`, ephemeral `presence.changed`/`typing`.
 - [`fixtures/`](fixtures/) — общие JSON-примеры для contract-тестов и кодогенерации: `login-response.json`, `chat.json`, `message.json`, `task-card.json`, `task-deadline.json`, `task-urgent.json`, `task-reopened-event.json`, `storage.json`, `pairing.json`, `event.json`. В `storage.json` и `pairing.json` по два объекта; `event.json` и `task-reopened-event.json` — `EventEnvelope` для REST `/sync` (WS-обёртка описана в `asyncapi.yaml`).
 
 При расхождении YAML с прозой этого README приоритет у YAML для машинных полей; продуктовые правила уточняются в `docs/11-v2-changes.md` и на review. Тяжёлые валидаторы/зависимости не добавлены; синтаксис YAML проверяется `python3 -c "import yaml; yaml.safe_load(open('protocol/openapi.yaml'))"` (аналогично для `asyncapi.yaml`), локальные `$ref` и уникальность `operationId` — скриптом в CI/review.
+
+### 0.1 Что нового в v2.1
+
+- **Обновления клиентов:** публичные `GET /client/update?platform=...&version=...` (ответ `ClientUpdate`, `204` без манифеста, `422` для неизвестной платформы) и `GET|HEAD /client/update/file/{platform}` (`application/octet-stream`, `Range`/`206`, `X-Checksum-Sha256`, `404` без файла). Манифест `manifest.json` — операторский файл в `LANCHAT_UPDATE_DIR`, вне БД.
+- **Ежегодная очистка истории:** 1 января 00:00 по локальному времени сервера (с catch-up при старте) в каждом чате остаются 10 последних сообщений; в `/sync` и WS приходит `history.pruned` с `{chat_id, count, year}` — по событию на затронутый чат. Строки заданий и `task_events` сохраняются, но старые карточки-сообщения могут быть удалены. Повторный запуск за тот же год идемпотентен (`settings.history_pruned_year`).
+- **`task`/`task_source` не protected:** эти refs дают только ACL-доступ к файлам задания; `Attachment.protected` всегда `false`, `StorageUsage.protected_bytes`/`protected` всегда `0`. Автоочистка может удалить файл задания.
+- **`POST /admin/users`:** без `temporary_password` используется `11111111`, `must_change_password=true` всегда. Минимум для временного пароля — 8 символов.
 
 ## 1. База
 
@@ -163,6 +170,7 @@ HTTP: 200/201/204, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503, 507, 500. `
 | `chat.created` | chat, members |
 | `chat.member_added/removed` | chat_id, user_id |
 | `read.updated` | chat_id, user_id, last_read_seq |
+| `history.pruned` | chat_id, count, year (v2.1; по событию на чат после годовой очистки) |
 | `task.created` | task, message |
 | `task.updated` | task |
 | `task.status_changed` | task_id, status, actor_id |
@@ -194,14 +202,14 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 | DELETE | `/admin/users/{id}/sessions/{sessionId}` | admin; `204` (чужая — `404`) |
 | GET | `/admin/status` | admin; сводка db/storage/disk/counts/cleanup/tls |
 | GET/PUT | `/admin/storage` | admin; `quota_bytes`, `daily_extra_quota_bytes`, `cleanup_bytes` |
-| GET | `/admin/storage/usage` | admin; used, reserved, protected, Q+E, disk |
+| GET | `/admin/storage/usage` | admin; used, reserved, protected (всегда 0), Q+E, disk |
 | POST | `/admin/storage/cleanup` | admin |
 | GET | `/admin/users/{id}/support` | admin; RDP host/port/enabled, hostname, last_ip |
 | POST | `/admin/users/{id}/rdp-audit` | admin; `204`; target host/port должен совпадать с support |
 | GET | `/admin/audit` | admin |
-| POST | `/admin/protected/{attachment_id}/remove` | admin; снять защиту/удалить protected, тело: `{reason}`; аудит + уведомление владельца |
+| POST | `/admin/protected/{attachment_id}/remove` | admin; запланировано (`x-implemented: false`); в v2.1 защищённых вложений нет |
 
-**Текущая реализация:** `/admin/protected/{id}/remove` не реализован (`x-implemented: false`). «Избранное» не protected и удаляется штатной очисткой/`DELETE /saved/{id}`.
+**Текущая реализация:** `/admin/protected/{id}/remove` не реализован (`x-implemented: false`). В v2.1 `task`/`task_source` не защищают файлы: `protected` всегда `false`, `protected_bytes` всегда `0`. «Избранное» также не protected и удаляется штатной очисткой/`DELETE /saved/{id}`.
 
 Создание пользователя:
 
@@ -214,11 +222,11 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
   "department": "ИТ",
   "role": "employee",
   "manager_id": "...",
-  "temporary_password": "..." // необязательно; иначе сервер сгенерирует
+  "temporary_password": "..." // необязательно; иначе 11111111
 }
 ```
 
-Пароль показывается один раз; `must_change_password=true`. Сервер не хранит plaintext. `workplace`/`department` — строки (не UUID-объекты), `server_generated` не поддерживается.
+Пароль показывается один раз; `must_change_password=true` всегда. Сервер не хранит plaintext. Временный пароль — минимум 8 символов; без `temporary_password` используется `11111111`. `workplace`/`department` — строки (не UUID-объекты), `server_generated` не поддерживается.
 
 ## 7. Чаты и сообщения
 
@@ -289,9 +297,11 @@ Ephemeral-события не попадают в `/sync`; после reconnect 
 }
 ```
 
-`507` — `QUOTA_EXCEEDED`/`DISK_FULL`; `413` — слишком большой; `422` — неверный hash/MIME; `503 CLEANUP_IN_PROGRESS` + `Retry-After` — идёт очистка. При `used + size > Q + E` сервер сначала удаляет старые незащищённые файлы; «Избранное» не protected и может быть удалено. Запись за `declared_size` отклоняется; filename санитизируется для `Content-Disposition` (CR/LF/кавычки/Unicode).
+`507` — `QUOTA_EXCEEDED`/`DISK_FULL`; `413` — слишком большой; `422` — неверный hash/MIME; `503 CLEANUP_IN_PROGRESS` + `Retry-After` — идёт очистка. При `used + size > Q + E` сервер сначала удаляет самые старые blob'ы; защищённых типов вложений нет, поэтому «Избранное» и файлы заданий (`task`/`task_source`) могут быть удалены. Запись за `declared_size` отклоняется; filename санитизируется для `Content-Disposition` (CR/LF/кавычки/Unicode).
 
 Скачивание: `Range`, `ETag` (sha256), `Content-Disposition` с RFC 5987; `410` для tombstone. **ID файла — `attachment_id`; `blob_id`/путь не публикуются.** ACL — объединение активных `attachment_refs`: пользователь имеет доступ, если состоит в чате сообщения, владеет `saved`-ссылкой или участвует в задании (`task`/`task_source`). ACL проверяется на attachment, не на blob; один blob может иметь несколько refs с разными правами. `save`/`forward` не расширяют права: нельзя сохранить/переслать то, чего не видишь.
+
+`task`/`task_source` refs — только ACL: они **не защищают** blob от очистки. В v2.1 `Attachment.protected` всегда `false`, а `StorageUsage.protected_bytes`/`protected` всегда `0`; годовая очистка истории также отзывает message-refs, после чего вложения становятся кандидатами на удаление (если их не удерживает другая ссылка).
 
 ## 9. Задания
 
@@ -371,7 +381,7 @@ Client → server:
 - создание задания: `manager|admin`;
 - изменение чужого задания: `admin` или creator;
 - смена статуса: assignee/creator/admin; manager — только если он creator/assignee;
-- админское снятие защиты/удаление protected-файла — отдельный endpoint, только admin, с аудитом и уведомлением владельца;
+- админское удаление вложения через legacy endpoint `/admin/protected/{id}/remove` (запланировано); в v2.1 защищённых классов нет, аудит — через `admin.*`/`file.deleted`;
 - admin видит задание целиком, но цитата/вложения исходного сообщения из чужого чата не раскрываются: только task-вложения и метаданные; иначе admin обходит запрет на чтение чужих чатов.
 
 Никаких «UI скрыл — значит нельзя». Тесты на IDOR обязательны.
@@ -389,7 +399,8 @@ Client → server:
 ## 13. Совместимость
 
 - `protocol` integer; сервер поддерживает N и N-1 минорные версии.
-- Старый клиент при несовместимости получает `426 VERSION_UNSUPPORTED` с ссылкой на обновление.
+- Старый клиент при несовместимости получает `426 VERSION_UNSUPPORTED`; обновление — `GET /client/update?platform=&version=` (ответ `ClientUpdate`; `204` — манифеста нет; `422` — неизвестная платформа). Файл — `GET|HEAD /client/update/file/{platform}` (`application/octet-stream`, `Range`, `X-Checksum-Sha256`, `404` если файла нет). Endpoint публичный.
+- Ежегодная очистка текстовой истории: 1 января 00:00 локального времени сервера в каждом чате остаются 10 последних сообщений. Клиент получает `history.pruned` (`chat_id`, `count`, `year`) в `/sync`/WS и перезапрашивает историю; строки заданий и `task_events` сохраняются, старые карточки-сообщения могут быть удалены. Пропуск года идемпотентен.
 - Новые поля — аддитивно; клиент игнорирует неизвестные.
 - Ломающие изменения — только с новой версией пути/заголовком и миграцией.
 - `GET /snapshot?message_limit_per_chat=` — граница полной синхронизации; события после `snapshot_seq` догоняются через `/sync`.
@@ -410,6 +421,6 @@ Client → server:
 
 ## 15. Текущее состояние реализации
 
-- **Реализовано в server:** `/health`, `/server/info`, `/server/ca`, bootstrap/login/refresh/logout, QR-pairing, `/me` (RDP opt-in), `/me/sessions`, `/users`, admin users (create/patch/reset/revoke/disable/enable/sessions/support/status), admin storage Q/E/C + usage + cleanup + audit, chats (list/create/get), messages (history/send/edit/delete/read), personal pins, saved items/files, uploads/files (chunked, Range/ETag, cleanup Q+E), tasks (create/list/get/update/status/cancel/reopen, card, protection), `/sync`, `/snapshot`, `/ws`.
+- **Реализовано в server:** `/health`, `/server/info`, `/server/ca`, `GET /client/update` и `GET|HEAD /client/update/file/{platform}`, bootstrap/login/refresh/logout, QR-pairing, `/me` (RDP opt-in), `/me/sessions`, `/users`, admin users (create/patch/reset/revoke/disable/enable/sessions/support/status), admin storage Q/E/C + usage + cleanup + audit, chats (list/create/get), messages (history/send/edit/delete/read), personal pins, saved items/files, uploads/files (chunked, Range/ETag, cleanup Q+E), tasks (create/list/get/update/status/cancel/reopen, card), annual history prune + `history.pruned`, `/sync`, `/snapshot`, `/ws`.
 - **Пока не реализовано (`x-implemented: false`):** `PATCH /chats/{id}`, `/chats/{id}/members` (add/remove), `/chats/{id}/search`, `/messages/{id}/forward`, `GET /users/{id}`, `GET /admin/users/{id}`, `/admin/protected/{id}/remove`; presence/typing события.
 - **Расхождение статусов:** `POST /admin/users/{id}/disable` и `/enable` фактически отвечают `200 {user}` (не `204`); `revoke-sessions` — `204`, `rdp-audit` — `204`.

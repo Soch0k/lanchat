@@ -6,6 +6,7 @@
 #include "cache.h"
 #include "chatpage.h"
 #include "loginwidget.h"
+#include "passworddialog.h"
 #include "rdpsettingsdialog.h"
 #include "securestore.h"
 #include "taskspage.h"
@@ -19,13 +20,17 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QImage>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -257,6 +262,176 @@ public:
     }
 };
 
+// Скрытые с основного экрана входа параметры подключения: сервер, CA,
+// fingerprint и проверка доступности. Настройки сохраняет MainWindow, чтобы
+// не дублировать AppConfig внутри виджета.
+class ConnectionSettingsDialog : public QDialog
+{
+public:
+    ConnectionSettingsDialog(ApiClient *api, const QString &serverUrl,
+                             const QString &caFile,
+                             const QString &fingerprint,
+                             QWidget *parent = nullptr)
+        : QDialog(parent)
+        , m_api(api)
+    {
+        setWindowTitle(QStringLiteral("Настройки подключения"));
+        setModal(true);
+        setMinimumWidth(520);
+
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(18, 16, 18, 14);
+        layout->setSpacing(10);
+
+        auto *heading = new QLabel(
+            QStringLiteral("Сервер и проверка TLS"), this);
+        heading->setStyleSheet(QStringLiteral("font-size: 17px; font-weight: 600;"));
+        layout->addWidget(heading);
+
+        auto *hint = new QLabel(
+            QStringLiteral("Эти параметры нужны только для закрытого контура. "
+                           "Проверка цепочки сертификатов не отключается; "
+                           "fingerprint — дополнительный pin."),
+            this);
+        hint->setWordWrap(true);
+        hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        layout->addWidget(hint);
+
+        auto *form = new QFormLayout;
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setVerticalSpacing(8);
+
+        m_serverEdit = new QLineEdit(serverUrl, this);
+        m_serverEdit->setObjectName(QStringLiteral("connectionServerUrl"));
+        m_serverEdit->setPlaceholderText(
+            QStringLiteral("https://192.168.10.6:8443"));
+        form->addRow(QStringLiteral("Адрес сервера:"), m_serverEdit);
+
+        auto *caRow = new QWidget(this);
+        auto *caLayout = new QHBoxLayout(caRow);
+        caLayout->setContentsMargins(0, 0, 0, 0);
+        caLayout->setSpacing(6);
+        m_caEdit = new QLineEdit(caFile, caRow);
+        m_caEdit->setObjectName(QStringLiteral("connectionCaFile"));
+        m_caEdit->setPlaceholderText(
+            QStringLiteral("Встроенный CA или /path/to/ca.crt"));
+        auto *browse = new QPushButton(QStringLiteral("Обзор…"), caRow);
+        caLayout->addWidget(m_caEdit, 1);
+        caLayout->addWidget(browse);
+        form->addRow(QStringLiteral("CA-сертификат:"), caRow);
+
+        m_fingerprintEdit = new QLineEdit(fingerprint, this);
+        m_fingerprintEdit->setObjectName(QStringLiteral("connectionFingerprint"));
+        m_fingerprintEdit->setPlaceholderText(
+            QStringLiteral("SHA-256 leaf, hex (необязательно)"));
+        form->addRow(QStringLiteral("Fingerprint:"), m_fingerprintEdit);
+        layout->addLayout(form);
+
+        auto *checkRow = new QHBoxLayout;
+        m_checkButton = new QPushButton(
+            QStringLiteral("Проверить соединение"), this);
+        m_checkButton->setObjectName(QStringLiteral("connectionCheckButton"));
+        checkRow->addWidget(m_checkButton);
+        m_checkStatus = new QLabel(this);
+        m_checkStatus->setWordWrap(true);
+        checkRow->addWidget(m_checkStatus, 1);
+        layout->addLayout(checkRow);
+
+        auto *buttons = new QDialogButtonBox(
+            QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
+        buttons->button(QDialogButtonBox::Save)
+            ->setText(QStringLiteral("Сохранить"));
+        buttons->button(QDialogButtonBox::Cancel)
+            ->setText(QStringLiteral("Отмена"));
+        connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        layout->addWidget(buttons);
+
+        connect(browse, &QPushButton::clicked, this, [this]() {
+            const QString fileName = QFileDialog::getOpenFileName(
+                this, QStringLiteral("Выбрать CA-сертификат"),
+                m_caEdit->text().trimmed(),
+                QStringLiteral("Сертификаты (*.pem *.crt *.cer *.der);;Все файлы (*)"));
+            if (!fileName.isEmpty()) {
+                m_caEdit->setText(fileName);
+            }
+        });
+
+        connect(m_checkButton, &QPushButton::clicked, this, [this]() {
+            if (!m_api) {
+                return;
+            }
+            QString error;
+            if (!m_api->setServerUrl(m_serverEdit->text().trimmed())) {
+                m_checkStatus->setText(
+                    QStringLiteral("Некорректный адрес сервера."));
+                return;
+            }
+            if (!m_api->setTlsOptions(m_caEdit->text().trimmed(),
+                                      m_fingerprintEdit->text().trimmed(),
+                                      &error)) {
+                m_checkStatus->setText(QStringLiteral("TLS: ") + error);
+                return;
+            }
+            m_checking = true;
+            m_checkStatus->setText(QStringLiteral("Проверка…"));
+            m_checkButton->setEnabled(false);
+            m_api->checkHealth();
+        });
+        connect(m_api, &ApiClient::healthSucceeded, this,
+                [this](const QJsonObject &info) {
+                    if (!m_checking) {
+                        return;
+                    }
+                    m_checking = false;
+                    m_checkButton->setEnabled(true);
+                    const QJsonObject server =
+                        info.value(QStringLiteral("server")).toObject();
+                    QString name = info.value(QStringLiteral("name")).toString();
+                    if (name.isEmpty()) {
+                        name = server.value(QStringLiteral("name")).toString();
+                    }
+                    m_checkStatus->setText(
+                        name.isEmpty()
+                            ? QStringLiteral("Сервер доступен.")
+                            : QStringLiteral("Сервер доступен: ") + name);
+                });
+        connect(m_api, &ApiClient::requestFailed, this,
+                [this](const QString &operation, const QString &message) {
+                    if (!m_checking
+                        || operation != QStringLiteral("health")) {
+                        return;
+                    }
+                    m_checking = false;
+                    m_checkButton->setEnabled(true);
+                    m_checkStatus->setText(
+                        QStringLiteral("Ошибка: ") + message);
+                });
+    }
+
+    QString serverUrl() const
+    {
+        return m_serverEdit->text().trimmed();
+    }
+    QString caFile() const
+    {
+        return m_caEdit->text().trimmed();
+    }
+    QString fingerprint() const
+    {
+        return m_fingerprintEdit->text().trimmed();
+    }
+
+private:
+    ApiClient *m_api = nullptr;
+    QLineEdit *m_serverEdit = nullptr;
+    QLineEdit *m_caEdit = nullptr;
+    QLineEdit *m_fingerprintEdit = nullptr;
+    QPushButton *m_checkButton = nullptr;
+    QLabel *m_checkStatus = nullptr;
+    bool m_checking = false;
+};
+
 } // namespace
 
 MainWindow::MainWindow(AppConfig *config, QWidget *parent)
@@ -283,8 +458,8 @@ MainWindow::MainWindow(AppConfig *config, QWidget *parent)
 
     connect(m_login, &LoginWidget::loginRequested, this,
             &MainWindow::onLoginRequested);
-    connect(m_login, &LoginWidget::healthRequested, this,
-            &MainWindow::onHealthRequested);
+    connect(m_login, &LoginWidget::settingsRequested, this,
+            &MainWindow::showConnectionSettings);
     connect(m_api, &ApiClient::loginSucceeded, this,
             &MainWindow::onLoginSucceeded);
     connect(m_api, &ApiClient::healthSucceeded, this,
@@ -298,6 +473,10 @@ MainWindow::MainWindow(AppConfig *config, QWidget *parent)
             &MainWindow::onRefreshFailed);
     connect(m_api, &ApiClient::pairingStarted, this,
             &MainWindow::onPairingStarted);
+    connect(m_api, &ApiClient::passwordChangeRequired, this,
+            &MainWindow::onPasswordChangeRequired);
+    connect(m_api, &ApiClient::clientUpdateChecked, this,
+            &MainWindow::onClientUpdateChecked);
 
     connect(m_chatPage, &ChatPage::logoutRequested, this,
             [this](const QString &reason) { endSession(reason, false); });
@@ -387,21 +566,53 @@ MainWindow::MainWindow(AppConfig *config, QWidget *parent)
         qWarning() << "Системный трей недоступен: закрытие окна завершит приложение.";
     }
 
-    m_login->setTlsSettings(m_config->tlsCaFile(), m_config->tlsFingerprint());
+    const QString caFile = m_config->ensureBundledCa();
+    m_login->setTlsSettings(caFile, m_config->tlsFingerprint());
     QString tlsError;
-    if (!applyTlsSettings(m_config->tlsCaFile(), m_config->tlsFingerprint(),
-                          &tlsError)) {
+    if (!applyTlsSettings(caFile, m_config->tlsFingerprint(), &tlsError)) {
         qWarning() << "TLS-настройки не применены:" << tlsError;
         m_login->showError(QStringLiteral("TLS: ") + tlsError);
     } else {
         tryRestoreSession();
     }
+    // Проверка обновлений не ждёт входа и не блокирует окно.
+    m_api->checkForUpdate();
 }
 
 void MainWindow::setupUi()
 {
-    m_stack = new QStackedWidget(this);
-    setCentralWidget(m_stack);
+    auto *central = new QWidget(this);
+    auto *centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+
+    m_updateBanner = new QFrame(central);
+    m_updateBanner->setObjectName(QStringLiteral("updateBanner"));
+    m_updateBanner->setStyleSheet(QStringLiteral(
+        "QFrame#updateBanner { background: #FFF4D6; border-bottom: 1px solid #E3C46A; }"
+        "QLabel#updateLabel { color: #5A4300; }"));
+    auto *updateLayout = new QHBoxLayout(m_updateBanner);
+    updateLayout->setContentsMargins(12, 7, 10, 7);
+    updateLayout->setSpacing(10);
+    m_updateLabel = new QLabel(m_updateBanner);
+    m_updateLabel->setObjectName(QStringLiteral("updateLabel"));
+    m_updateLabel->setWordWrap(true);
+    m_updateLabel->setTextFormat(Qt::PlainText);
+    updateLayout->addWidget(m_updateLabel, 1);
+    m_updateButton = new QPushButton(
+        QStringLiteral("Скачать обновление"), m_updateBanner);
+    m_updateButton->setObjectName(QStringLiteral("updateDownloadButton"));
+    updateLayout->addWidget(m_updateButton);
+    m_updateDismissButton = new QPushButton(QStringLiteral("Скрыть"), m_updateBanner);
+    m_updateDismissButton->setObjectName(QStringLiteral("updateDismissButton"));
+    m_updateDismissButton->setFlat(true);
+    updateLayout->addWidget(m_updateDismissButton);
+    m_updateBanner->hide();
+    centralLayout->addWidget(m_updateBanner);
+
+    m_stack = new QStackedWidget(central);
+    centralLayout->addWidget(m_stack, 1);
+    setCentralWidget(central);
 
     m_login = new LoginWidget(m_config->serverUrl(), m_config->lastUsername(),
                               m_stack);
@@ -417,45 +628,28 @@ void MainWindow::setupUi()
     m_stack->addWidget(m_adminPage);
     m_stack->setCurrentWidget(m_login);
 
-    auto *fileMenu = menuBar()->addMenu(QStringLiteral("Файл"));
-    m_logoutAction = fileMenu->addAction(
-        QStringLiteral("Выйти из учётной записи"));
-    m_logoutAction->setEnabled(false);
-    connect(m_logoutAction, &QAction::triggered, this,
-            &MainWindow::logoutAccount);
+    connect(m_updateButton, &QPushButton::clicked, this, [this]() {
+        if (m_updateDownloadUrl.isEmpty()) {
+            return;
+        }
+        if (!QDesktopServices::openUrl(QUrl(m_updateDownloadUrl))) {
+            statusBar()->showMessage(
+                QStringLiteral("Не удалось открыть ссылку на обновление. "
+                               "Скачайте установщик через браузер."),
+                9000);
+        }
+    });
+    connect(m_updateDismissButton, &QPushButton::clicked, this,
+            &MainWindow::hideUpdateBanner);
 
-    fileMenu->addSeparator();
-    auto *quitAction = fileMenu->addAction(QStringLiteral("Выход"));
-    quitAction->setShortcut(QKeySequence::Quit);
-    connect(quitAction, &QAction::triggered, this,
-            &MainWindow::quitApplication);
-
-    auto *chatsMenu = menuBar()->addMenu(QStringLiteral("Чаты"));
-    m_chatsPageAction = chatsMenu->addAction(QStringLiteral("К чатам"));
+    // «Чаты» — не выпадающее меню, а прямой переход на страницу чатов.
+    // «Новый чат», «Избранное», «Обновить» и поиск живут на самой странице.
+    m_chatsPageAction = new QAction(QStringLiteral("Чаты"), this);
+    m_chatsPageAction->setObjectName(QStringLiteral("chatsPageAction"));
     m_chatsPageAction->setEnabled(false);
     connect(m_chatsPageAction, &QAction::triggered, this,
             &MainWindow::showChatsPage);
-    chatsMenu->addSeparator();
-
-    m_newChatAction = chatsMenu->addAction(QStringLiteral("Новый чат…"));
-    m_newChatAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+N")));
-    m_newChatAction->setEnabled(false);
-    connect(m_newChatAction, &QAction::triggered, this, [this]() {
-        m_chatPage->createNewChat();
-    });
-
-    m_savedAction = chatsMenu->addAction(QStringLiteral("Избранное"));
-    m_savedAction->setEnabled(false);
-    connect(m_savedAction, &QAction::triggered, this, [this]() {
-        m_chatPage->openSavedChat();
-    });
-
-    m_refreshAction = chatsMenu->addAction(QStringLiteral("Обновить"));
-    m_refreshAction->setShortcut(QKeySequence::Refresh);
-    m_refreshAction->setEnabled(false);
-    connect(m_refreshAction, &QAction::triggered, this, [this]() {
-        m_chatPage->refresh();
-    });
+    menuBar()->addAction(m_chatsPageAction);
 
     auto *tasksMenu = menuBar()->addMenu(QStringLiteral("Задания"));
     m_tasksAction = tasksMenu->addAction(QStringLiteral("Открыть задания"));
@@ -477,17 +671,6 @@ void MainWindow::setupUi()
             QStringLiteral("Проверка соединения с сервером…"), 3000);
         m_api->checkHealth();
     });
-
-    auto *settingsMenu = menuBar()->addMenu(QStringLiteral("Настройки"));
-    m_rdpSettingsAction = settingsMenu->addAction(
-        QStringLiteral("Техподдержка (RDP)…"));
-    m_rdpSettingsAction->setObjectName(QStringLiteral("rdpSettingsAction"));
-    m_rdpSettingsAction->setEnabled(false);
-    m_rdpSettingsAction->setToolTip(
-        QStringLiteral("Разрешить администратору RDP-подключение к этому "
-                       "компьютеру"));
-    connect(m_rdpSettingsAction, &QAction::triggered, this,
-            &MainWindow::showRdpSettings);
 
     // Меню создаётся всегда, но видно только роли admin. Пункты открывают
     // соответствующую вкладку AdminPage; сервер независимо проверяет роль.
@@ -528,9 +711,36 @@ void MainWindow::setupUi()
     auto *aboutAction = helpMenu->addAction(QStringLiteral("О программе"));
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAbout);
 
+    // Учётная запись — последний пункт меню. До входа называется «Файл»,
+    // после входа — логином текущего пользователя.
+    m_accountMenu = menuBar()->addMenu(QStringLiteral("Файл"));
+    m_accountMenu->setObjectName(QStringLiteral("accountMenu"));
+    m_logoutAction = m_accountMenu->addAction(
+        QStringLiteral("Сменить пользователя"));
+    m_logoutAction->setObjectName(QStringLiteral("switchUserAction"));
+    m_logoutAction->setEnabled(false);
+    connect(m_logoutAction, &QAction::triggered, this,
+            &MainWindow::logoutAccount);
+
+    m_rdpSettingsAction = m_accountMenu->addAction(
+        QStringLiteral("Настройки: техподдержка (RDP)…"));
+    m_rdpSettingsAction->setObjectName(QStringLiteral("rdpSettingsAction"));
+    m_rdpSettingsAction->setEnabled(false);
+    m_rdpSettingsAction->setToolTip(
+        QStringLiteral("Разрешить администратору RDP-подключение к этому "
+                       "компьютеру"));
+    connect(m_rdpSettingsAction, &QAction::triggered, this,
+            &MainWindow::showRdpSettings);
+
+    m_accountMenu->addSeparator();
+    auto *quitAction = m_accountMenu->addAction(QStringLiteral("Выход"));
+    quitAction->setShortcut(QKeySequence::Quit);
+    connect(quitAction, &QAction::triggered, this,
+            &MainWindow::quitApplication);
+
     m_statusLabel = new QLabel(QStringLiteral("Не в сети"), this);
     m_statusLabel->setToolTip(
-        QStringLiteral("Qt 6 Widgets · Windows 10/11 и Linux"));
+        QStringLiteral("Qt 6 Widgets | Windows 10/11 и Linux"));
     statusBar()->addWidget(m_statusLabel);
 
     m_userLabel = new QLabel(QStringLiteral("Вход не выполнен"), this);
@@ -602,6 +812,7 @@ void MainWindow::onLoginRequested(const QString &serverUrl,
                                   const QString &password)
 {
     m_login->clearStatus();
+    m_pendingLoginPassword.clear();
     // Ручной вход отменяет ожидание автоматического восстановления.
     m_restoringSession = false;
     m_startupProfilePending = false;
@@ -614,7 +825,8 @@ void MainWindow::onLoginRequested(const QString &serverUrl,
     if (!m_api->setServerUrl(serverUrl)) {
         m_login->setBusy(false);
         m_login->showError(
-            QStringLiteral("Некорректный адрес сервера. Пример: http://127.0.0.1:8080"));
+            QStringLiteral("Некорректный адрес сервера. Пример: "
+                           "https://192.168.10.6:8443"));
         return;
     }
 
@@ -633,43 +845,121 @@ void MainWindow::onLoginRequested(const QString &serverUrl,
 
     m_login->setBusy(true);
     m_login->showInfo(QStringLiteral("Подключение к серверу…"));
+    // Пароль остаётся в памяти только до ответа login/must_change_password;
+    // при успешной смене временного пароля очищается.
+    m_pendingLoginPassword = password;
     m_api->login(username, password);
 }
 
-void MainWindow::onHealthRequested(const QString &serverUrl)
+void MainWindow::showConnectionSettings()
 {
-    if (!applyTlsFromLogin()) {
+    ConnectionSettingsDialog dialog(m_api, m_config->serverUrl(),
+                                    m_login->tlsCaFile(),
+                                    m_login->tlsFingerprint(), this);
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    if (accepted) {
+        QString error;
+        if (!m_api->setServerUrl(dialog.serverUrl())) {
+            m_login->showError(
+                QStringLiteral("Некорректный адрес сервера. Пример: "
+                               "https://192.168.10.6:8443"));
+            return;
+        }
+        if (!dialog.fingerprint().isEmpty()
+            && QUrl(m_api->serverUrl()).scheme() != QStringLiteral("https")) {
+            m_login->showError(
+                QStringLiteral("Fingerprint задан, но адрес сервера не "
+                               "https://."));
+            return;
+        }
+        if (!applyTlsSettings(dialog.caFile(), dialog.fingerprint(), &error)) {
+            m_login->showError(QStringLiteral("TLS: ") + error);
+            return;
+        }
+        m_config->setServerUrl(m_api->serverUrl());
+        m_config->setTlsCaFile(dialog.caFile());
+        m_config->setTlsFingerprint(dialog.fingerprint());
+        m_login->setServerUrl(m_api->serverUrl());
+        m_login->setTlsSettings(dialog.caFile(), dialog.fingerprint());
+        m_login->showInfo(QStringLiteral("Настройки подключения сохранены."));
+        updatePairingAvailability();
         return;
     }
 
-    if (!m_api->setServerUrl(serverUrl)) {
-        m_login->setBusy(false);
-        m_login->showError(
-            QStringLiteral("Некорректный адрес сервера. Пример: http://127.0.0.1:8080"));
-        return;
-    }
-
-    if (!m_api->tlsFingerprint().isEmpty()
-        && QUrl(m_api->serverUrl()).scheme() != QStringLiteral("https")) {
-        m_login->setBusy(false);
-        m_login->showError(
-            QStringLiteral("Fingerprint задан, но адрес сервера не https://. "
-                           "Используйте https или очистите fingerprint."));
-        return;
-    }
-
-    m_config->setServerUrl(m_api->serverUrl());
-    updatePairingAvailability();
-    m_login->setBusy(true);
-    m_login->showInfo(QStringLiteral("Проверка сервера…"));
-    m_api->checkHealth();
+    // Отмена проверки соединения возвращает TLS/URL из сохранённых настроек.
+    QString ignored;
+    applyTlsSettings(m_config->tlsCaFile(), m_config->tlsFingerprint(),
+                     &ignored);
+    m_api->setServerUrl(m_config->serverUrl());
 }
 
 void MainWindow::onLoginSucceeded(const QJsonObject &user,
-                                  const QJsonObject &server)
+                                  const QJsonObject &server,
+                                  bool mustChangePassword)
 {
     m_restoringSession = false;
     m_startupProfilePending = false;
+    m_mustChangePassword = mustChangePassword;
+    m_pendingLoginUser = user;
+    m_pendingLoginServer = server;
+
+    if (mustChangePassword) {
+        m_login->setBusy(false);
+        m_login->showInfo(QStringLiteral(
+            "Требуется смена временного пароля. Чаты откроются после "
+            "установки нового пароля."));
+        promptForTemporaryPassword();
+        return;
+    }
+
+    m_pendingLoginPassword.clear();
+    completeLogin(user, server);
+}
+
+void MainWindow::promptForTemporaryPassword()
+{
+    if (m_passwordPromptOpen) {
+        return;
+    }
+    m_passwordPromptOpen = true;
+
+    const bool known = !m_pendingLoginPassword.isEmpty();
+    ForcePasswordDialog dialog(m_api, m_pendingLoginPassword, known, this);
+    const int result = dialog.exec();
+    m_passwordPromptOpen = false;
+
+    if (result != QDialog::Accepted) {
+        m_pendingLoginPassword.clear();
+        m_api->logout();
+        m_mustChangePassword = false;
+        m_pendingLoginUser = QJsonObject();
+        m_pendingLoginServer = QJsonObject();
+        if (m_loggedIn) {
+            endSession(QStringLiteral(
+                "Пароль не изменён. Войдите снова и смените временный пароль."),
+                false);
+        } else {
+            m_login->setBusy(false);
+            m_login->showError(QStringLiteral(
+                "Без смены временного пароля сервер не откроет чаты. "
+                "Войдите снова и задайте новый пароль."));
+        }
+        return;
+    }
+
+    m_pendingLoginPassword.clear();
+    m_mustChangePassword = false;
+    if (m_loggedIn) {
+        statusBar()->showMessage(QStringLiteral("Пароль изменён."), 5000);
+        m_chatPage->refresh();
+        m_tasksPage->refresh();
+        return;
+    }
+
+    const QJsonObject user = m_pendingLoginUser;
+    const QJsonObject server = m_pendingLoginServer;
+    m_pendingLoginUser = QJsonObject();
+    m_pendingLoginServer = QJsonObject();
     completeLogin(user, server);
 }
 
@@ -677,6 +967,8 @@ void MainWindow::completeLogin(const QJsonObject &user,
                                const QJsonObject &server)
 {
     m_restoredUser = QJsonObject();
+    m_pendingLoginUser = QJsonObject();
+    m_pendingLoginServer = QJsonObject();
     m_login->setBusy(false);
     m_login->clearPassword();
     m_login->clearStatus();
@@ -690,6 +982,9 @@ void MainWindow::completeLogin(const QJsonObject &user,
     if (!username.isEmpty()) {
         m_config->setLastUsername(username);
         m_login->setUsername(username);
+        if (m_accountMenu) {
+            m_accountMenu->setTitle(username);
+        }
     }
 
     const QString serverUrl = m_api->serverUrl();
@@ -713,9 +1008,6 @@ void MainWindow::completeLogin(const QJsonObject &user,
     updateAdminAccess(user);
     m_stack->setCurrentWidget(m_chatPage);
     m_logoutAction->setEnabled(true);
-    m_newChatAction->setEnabled(true);
-    m_savedAction->setEnabled(true);
-    m_refreshAction->setEnabled(true);
     if (m_rdpSettingsAction) {
         m_rdpSettingsAction->setEnabled(true);
     }
@@ -726,6 +1018,7 @@ void MainWindow::completeLogin(const QJsonObject &user,
     m_tasksAction->setEnabled(true);
     m_chatsPageAction->setEnabled(true);
     showChatsPage();
+    m_api->checkForUpdate();
 
     if (server.contains(QStringLiteral("protocol"))
         && server.value(QStringLiteral("protocol")).toInt(1) != 2) {
@@ -789,6 +1082,82 @@ void MainWindow::onMeReceived(const QJsonObject &user)
         updateAdminAccess(user);
         m_chatPage->updateCurrentUser(user);
         m_tasksPage->updateCurrentUser(user);
+    }
+}
+
+void MainWindow::onPasswordChangeRequired()
+{
+    if (m_passwordPromptOpen || !m_api->hasSession()) {
+        return;
+    }
+    // При логине MainWindow уже открывает диалог по loginSucceeded.
+    if (!m_loggedIn && !m_pendingLoginUser.isEmpty()) {
+        return;
+    }
+    promptForTemporaryPassword();
+}
+
+void MainWindow::onClientUpdateChecked(const QJsonObject &info)
+{
+    if (!info.value(QStringLiteral("update_available")).toBool(false)) {
+        return;
+    }
+    showUpdateBanner(info);
+}
+
+void MainWindow::showUpdateBanner(const QJsonObject &info)
+{
+    if (!m_updateBanner || !m_updateLabel || !m_updateButton) {
+        return;
+    }
+
+    const QString latest =
+        info.value(QStringLiteral("latest_version")).toString().trimmed();
+    const QString current = QCoreApplication::applicationVersion();
+    m_updateVersion = latest;
+    if (latest.isEmpty() || latest == current) {
+        hideUpdateBanner();
+        return;
+    }
+
+    QString relative = info.value(QStringLiteral("download_url")).toString();
+    if (relative.isEmpty()) {
+        relative = QStringLiteral("/api/v1/client/update/file/")
+            + QStringLiteral("linux");
+    }
+    QUrl url(relative);
+    if (url.isRelative()) {
+        QUrl base(m_api->serverUrl());
+        QString basePath = base.path();
+        if (!basePath.endsWith(QLatin1Char('/'))) {
+            basePath += QLatin1Char('/');
+            base.setPath(basePath);
+        }
+        m_updateDownloadUrl = base.resolved(url).toString();
+    } else {
+        m_updateDownloadUrl = relative;
+    }
+
+    QString text = QStringLiteral("Доступна версия %1 (у вас %2). "
+                                  "Скачайте установщик вручную.")
+                       .arg(latest, current);
+    const QString notes = info.value(QStringLiteral("notes")).toString().trimmed();
+    if (!notes.isEmpty()) {
+        text += QStringLiteral(" ") + notes;
+    }
+    if (info.value(QStringLiteral("mandatory")).toBool(false)) {
+        text += QStringLiteral(" Это обновление рекомендовано как обязательное.");
+    }
+    m_updateLabel->setText(text);
+    m_updateButton->setText(QStringLiteral("Скачать обновление"));
+    m_updateButton->setEnabled(!m_updateDownloadUrl.isEmpty());
+    m_updateBanner->show();
+}
+
+void MainWindow::hideUpdateBanner()
+{
+    if (m_updateBanner) {
+        m_updateBanner->hide();
     }
 }
 
@@ -1006,6 +1375,14 @@ void MainWindow::startPairing()
 void MainWindow::onRequestFailed(const QString &operation,
                                  const QString &message)
 {
+    if (operation == QStringLiteral("changePassword")) {
+        // Ошибку показывает модальный диалог смены пароля.
+        return;
+    }
+    if (operation == QStringLiteral("checkForUpdate")) {
+        // Нет манифеста/обновлений — штатная ситуация, не мешаем работе.
+        return;
+    }
     if (operation == QStringLiteral("me") && m_startupProfilePending) {
         m_startupProfilePending = false;
         m_restoringSession = false;
@@ -1047,6 +1424,7 @@ void MainWindow::onRequestFailed(const QString &operation,
     }
 
     if (operation == QStringLiteral("login")) {
+        m_pendingLoginPassword.clear();
         m_login->setBusy(false);
         m_login->showError(message);
         return;
@@ -1198,10 +1576,14 @@ void MainWindow::updateUserStatus(const QJsonObject &user)
 {
     const QString displayName = userDisplayName(user);
     m_userLabel->setText(displayName);
+    const QString username = user.value(QStringLiteral("username")).toString().trimmed();
+    if (m_accountMenu && !username.isEmpty()) {
+        m_accountMenu->setTitle(username);
+    }
 
-    QString tooltip = displayName + QStringLiteral(" · ") + m_api->serverUrl();
+    QString tooltip = displayName + QStringLiteral(" | ") + m_api->serverUrl();
     if (!m_serverName.isEmpty()) {
-        tooltip = m_serverName + QStringLiteral(" · ") + tooltip;
+        tooltip = m_serverName + QStringLiteral(" | ") + tooltip;
     }
     m_userLabel->setToolTip(tooltip);
 }
@@ -1255,6 +1637,11 @@ void MainWindow::endSession(const QString &reason, bool notifyServer)
     m_restoringSession = false;
     m_startupProfilePending = false;
     m_pairingPending = false;
+    m_passwordPromptOpen = false;
+    m_mustChangePassword = false;
+    m_pendingLoginPassword.clear();
+    m_pendingLoginUser = QJsonObject();
+    m_pendingLoginServer = QJsonObject();
     m_restoredUser = QJsonObject();
     m_currentUser = QJsonObject();
 
@@ -1272,14 +1659,14 @@ void MainWindow::endSession(const QString &reason, bool notifyServer)
 
     m_stack->setCurrentWidget(m_login);
     m_logoutAction->setEnabled(false);
-    m_newChatAction->setEnabled(false);
-    m_savedAction->setEnabled(false);
-    m_refreshAction->setEnabled(false);
     m_tasksAction->setEnabled(false);
     m_tasksAction->setText(QStringLiteral("Открыть задания"));
     m_chatsPageAction->setEnabled(false);
     if (m_rdpSettingsAction) {
         m_rdpSettingsAction->setEnabled(false);
+    }
+    if (m_accountMenu) {
+        m_accountMenu->setTitle(QStringLiteral("Файл"));
     }
     m_userLabel->setText(QStringLiteral("Вход не выполнен"));
     m_userLabel->setToolTip(QString());

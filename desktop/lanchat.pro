@@ -5,11 +5,13 @@ CONFIG -= qml quick
 
 TEMPLATE = app
 TARGET = lanchat
-VERSION = 0.2.0
+VERSION = 0.3.0
 
 DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 
 INCLUDEPATH += $$PWD/src
+
+RESOURCES += resources.qrc
 
 DESTDIR = build
 OBJECTS_DIR = build/obj
@@ -28,11 +30,13 @@ SOURCES += \
     src/cache.cpp \
     src/wsclient.cpp \
     src/chatpage.cpp \
+    src/chatutils.cpp \
     src/securestore.cpp \
     src/tlsconfig.cpp \
     src/taskutils.cpp \
     src/taskdialog.cpp \
     src/taskspage.cpp \
+    src/passworddialog.cpp \
     src/rdpcontroller.cpp \
     src/rdpsettings.cpp \
     src/rdpsettingsdialog.cpp \
@@ -49,11 +53,13 @@ HEADERS += \
     src/cache.h \
     src/wsclient.h \
     src/chatpage.h \
+    src/chatutils.h \
     src/securestore.h \
     src/tlsconfig.h \
     src/taskutils.h \
     src/taskdialog.h \
     src/taskspage.h \
+    src/passworddialog.h \
     src/rdpcontroller.h \
     src/rdpsettings.h \
     src/rdpsettingsdialog.h \

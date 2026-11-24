@@ -111,7 +111,46 @@ class SessionRefreshTest {
         assertEquals("access-1", refresher.current()?.accessToken)
     }
 
-    private fun session(access: String, refresh: String) = AuthSession(
+    @Test
+    fun refreshClearsTemporaryPasswordFlagAfterChange() = runTest {
+        val refresher = SingleFlightTokenRefresher(
+            refreshCall = {
+                session(access = "access-2", refresh = "refresh-2", mustChange = false)
+            },
+        )
+        refresher.activate(
+            session(access = "access-1", refresh = "refresh-1", mustChange = true),
+        )
+
+        val refreshed = refresher.refresh("access-1")
+
+        assertEquals("access-2", refreshed?.accessToken)
+        assertEquals(false, refreshed?.mustChangePassword)
+        assertEquals(false, refresher.current()?.mustChangePassword)
+    }
+
+    @Test
+    fun refreshKeepsTemporaryPasswordFlagWhileServerRequiresChange() = runTest {
+        val refresher = SingleFlightTokenRefresher(
+            refreshCall = {
+                session(access = "access-2", refresh = "refresh-2", mustChange = true)
+            },
+        )
+        refresher.activate(
+            session(access = "access-1", refresh = "refresh-1", mustChange = true),
+        )
+
+        val refreshed = refresher.refresh("access-1")
+
+        assertEquals(true, refreshed?.mustChangePassword)
+        assertEquals(true, refresher.current()?.mustChangePassword)
+    }
+
+    private fun session(
+        access: String,
+        refresh: String,
+        mustChange: Boolean = false,
+    ) = AuthSession(
         userId = "user-1",
         username = "user",
         fullName = "Сотрудник",
@@ -119,6 +158,6 @@ class SessionRefreshTest {
         accessToken = access,
         refreshToken = refresh,
         deviceId = "device-1",
-        mustChangePassword = false,
+        mustChangePassword = mustChange,
     )
 }

@@ -27,15 +27,15 @@ Win10/11 VM without Qt or Visual Studio.
 ```bat
 cd /d <repo>\desktop
 "C:\Program Files (x86)\NSIS\makensis.exe" ^
-  /DVERSION=0.2.0 ^
-  /DVERSION_QUAD=0.2.0.0 ^
+  /DVERSION=0.3.0 ^
+  /DVERSION_QUAD=0.3.0.0 ^
   /DPAYLOAD_DIR=dist ^
   packaging\windows\lanchat.nsi
 ```
 
 Optional defines:
 
-- `/DOUTFILE=LanChat-Setup-Win10+-0.2.0.exe`;
+- `/DOUTFILE=LanChat-Setup-Win10+-0.3.0.exe`;
 - `/DHAVE_NSPROCESS` — compile the optional running-process check; requires
   the `nsProcess` NSIS plugin in the plugin path.
 
@@ -52,9 +52,9 @@ the QSettings `ui/autostart` value.
 
 ```bat
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
-  /f cert.pfx /p <password> LanChat-Setup-Win10+-0.2.0.exe
-signtool verify /pa /all /v LanChat-Setup-Win10+-0.2.0.exe
-certutil -hashfile LanChat-Setup-Win10+-0.2.0.exe SHA256
+  /f cert.pfx /p <password> LanChat-Setup-Win10+-0.3.0.exe
+signtool verify /pa /all /v LanChat-Setup-Win10+-0.3.0.exe
+certutil -hashfile LanChat-Setup-Win10+-0.3.0.exe SHA256
 ```
 
 Never commit the `.pfx`, password, or private key. Publish SHA-256 and release

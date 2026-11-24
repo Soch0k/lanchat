@@ -1,16 +1,58 @@
 #include "loginwidget.h"
 
-#include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
+#include <QToolButton>
 #include <QVBoxLayout>
 
-LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWidget *parent)
+#include <cmath>
+
+namespace {
+
+// Рисуем шестерню сами: юникод-символ «⚙» есть не во всех шрифтах и как раз
+// превращается в квадрат/вопросительный знак на минимальных Linux-темах.
+QIcon drawGearIcon(const QColor &color, int size = 24)
+{
+    QPixmap pixmap(size, size);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.translate(size / 2.0, size / 2.0);
+
+    QPen pen(color, qMax(1.5, size / 12.0));
+    pen.setCapStyle(Qt::RoundCap);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+
+    const double outer = size * 0.34;
+    const double inner = size * 0.20;
+    const double tooth = size * 0.10;
+    for (int index = 0; index < 8; ++index) {
+        const double angle = index * M_PI / 4.0;
+        painter.drawLine(QPointF(std::cos(angle) * inner,
+                                 std::sin(angle) * inner),
+                         QPointF(std::cos(angle) * outer,
+                                 std::sin(angle) * outer));
+    }
+    painter.drawEllipse(QPointF(0, 0), inner, inner);
+    painter.drawEllipse(QPointF(0, 0), tooth, tooth);
+    painter.end();
+    return QIcon(pixmap);
+}
+
+} // namespace
+
+LoginWidget::LoginWidget(const QString &serverUrl, const QString &username,
+                         QWidget *parent)
     : QWidget(parent)
+    , m_serverUrl(serverUrl)
 {
     auto *outerLayout = new QVBoxLayout(this);
     outerLayout->setContentsMargins(32, 32, 32, 32);
@@ -28,8 +70,8 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWid
     auto *title = new QLabel(QStringLiteral("LanChat"), card);
     title->setObjectName(QStringLiteral("loginTitle"));
 
-    auto *subtitle = new QLabel(QStringLiteral("Корпоративный мессенджер · Modern client"),
-                                card);
+    auto *subtitle = new QLabel(
+        QStringLiteral("Корпоративный мессенджер. Modern client."), card);
     subtitle->setObjectName(QStringLiteral("loginSubtitle"));
     subtitle->setWordWrap(true);
 
@@ -38,101 +80,57 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWid
     form->setHorizontalSpacing(12);
     form->setVerticalSpacing(10);
 
-    auto *serverRow = new QWidget(card);
-    auto *serverRowLayout = new QHBoxLayout(serverRow);
-    serverRowLayout->setContentsMargins(0, 0, 0, 0);
-    serverRowLayout->setSpacing(6);
-
-    m_serverEdit = new QLineEdit(serverUrl, serverRow);
-    m_serverEdit->setPlaceholderText(QStringLiteral("http://127.0.0.1:8080"));
-    m_serverEdit->setClearButtonEnabled(true);
-
-    m_tlsToggle = new QPushButton(QStringLiteral("TLS…"), serverRow);
-    m_tlsToggle->setCheckable(true);
-    m_tlsToggle->setMaximumWidth(72);
-    m_tlsToggle->setToolTip(
-        QStringLiteral("Свой CA-сертификат и SHA-256 fingerprint сервера"));
-    serverRowLayout->addWidget(m_serverEdit, 1);
-    serverRowLayout->addWidget(m_tlsToggle);
-    form->addRow(QStringLiteral("Адрес сервера:"), serverRow);
-
     m_usernameEdit = new QLineEdit(username, card);
+    m_usernameEdit->setObjectName(QStringLiteral("loginUsername"));
     m_usernameEdit->setPlaceholderText(QStringLiteral("Имя пользователя"));
     m_usernameEdit->setClearButtonEnabled(true);
     form->addRow(QStringLiteral("Имя пользователя:"), m_usernameEdit);
 
     m_passwordEdit = new QLineEdit(card);
+    m_passwordEdit->setObjectName(QStringLiteral("loginPassword"));
     m_passwordEdit->setPlaceholderText(QStringLiteral("Пароль"));
     m_passwordEdit->setEchoMode(QLineEdit::Password);
     form->addRow(QStringLiteral("Пароль:"), m_passwordEdit);
 
-    m_tlsPanel = new QWidget(card);
-    auto *tlsLayout = new QFormLayout(m_tlsPanel);
-    tlsLayout->setContentsMargins(0, 0, 0, 0);
-    tlsLayout->setHorizontalSpacing(8);
-    tlsLayout->setVerticalSpacing(8);
-    tlsLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-
-    auto *caRow = new QWidget(m_tlsPanel);
-    auto *caLayout = new QHBoxLayout(caRow);
-    caLayout->setContentsMargins(0, 0, 0, 0);
-    caLayout->setSpacing(6);
-    m_caFileEdit = new QLineEdit(caRow);
-    m_caFileEdit->setPlaceholderText(QStringLiteral("/path/to/ca.pem (PEM или DER)"));
-    m_caFileEdit->setClearButtonEnabled(true);
-    m_caBrowseButton = new QPushButton(QStringLiteral("Обзор…"), caRow);
-    caLayout->addWidget(m_caFileEdit, 1);
-    caLayout->addWidget(m_caBrowseButton);
-    tlsLayout->addRow(QStringLiteral("CA-сертификат:"), caRow);
-
-    m_fingerprintEdit = new QLineEdit(m_tlsPanel);
-    m_fingerprintEdit->setPlaceholderText(
-        QStringLiteral("SHA-256 leaf, hex (необязательно)"));
-    m_fingerprintEdit->setClearButtonEnabled(true);
-    tlsLayout->addRow(QStringLiteral("Fingerprint:"), m_fingerprintEdit);
-
-    auto *tlsHint = new QLabel(
-        QStringLiteral("Нужен для самоподписанного сервера. Проверка цепочки и "
-                       "имени хоста не отключается; fingerprint — дополнительный "
-                       "pin. Укажите https:// в адресе."),
-        m_tlsPanel);
-    tlsHint->setWordWrap(true);
-    tlsHint->setObjectName(QStringLiteral("loginHint"));
-    tlsLayout->addRow(tlsHint);
-
-    m_tlsPanel->setVisible(false);
-
     auto *hint = new QLabel(
         QStringLiteral("Пароль не сохраняется. Refresh-токен хранится в "
-                       "защищённом хранилище ОС (Windows — DPAPI, Linux — файл "
-                       "с правами 0600) и позволяет восстановить сессию после "
-                       "перезапуска."),
+                       "защищённом хранилище ОС. Сервер, CA и fingerprint "
+                       "настраиваются по кнопке с шестернёй."),
         card);
     hint->setWordWrap(true);
     hint->setObjectName(QStringLiteral("loginHint"));
 
     m_statusLabel = new QLabel(card);
+    m_statusLabel->setObjectName(QStringLiteral("loginStatus"));
     m_statusLabel->setWordWrap(true);
     m_statusLabel->setTextFormat(Qt::PlainText);
     m_statusLabel->setMinimumHeight(38);
     m_statusLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
 
     auto *buttonsLayout = new QHBoxLayout;
-    buttonsLayout->setSpacing(10);
+    buttonsLayout->setSpacing(8);
     buttonsLayout->addStretch(1);
 
-    m_healthButton = new QPushButton(QStringLiteral("Проверить сервер"), card);
     m_loginButton = new QPushButton(QStringLiteral("Войти"), card);
+    m_loginButton->setObjectName(QStringLiteral("loginSubmitButton"));
     m_loginButton->setDefault(true);
     m_loginButton->setMinimumWidth(110);
-    buttonsLayout->addWidget(m_healthButton);
     buttonsLayout->addWidget(m_loginButton);
+
+    m_settingsButton = new QToolButton(card);
+    m_settingsButton->setObjectName(QStringLiteral("loginSettingsButton"));
+    m_settingsButton->setIcon(drawGearIcon(palette().color(QPalette::ButtonText)));
+    m_settingsButton->setIconSize(QSize(20, 20));
+    m_settingsButton->setAutoRaise(true);
+    m_settingsButton->setToolTip(
+        QStringLiteral("Настройки подключения: сервер, CA, fingerprint"));
+    m_settingsButton->setAccessibleName(QStringLiteral("Настройки подключения"));
+    buttonsLayout->addWidget(m_settingsButton);
 
     cardLayout->addWidget(title);
     cardLayout->addWidget(subtitle);
     cardLayout->addSpacing(4);
     cardLayout->addLayout(form);
-    cardLayout->addWidget(m_tlsPanel);
     cardLayout->addWidget(hint);
     cardLayout->addWidget(m_statusLabel);
     cardLayout->addLayout(buttonsLayout);
@@ -147,20 +145,17 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username, QWid
         "QLabel#loginSubtitle { color: palette(dark); }"
         "QLabel#loginHint { color: palette(dark); font-size: 11px; }"));
 
-    setTabOrder(m_serverEdit, m_usernameEdit);
     setTabOrder(m_usernameEdit, m_passwordEdit);
-    setTabOrder(m_passwordEdit, m_healthButton);
-    setTabOrder(m_healthButton, m_loginButton);
+    setTabOrder(m_passwordEdit, m_loginButton);
+    setTabOrder(m_loginButton, m_settingsButton);
 
     connect(m_loginButton, &QPushButton::clicked, this, &LoginWidget::submitLogin);
-    connect(m_healthButton, &QPushButton::clicked, this, &LoginWidget::checkServer);
-    connect(m_serverEdit, &QLineEdit::returnPressed, this, &LoginWidget::submitLogin);
-    connect(m_usernameEdit, &QLineEdit::returnPressed, this, &LoginWidget::submitLogin);
-    connect(m_passwordEdit, &QLineEdit::returnPressed, this, &LoginWidget::submitLogin);
-    connect(m_tlsToggle, &QPushButton::toggled, m_tlsPanel,
-            &QWidget::setVisible);
-    connect(m_caBrowseButton, &QPushButton::clicked, this,
-            &LoginWidget::browseCaFile);
+    connect(m_usernameEdit, &QLineEdit::returnPressed, this,
+            &LoginWidget::submitLogin);
+    connect(m_passwordEdit, &QLineEdit::returnPressed, this,
+            &LoginWidget::submitLogin);
+    connect(m_settingsButton, &QToolButton::clicked, this,
+            &LoginWidget::settingsRequested);
 }
 
 void LoginWidget::setBusy(bool busy)
@@ -170,13 +165,10 @@ void LoginWidget::setBusy(bool busy)
     }
 
     m_busy = busy;
-    m_serverEdit->setEnabled(!busy);
     m_usernameEdit->setEnabled(!busy);
     m_passwordEdit->setEnabled(!busy);
-    m_healthButton->setEnabled(!busy);
     m_loginButton->setEnabled(!busy);
-    m_tlsToggle->setEnabled(!busy);
-    m_tlsPanel->setEnabled(!busy);
+    m_settingsButton->setEnabled(!busy);
     m_loginButton->setText(busy ? QStringLiteral("Подождите…")
                                 : QStringLiteral("Войти"));
 }
@@ -206,7 +198,12 @@ void LoginWidget::clearPassword()
 
 void LoginWidget::setServerUrl(const QString &url)
 {
-    m_serverEdit->setText(url);
+    m_serverUrl = url;
+}
+
+QString LoginWidget::serverUrl() const
+{
+    return m_serverUrl;
 }
 
 void LoginWidget::setUsername(const QString &username)
@@ -216,38 +213,19 @@ void LoginWidget::setUsername(const QString &username)
 
 QString LoginWidget::tlsCaFile() const
 {
-    // Кнопка «TLS…» — это переключатель использования собственных TLS-
-    // настроек, а не только раскрытие панели.
-    return m_tlsToggle->isChecked() ? m_caFileEdit->text().trimmed()
-                                    : QString();
+    return m_tlsCaFile;
 }
 
 QString LoginWidget::tlsFingerprint() const
 {
-    return m_tlsToggle->isChecked() ? m_fingerprintEdit->text().trimmed()
-                                    : QString();
+    return m_tlsFingerprint;
 }
 
-void LoginWidget::setTlsSettings(const QString &caFile, const QString &fingerprint)
+void LoginWidget::setTlsSettings(const QString &caFile,
+                                 const QString &fingerprint)
 {
-    m_caFileEdit->setText(caFile);
-    m_fingerprintEdit->setText(fingerprint);
-
-    const bool hasCustomTls = !caFile.trimmed().isEmpty()
-        || !fingerprint.trimmed().isEmpty();
-    m_tlsToggle->setChecked(hasCustomTls);
-    m_tlsPanel->setVisible(hasCustomTls);
-}
-
-void LoginWidget::browseCaFile()
-{
-    const QString startPath = m_caFileEdit->text().trimmed();
-    const QString fileName = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Выбрать CA-сертификат"), startPath,
-        QStringLiteral("Сертификаты (*.pem *.crt *.cer *.der);;Все файлы (*)"));
-    if (!fileName.isEmpty()) {
-        m_caFileEdit->setText(fileName);
-    }
+    m_tlsCaFile = caFile.trimmed();
+    m_tlsFingerprint = fingerprint.trimmed();
 }
 
 void LoginWidget::submitLogin()
@@ -256,13 +234,12 @@ void LoginWidget::submitLogin()
         return;
     }
 
-    const QString server = m_serverEdit->text().trimmed();
     const QString username = m_usernameEdit->text().trimmed();
     const QString password = m_passwordEdit->text();
 
-    if (server.isEmpty()) {
-        showError(QStringLiteral("Введите адрес сервера."));
-        m_serverEdit->setFocus();
+    if (m_serverUrl.trimmed().isEmpty()) {
+        showError(QStringLiteral("Адрес сервера не задан. Откройте настройки "
+                                 "подключения (шестерня)."));
         return;
     }
     if (username.isEmpty()) {
@@ -277,23 +254,5 @@ void LoginWidget::submitLogin()
     }
 
     clearStatus();
-    emit loginRequested(server, username, password);
-}
-
-void LoginWidget::checkServer()
-{
-    if (m_busy) {
-        return;
-    }
-
-    const QString server = m_serverEdit->text().trimmed();
-    if (server.isEmpty()) {
-        showError(QStringLiteral("Введите адрес сервера."));
-        m_serverEdit->setFocus();
-        return;
-    }
-
-    clearStatus();
-    showInfo(QStringLiteral("Проверка сервера…"));
-    emit healthRequested(server);
+    emit loginRequested(m_serverUrl, username, password);
 }

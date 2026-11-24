@@ -7,12 +7,13 @@ JDK 21. Без Google Play Services, Firebase и FCM. UI только на ру�
 offline-outbox, реальный список чатов, лента сообщений, отправка/прочтение, новый
 direct-чат из справочника, персональные закрепления, refresh-токены с single-flight
 обновлением, файлы/вложения через SAF (загрузка чанками, скачивание, share,
-«Избранное») и задания (списки, фильтры, создание из чата/сотрудника, карточки,
-статусы/отмена/переоткрытие, кэш и уведомления). Проверены
-`:app:testDebugUnitTest` (66 тестов) и `:app:assembleDebug` на временном JDK 21 +
-Android SDK 36. Проверок на реальном устройстве/эмуляторе, release-подписи и CI
-по-прежнему нет. Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
-(в репозиторий не входит, `app/build/` в `.gitignore`).
+«Избранное»), задания (списки, фильтры, создание из чата/сотрудника, карточки,
+статусы/отмена/переоткрытие, кэш и уведомления), обязательная смена временного
+пароля и проверка обновлений APK. Проверены `:app:testDebugUnitTest` (84 теста) и
+`:app:assembleDebug` на временном JDK 21 + Android SDK 36. Проверок на реальном
+устройстве/эмуляторе, release-подписи и CI по-прежнему нет. Debug APK:
+`app/build/outputs/apk/debug/app-debug.apk` (в репозиторий не входит,
+`app/build/` в `.gitignore`).
 
 ## 1. Что реализовано
 
@@ -24,7 +25,28 @@ Android SDK 36. Проверок на реальном устройстве/эм
   сохранение host/fingerprint/одноразового токена, экран «Подключитесь к Wi-Fi» и
   повторный redeem. QR можно сканировать без Wi-Fi.
 - `LoginScreen` — резервный вход по адресу сервера, отпечатку CA, логину и паролю.
-  Пароль не сохраняется.
+  Адрес по умолчанию — `https://192.168.10.6:8443`; его можно изменить, отпечаток
+  по-прежнему берётся из QR/вводится вручную. Пароль не сохраняется.
+- `ChangePasswordScreen` — принудительная смена временного пароля:
+  - если `/auth/login` или `/auth/pairing/redeem` вернул `must_change_password=true`,
+    сразу открывается отдельный экран (текущий временный пароль, новый, подтверждение);
+  - вызывается `POST /api/v1/me/password`, после успеха профиль перечитывается
+    через `GET /me`, токены ротируются через `/auth/refresh`, и только затем
+    открываются чаты и запускается FGS;
+  - экран нельзя пропустить, но можно выйти из аккаунта; повторяющихся ошибок
+    на каждое действие нет. Если сервер вернёт `403 PASSWORD_CHANGE_REQUIRED`
+    во время работы (админ сбросил пароль), клиент один раз переключается на
+    этот экран;
+  - флаг `must_change_password` хранится в зашифрованном DataStore и снимается
+    после успешной смены, в том числе после следующего refresh.
+- Проверка обновлений: после входа (не блокируя чат) выполняется
+  `GET /api/v1/client/update?platform=android&version=<BuildConfig.VERSION_NAME>`;
+  при `update_available=true` показывается закрываемый диалог с версией,
+  `mandatory`-предупреждением и notes. «Скачать» тянет APK с того же сервера
+  через pinned TLS (с проверкой `sha256`, если сервер его прислал), «Установить»
+  отдаёт `content://` через `FileProvider` системному установщику Android.
+  Тихая установка не выполняется; при необходимости открывается настройка
+  «Установка неизвестных приложений».
 - `ChatListScreen` — реальные чаты из Room:
   - закреплённые сверху (последнее закрепление выше), затем по последнему сообщению;
   - unread-badge, превью последнего сообщения, время, индикатор закрепления;
@@ -69,7 +91,11 @@ Android SDK 36. Проверок на реальном устройстве/эм
   - `Idempotency-Key` на создание: повтор после ошибки не создаёт дубль.
 - `ApiClient` (OkHttp, Bearer, pinning):
   `GET /health`, `GET /server/info`, `POST /auth/login`, `POST /auth/pairing/redeem`,
-  `POST /auth/refresh`, `POST /auth/logout`, `GET /chats`, `POST /chats` (direct),
+  `POST /auth/refresh`, `POST /auth/logout`, `GET /me`,
+  `POST /me/password`, `GET /client/update`
+  (`platform=android&version=…`, разбор `update_available/latest_version/
+  download_url/sha256/mandatory/notes`), `GET /client/update/file/{platform}`,
+  `GET /chats`, `POST /chats` (direct),
   `GET /chats/{id}/messages`, `POST /chats/{id}/messages`
   (`client_msg_id`, `attachment_ids`, `Idempotency-Key`),
   `POST /chats/{id}/read`, `POST/DELETE /chats/{id}/pin`, `GET /users`,
@@ -88,6 +114,8 @@ Android SDK 36. Проверок на реальном устройстве/эм
     ротируется и сохраняется только ciphertext'ом;
   - при HTTP `401` запрос один раз повторяется после `/auth/refresh`;
   - ровно один refresh на процесс при параллельных 401/4401 (Mutex);
+  - refresh обновляет `must_change_password` и в памяти, и в DataStore, чтобы
+    после смены пароля экран блокировки не возвращался;
   - `401/403` при refresh — локальный logout и экран QR; `5xx/429/IOException`
     сессию **не** очищают, следующий запрос повторит refresh;
   - защита от гонки logout/refresh: результат устаревшего refresh не применяется.
@@ -184,10 +212,11 @@ android/
 │       │   ├── AndroidManifest.xml
 │       │   ├── java/com/lanchat/android/
 │       │   │   ├── LanChatApp.kt, MainActivity.kt, AppViewModel.kt
-│       │   │   ├── data/   ApiClient, ApiException, ChatModels, ChatRepository,
-│       │   │   │           FileModels, FileRepository, Models, PairingPayload,
-│       │   │   │           PairingStore, ProtocolJson, SessionManager,
-│       │   │   │           TaskModels, TokenCipher, TlsPin
+│       │   │   ├── data/   ApiClient, ApiException, AuthProtocol, ChatModels,
+│       │   │   │           ChatRepository, FileModels, FileRepository, Models,
+│       │   │   │           PairingPayload, PairingStore, PasswordModels,
+│       │   │   │           ProtocolJson, SessionManager, TaskModels, TokenCipher,
+│       │   │   │           TlsPin, UpdateModels
 │       │   │   ├── data/db/ ChatEntity/MessageEntity/SyncStateEntity/PinEntity/
 │       │   │   │           SavedItemEntity/TaskEntity/TaskEventEntity,
 │       │   │   │           LanChatDao, LanChatDatabase
@@ -195,13 +224,18 @@ android/
 │       │   │   ├── service/ ChatService, BootReceiver, ServiceController,
 │       │   │   │           ChatSyncWorker, NotificationChannels
 │       │   │   ├── sync/   SyncEngine
-│       │   │   └── ui/     AppRoot, PairingScreen, LoginScreen, ChatListScreen,
-│       │   │               ChatScreen, TasksScreen, TaskComponents,
-│       │   │               SavedFilesDialog, Components, theme/
-│       │   └── res/        строки (ru), тема, иконки, file_paths, network_security_config
+│       │   │   └── ui/     AppRoot, PairingScreen, LoginScreen,
+│       │   │               ChangePasswordScreen, ChatListScreen, ChatScreen,
+│       │   │               TasksScreen, TaskComponents, SavedFilesDialog,
+│       │   │               UpdateDialog, Components, theme/
+│       │   └── res/        строки (ru), тема, иконки, file_paths,
+│       │                   network_security_config
 │       └── test/java/com/lanchat/android/data/
 │           ├── PairingPayloadTest.kt
 │           ├── ProtocolJsonTest.kt
+│           ├── AuthProtocolTest.kt
+│           ├── PasswordChangeTest.kt
+│           ├── UpdateProtocolTest.kt
 │           ├── ChatDaoTest.kt
 │           ├── SyncMergeTest.kt
 │           ├── SessionRefreshTest.kt
@@ -240,7 +274,15 @@ export ANDROID_HOME=/path/to/Android/Sdk
   snapshot;
 - `SessionRefreshTest` — 20 параллельных 401 дают один refresh (single-flight),
   повторное использование свежего access без второго refresh, отказ 401 очищает
-  сессию один раз, 503 сохраняет токены для повтора;
+  сессию один раз, 503 сохраняет токены для повтора, refresh снимает/сохраняет
+  `must_change_password` после смены временного пароля;
+- `AuthProtocolTest` — разбор `must_change_password` в login/redeem/refresh,
+  профиль и токены, ошибка при отсутствии `access_token`;
+- `PasswordChangeTest` — обязательные поля, минимум 10/максимум 256 символов,
+  кириллица, запрет совпадения с временным паролем и несовпадения подтверждения;
+- `UpdateProtocolTest` — разбор `update_available/latest_version/download_url/
+  sha256/mandatory/notes`, пустой `204`, проверка `platform=android&version=…`,
+  HTTPS-ссылки, отказ `http://`/`javascript:` и безопасное имя APK;
 - `FileProtocolTest` — разбор 507 `QUOTA_EXCEEDED`/`DISK_FULL`, 503
   `CLEANUP_IN_PROGRESS` + `Retry-After`, чанки/`Content-Range`, лимиты 2 ГБ и
   10 вложений, парсинг upload/saved/attachment, retention notice;
@@ -257,7 +299,8 @@ export ANDROID_HOME=/path/to/Android/Sdk
 - `TaskRulesTest` — три приоритета (urgent/normal очищают дату, deadline требует),
   запрет прошлой даты, лимиты title/description, overdue, форматы «Сегодня»/
   «Завтра», права manager/admin/employee/assignee и фильтры списка;
-- `PairingPayloadTest` — прежние 7 тестов QR/адреса.
+- `PairingPayloadTest` — QR/адрес, IPv6, fingerprint и адрес fallback-входа
+  по умолчанию `https://192.168.10.6:8443`.
 
 Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 Release-сборка требует keystore в CI/secrets (`signingConfig` намеренно не добавлен).
@@ -292,9 +335,18 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
 
 - Установка: `adb install -r …apk` или файловый менеджер. Android предупредит о
   «неизвестном источнике» — это ожидаемо для sideload.
-- Автообновления нет: новая версия ставится вручную поверх старой (тот же signing key).
-  `REQUEST_INSTALL_PACKAGES`/встроенный updater не добавлены; `FileProvider`
-  используется только для share-копий файлов.
+- Встроенная проверка обновлений: после входа приложение запрашивает
+  `GET /api/v1/client/update?platform=android&version=<текущая>`. Если сервер
+  вернул `update_available=true`, показывается закрываемый диалог. APK скачивается
+  на телефон по тому же pinned TLS, что и API; `download_url` должен быть HTTPS.
+  SHA-256 из `manifest.json` проверяется клиентом, если он передан. Установка —
+  только через системный установщик (`FileProvider` + `ACTION_VIEW`), тихой
+  установки нет. Пользователь должен разрешить «Установка неизвестных приложений»
+  для LanChat; без этого открывается соответствующая настройка Android.
+- `DownloadManager` намеренно не используется: он доверяет системным CA и не
+  пройдёт pinning к приватному CA LanChat. Скачивание идёт через OkHttp.
+- Автообновления «в фоне» нет: новая версия ставится поверх старой с тем же
+  signing key, пользователь подтверждает установку в Android.
 - Подпись APK v2/v3 настраивается в CI; SHA-256 публикуется рядом с APK. Не обещать
   «без предупреждений» SmartScreen/антивируса без подписи и репутации.
 
@@ -322,6 +374,9 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
 - Если QR-токен истёк (примерно 10 минут), нужен новый QR из desktop.
 - AP isolation на Wi-Fi не даст телефону увидеть сервер; это настройка сети.
 - Резервный вход по логину/паролю требует адрес сервера и 64-hex отпечаток CA.
+  Адрес по умолчанию — `https://192.168.10.6:8443`; отпечаток можно получить из
+  QR или ввести вручную. QR-сценарий не менялся: если сервер уже сохранён из QR,
+  в форме подставляется его адрес.
 
 ## 6. Как работает синхронизация
 
@@ -364,7 +419,13 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
   сохраняет новую пару только после успешного ответа. При `5xx`/сети сессия не
   очищается, при `401/403` — очищается (logout).
 - Пароль не пишется на диск, не попадает в состояние Compose (`remember`, не
-  `rememberSaveable`) и не логируется.
+  `rememberSaveable`) и не логируется. На экране обязательной смены временный
+  пароль вводится заново; после успеха в DataStore остаётся только новый
+  `must_change_password=false`, а токены ротируются.
+- Обновления: `download_url` допускается только HTTPS; APK скачивается через тот
+  же pinned TLS, проверяется размер и SHA-256 (если сервер его прислал), затем
+  отдаётся установщику через `FileProvider` (`files/updates/`). Подпись APK
+  дополнительно проверяет Android при установке поверх той же подписи.
 - `usesCleartextTraffic=false`, network security config запрещает cleartext.
 - Логи не содержат токенов/паролей. Сообщения в уведомлениях не раскрываются:
   показывается «Новое сообщение». Задания тоже не раскрывают заголовок/описание:
@@ -421,9 +482,9 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
 - **RDP**: Android только открывает внешнее приложение через Intent — не
   реализовано; RDP остаётся desktop-сценарием.
 - **QR-пейринг** не менялся; новые функции используют уже сохранённую сессию.
-- Нет экрана сессий/отзыва устройства, смены пароля, профиля.
-  `must_change_password=true` показывается предупреждением, сменить пароль
-  можно только в desktop.
+- Нет экрана сессий/отзыва устройства, профиля и добровольной смены пароля:
+  `POST /me/password` используется только в обязательном сценарии
+  `must_change_password=true`.
 - Нет групповых чатов в UI (direct и `saved` показываются), добавления/удаления
   участников, редактирования/удаления сообщений, ответов/пересылки, поиска.
 - Лента грузит последние 400 сообщений из Room; подгрузки более старой истории
@@ -436,8 +497,14 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
 - Нет явного binding сокетов к Wi-Fi (`bindProcessToNetwork`): используется
   активная сеть Android, поэтому сценарий «Wi-Fi без интернета + мобильная сеть
   default» требует доработки.
-- Нет встроенного обновления APK/проверки подписи в приложении; `FileProvider`
-  используется только для share-копий из `cacheDir`, не для установки APK.
+- **Обновления APK**: проверка выполняется после входа и при появлении сети,
+  один раз за сессию; фоновой периодической проверки нет. Скачивание не
+  докачивается после обрыва (начинается заново), старые APK из
+  `filesDir/updates` не чистятся. `download_url` с другого HTTPS-хоста не
+  пройдёт pinning к CA LanChat; поддерживается путь на том же сервере.
+  Установка требует разрешения «неизвестные источники» и подтверждения
+  пользователя; тихого обновления нет. Подпись APK проверяет Android, отдельной
+  проверки сертификата подписи в приложении нет.
 - Fallback без `/snapshot` не догоняет события до первого WS `hello`.
 
 ## 10. Риски
@@ -512,6 +579,21 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
     Android грузит до 1000 заданий на роль, при большем объёме нужен
     бесконечный список/поиск на сервере. Права UI дублируют сервер, но
     окончательное решение всегда за сервером (403/409/422 показываются в форме).
+21. **Временный пароль**: после `must_change_password=true` Android блокирует
+    чаты до успешного `POST /me/password`; если сеть пропала, повторить можно
+    на том же экране. Пароль не сохраняется, поэтому после перезапуска
+    приложения временный пароль нужно ввести заново. При смене сервер отзывает
+    остальные сессии — другие устройства потребуют повторный вход. Источник
+    истины о флаге — ответы `/me` и `/auth/refresh`; при обрыве сети уже после
+    успешной смены пароля повторная попытка со старым временным паролем
+    получит `AUTH_INVALID`, тогда нужно войти заново с новым паролем.
+22. **Доставка обновлений**: `manifest.json`, SHA-256 и сам APK — доверенная
+    зона сервера; клиент проверяет только то, что прислал сервер. Приватный CA
+    не установлен в системе, поэтому `DownloadManager`/браузер не подходят —
+    скачивание идёт внутри приложения с pinning. Пользователь может отказаться
+    разрешать установку неизвестных приложений; обновление останется скачанным
+    до следующего запуска/повторного диалога. Откат на старую версию не
+    поддерживается.
 
 ## 11. Контракт и источники
 
@@ -519,14 +601,19 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs LanChat-0.1.0-de
   «Избранное» не архив.
 - `protocol/openapi.yaml` — `/chats`, `/chats/{id}/messages` (`attachment_ids`),
   `/read`, `/pin`, `/users`, `/sync`, `/snapshot`, `/auth/refresh`,
-  `/uploads*`, `/files*`, `/saved*`, `/tasks*` (`Task`, `TaskPriority`,
-  `TaskStatus`, `TaskEvent`, `TaskPage`, `TaskCreateRequest`),
+  `/me`, `/me/password`, `/uploads*`, `/files*`, `/saved*`, `/tasks*`
+  (`Task`, `TaskPriority`, `TaskStatus`, `TaskEvent`, `TaskPage`,
+  `TaskCreateRequest`),
   `TASK_ASSIGNEE_DISABLED`, `TASK_ASSIGNEE_CONTEXT_MISMATCH`,
   `TASK_PRIORITY_DATE_CONFLICT`, `TASK_DUE_DATE_IN_PAST`,
   `TASK_INVALID_TRANSITION`, коды `SNAPSHOT_REQUIRED`,
   `PIN_LIMIT_REACHED`, `IDEMPOTENCY_MISMATCH`, `FILE_TOO_LARGE`,
   `QUOTA_EXCEEDED`, `DISK_FULL`, `CLEANUP_IN_PROGRESS`, `OFFSET_MISMATCH`,
   идемпотентность `client_msg_id`/`Idempotency-Key`.
+- `server/README.md` (раздел «Обновления клиентов») и
+  `server/internal/api/updates.go` — фактический публичный контракт
+  `/client/update` и `/client/update/file/{platform}`; в `openapi.yaml` он пока
+  не описан.
 - `protocol/asyncapi.yaml` — `hello`, `event`, `subscribe`, `ping/pong`, коды
   4401 (refresh) /4403 (logout), типы `message.*`, `chat.*`, `read.updated`,
   `task.created/updated/status_changed/cancelled` (+ `task.reopened` в текущей

@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.lanchat.android.AppUiState
 import com.lanchat.android.R
+import com.lanchat.android.data.ServerConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,7 +40,11 @@ fun LoginScreen(
     onLogin: (server: String, fingerprint: String, username: String, password: String) -> Unit,
     onBackToPairing: () -> Unit,
 ) {
-    var server by rememberSaveable { mutableStateOf(state.server?.displayAddress.orEmpty()) }
+    var server by rememberSaveable {
+        mutableStateOf(
+            state.server?.displayAddress ?: ServerConfig.DEFAULT_SERVER_INPUT,
+        )
+    }
     var fingerprint by rememberSaveable { mutableStateOf(state.server?.fingerprint.orEmpty()) }
     var username by rememberSaveable { mutableStateOf("") }
     // Пароль намеренно не сохраняется в saved state/bundle и никуда не пишется.

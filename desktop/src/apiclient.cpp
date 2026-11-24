@@ -516,6 +516,33 @@ void ApiClient::checkHealth()
                 QByteArray(), false, QStringLiteral("health"));
 }
 
+void ApiClient::checkForUpdate()
+{
+    if (m_baseUrl.isEmpty()) {
+        return;
+    }
+
+#if defined(Q_OS_WIN)
+    const QString platform = QStringLiteral("windows10");
+#elif defined(Q_OS_LINUX)
+    const QString platform = QStringLiteral("linux");
+#else
+    const QString platform = QStringLiteral("linux");
+#endif
+
+    QString appVersion = QCoreApplication::applicationVersion().trimmed();
+    if (appVersion.isEmpty()) {
+        appVersion = QStringLiteral("0.0.0");
+    }
+    const QString path = apiPath(QStringLiteral("/client/update"))
+        + queryParameters({
+              {QStringLiteral("platform"), platform},
+              {QStringLiteral("version"), appVersion},
+          });
+    sendRequest(QStringLiteral("GET"), path, QByteArray(), false,
+                QStringLiteral("checkForUpdate"));
+}
+
 void ApiClient::login(const QString &username, const QString &password)
 {
     if (m_baseUrl.isEmpty()) {
@@ -551,6 +578,35 @@ void ApiClient::login(const QString &username, const QString &password)
     sendRequest(QStringLiteral("POST"), apiPath(QStringLiteral("/auth/login")),
                 QJsonDocument(payload).toJson(QJsonDocument::Compact), false,
                 QStringLiteral("login"));
+}
+
+void ApiClient::changePassword(const QString &currentPassword,
+                               const QString &newPassword)
+{
+    if (!ensureSession(QStringLiteral("changePassword"))) {
+        return;
+    }
+    if (currentPassword.isEmpty()) {
+        emit requestFailedDetailed(QStringLiteral("changePassword"),
+                                   QStringLiteral("Введите текущий пароль."),
+                                   QStringLiteral("VALIDATION"), 0);
+        return;
+    }
+    if (newPassword.size() < 10) {
+        emit requestFailedDetailed(
+            QStringLiteral("changePassword"),
+            QStringLiteral("Новый пароль должен содержать не менее 10 символов."),
+            QStringLiteral("VALIDATION"), 0);
+        return;
+    }
+
+    QJsonObject payload;
+    payload.insert(QStringLiteral("current_password"), currentPassword);
+    payload.insert(QStringLiteral("new_password"), newPassword);
+    sendRequest(QStringLiteral("POST"),
+                apiPath(QStringLiteral("/me/password")),
+                QJsonDocument(payload).toJson(QJsonDocument::Compact), true,
+                QStringLiteral("changePassword"));
 }
 
 void ApiClient::fetchMe()
@@ -672,6 +728,7 @@ void ApiClient::setRestoredSession(const QString &refreshToken,
     m_userId = userId;
     m_username = username;
     m_accessExpiresAtMs = 0;
+    m_mustChangePassword = false;
 }
 
 void ApiClient::startPairing()
@@ -882,7 +939,7 @@ void ApiClient::getUsers(const QString &query, int limit)
         return;
     }
 
-    const int safeLimit = qBound(1, limit, 100);
+    const int safeLimit = qBound(1, limit, 500);
     const QString path = apiPath(QStringLiteral("/users"))
         + queryParameters({
               {QStringLiteral("query"), query},
@@ -1464,7 +1521,8 @@ void ApiClient::createTask(const QString &chatId,
                            const QString &sourceMessageId,
                            const QString &assigneeId, const QString &title,
                            const QString &description, const QString &priority,
-                           const QString &dueDate, const QString &requestId)
+                           const QString &dueDate, const QString &requestId,
+                           const QStringList &attachmentIds)
 {
     if (!ensureSession(QStringLiteral("createTask"))) {
         emit requestFailedDetailed(
@@ -1492,6 +1550,17 @@ void ApiClient::createTask(const QString &chatId,
     payload.insert(QStringLiteral("priority"), priority);
     if (!dueDate.isEmpty()) {
         payload.insert(QStringLiteral("due_date"), dueDate);
+    }
+    if (!attachmentIds.isEmpty()) {
+        QJsonArray ids;
+        for (const QString &id : attachmentIds.mid(0, 10)) {
+            if (!id.trimmed().isEmpty()) {
+                ids.append(id.trimmed());
+            }
+        }
+        if (!ids.isEmpty()) {
+            payload.insert(QStringLiteral("attachment_ids"), ids);
+        }
     }
 
     QList<QPair<QByteArray, QByteArray>> headers;
@@ -2031,6 +2100,7 @@ void ApiClient::clearSession()
     m_userId.clear();
     m_username.clear();
     m_accessExpiresAtMs = 0;
+    m_mustChangePassword = false;
     clearPersistedSession();
 }
 
@@ -2123,6 +2193,8 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
 
         m_accessToken = accessToken;
         m_refreshToken = refreshToken;
+        m_mustChangePassword =
+            object.value(QStringLiteral("must_change_password")).toBool(false);
         const qint64 expiresIn =
             static_cast<qint64>(object.value(QStringLiteral("access_expires_in"))
                                     .toDouble());
@@ -2133,6 +2205,9 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
         persistSession();
         scheduleProactiveRefresh();
         emit sessionRefreshed();
+        if (m_mustChangePassword) {
+            emit passwordChangeRequired();
+        }
         replayPendingRequests();
         return;
     }
@@ -2176,6 +2251,7 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
         if (httpStatus == 401 && authenticated && !retried
             && operation != QStringLiteral("login")
             && operation != QStringLiteral("logout")
+            && operation != QStringLiteral("changePassword")
             && !m_refreshToken.isEmpty()) {
             // Пока запрос летел, токен уже обновился (например, параллельный
             // 401 успел сделать refresh). Не запускаем второй refresh — повторяем
@@ -2201,7 +2277,21 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
         }
 
         QString code;
-        const QString message = serverErrorMessage(httpStatus, body, &code);
+        QString message = serverErrorMessage(httpStatus, body, &code);
+        if (operation == QStringLiteral("changePassword")
+            && code == QStringLiteral("AUTH_INVALID")) {
+            // Для смены пароля 401 означает неверный текущий пароль, а не
+            // неудачный вход; не показываем общий текст логина.
+            message = QStringLiteral("Неверный текущий пароль.");
+        }
+        if (code == QStringLiteral("PASSWORD_CHANGE_REQUIRED")
+            && operation != QStringLiteral("changePassword")) {
+            // Не показываем одну и ту же ошибку на каждое действие: MainWindow
+            // открывает модальную смену пароля, остальные запросы тихо ждут.
+            m_mustChangePassword = true;
+            emit passwordChangeRequired();
+            return;
+        }
         const bool retryable = httpStatus == 429 || httpStatus >= 500;
         emitFailureFor(operation, context, message, code, httpStatus, retryable);
         return;
@@ -2219,7 +2309,13 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
     }
 
     if (httpStatus == 204) {
-        if (operation == QStringLiteral("uploadChunk")) {
+        if (operation == QStringLiteral("changePassword")) {
+            m_mustChangePassword = false;
+            emit passwordChanged();
+        } else if (operation == QStringLiteral("checkForUpdate")) {
+            emit clientUpdateChecked(QJsonObject{
+                {QStringLiteral("update_available"), false}});
+        } else if (operation == QStringLiteral("uploadChunk")) {
             const QString localId =
                 context.value(QStringLiteral("localId")).toString();
             const QString uploadId =
@@ -2263,6 +2359,11 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
             emit healthSucceeded(QJsonObject());
             return;
         }
+        if (operation == QStringLiteral("checkForUpdate")) {
+            emit clientUpdateChecked(QJsonObject{
+                {QStringLiteral("update_available"), false}});
+            return;
+        }
         emitFailureFor(operation, context,
                        QStringLiteral("Сервер вернул пустой ответ."),
                        QStringLiteral("INVALID_RESPONSE"), httpStatus, false);
@@ -2302,8 +2403,22 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
             : 0;
         persistSession();
         scheduleProactiveRefresh();
+        m_mustChangePassword =
+            object.value(QStringLiteral("must_change_password")).toBool(false);
         emit loginSucceeded(user,
-                            object.value(QStringLiteral("server")).toObject());
+                            object.value(QStringLiteral("server")).toObject(),
+                            m_mustChangePassword);
+        return;
+    }
+
+    if (operation == QStringLiteral("changePassword")) {
+        m_mustChangePassword = false;
+        emit passwordChanged();
+        return;
+    }
+
+    if (operation == QStringLiteral("checkForUpdate")) {
+        emit clientUpdateChecked(object);
         return;
     }
 
@@ -2797,7 +2912,8 @@ void ApiClient::emitFailureFor(const QString &operation,
     if (httpStatus == 401 && operation != QStringLiteral("login")
         && operation != QStringLiteral("logout")
         && operation != QStringLiteral("refresh")
-        && operation != QStringLiteral("health")) {
+        && operation != QStringLiteral("health")
+        && operation != QStringLiteral("changePassword")) {
         emit unauthorized(operation);
     }
 

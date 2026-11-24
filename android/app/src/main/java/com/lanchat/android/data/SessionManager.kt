@@ -105,6 +105,9 @@ class SingleFlightTokenRefresher(
                 // пришло (не должно), сохраняем прежний, чтобы не потерять вход.
                 refreshToken = refreshed.refreshToken?.takeIf { it.isNotBlank() }
                     ?: current.refreshToken,
+                // После /me/password сервер отдаёт false: обязательная смена
+                // завершена, и UI больше не должен блокировать чаты.
+                mustChangePassword = refreshed.mustChangePassword,
             )
             active = merged
             generation++
@@ -206,7 +209,13 @@ class SessionManager private constructor(context: Context) {
             // Запись и logout сериализованы stateMutex: после logout токены
             // не «воскреснут» на следующем запуске. Ошибка DataStore не должна
             // ронять уже успешный refresh: в памяти токен актуален.
-            runCatching { store.saveTokens(refreshed.accessToken, refreshed.refreshToken) }
+            runCatching {
+                store.saveTokens(
+                    refreshed.accessToken,
+                    refreshed.refreshToken,
+                    refreshed.mustChangePassword,
+                )
+            }
             refreshed
         }
     }

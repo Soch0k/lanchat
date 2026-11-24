@@ -4,4 +4,8 @@
     <cache-path
         name="shares"
         path="shares/" />
+    <!-- Скачанный APK обновления для системного установщика (read-only grant). -->
+    <files-path
+        name="updates"
+        path="updates/" />
 </paths>

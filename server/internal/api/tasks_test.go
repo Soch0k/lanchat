@@ -816,7 +816,7 @@ func TestTaskSyncVisibilityAndCardEvents(t *testing.T) {
 	assertHas(syncEventTypes(t, env, employeeToken), "task.cancelled")
 }
 
-func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
+func TestTaskAttachmentsAreNotProtected(t *testing.T) {
 	env, adminToken, _ := setupTaskEnv(t)
 	_, managerToken := createRoleUser(t, env, adminToken, "manager", "manager")
 	employeeID, employeeToken := createRoleUser(t, env, adminToken, "employee", "employee")
@@ -839,8 +839,8 @@ func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
 		t.Fatalf("create task with attachment = %d, body = %s", status, data)
 	}
 	result := decode[taskCreateResultView](t, data)
-	if len(result.Task.Attachments) != 1 || !result.Task.Attachments[0].Protected {
-		t.Fatalf("task attachment is not protected: %s", data)
+	if len(result.Task.Attachments) != 1 || result.Task.Attachments[0].Protected {
+		t.Fatalf("task attachment must not be protected: %s", data)
 	}
 	if len(result.Message.Attachments) != 1 || result.Message.Attachments[0].ID != attachment.ID {
 		t.Fatalf("task card attachment missing: %s", data)
@@ -849,8 +849,8 @@ func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("get task with attachment = %d, body = %s", status, data)
 	}
-	if got := decode[taskView](t, data); len(got.Attachments) != 1 || !got.Attachments[0].Protected {
-		t.Fatalf("assignee does not see protected attachment: %s", data)
+	if got := decode[taskView](t, data); len(got.Attachments) != 1 || got.Attachments[0].Protected {
+		t.Fatalf("task attachment unexpectedly protected: %s", data)
 	}
 	// Admin may download a file explicitly attached to the task card, but not
 	// source-message files from a chat they cannot read.
@@ -859,7 +859,8 @@ func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
 		t.Fatalf("admin task attachment download = %d, body = %s", status, data)
 	}
 
-	// Source-message attachments get a task_source ref while the task is active.
+	// Source-message attachments get a task_source ref for ACL while the task
+	// is active, but the blob is never protected from retention.
 	sourceAttachment := env.uploadFile(employeeToken, "source.txt", []byte("source attachment"), "text/plain")
 	status, data, _ = env.request("POST", "/api/v1/chats/"+direct.ID+"/messages", map[string]any{
 		"client_msg_id":  id.New(),
@@ -892,8 +893,11 @@ func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
 		}
 		return refs, protected
 	}
-	if refs, protected := protectedCount(sourceAttachment.ID); refs == 0 || protected == 0 {
-		t.Fatalf("source attachment not protected: refs=%d protected=%d", refs, protected)
+	if refs, protected := protectedCount(sourceAttachment.ID); refs == 0 || protected != 0 {
+		t.Fatalf("source attachment counters: refs=%d protected=%d, want refs>0 protected=0", refs, protected)
+	}
+	if refs, protected := protectedCount(attachment.ID); refs == 0 || protected != 0 {
+		t.Fatalf("task attachment counters: refs=%d protected=%d, want refs>0 protected=0", refs, protected)
 	}
 	status, data, _ = env.request("GET", "/api/v1/files/"+sourceAttachment.ID, nil, adminToken, "")
 	if status != http.StatusForbidden {
@@ -910,9 +914,9 @@ func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
 		t.Fatalf("get completed task = %d, body = %s", status, data)
 	}
 	if done := decode[taskView](t, data); len(done.Attachments) != 1 || done.Attachments[0].Protected {
-		t.Fatalf("task attachment still protected after done: %s", data)
+		t.Fatalf("task attachment protected after done: %s", data)
 	}
-	// Reopen restores protection until the task is finished again.
+	// Reopen recreates ACL refs, but never protection.
 	status, data, _ = env.request("POST", "/api/v1/tasks/"+result.Task.ID+"/reopen", nil, managerToken, "")
 	if status != http.StatusOK {
 		t.Fatalf("reopen task with attachment = %d, body = %s", status, data)
@@ -921,8 +925,11 @@ func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("get reopened task = %d, body = %s", status, data)
 	}
-	if reopened := decode[taskView](t, data); len(reopened.Attachments) != 1 || !reopened.Attachments[0].Protected {
-		t.Fatalf("task attachment not protected after reopen: %s", data)
+	if reopened := decode[taskView](t, data); len(reopened.Attachments) != 1 || reopened.Attachments[0].Protected {
+		t.Fatalf("task attachment protected after reopen: %s", data)
+	}
+	if refs, protected := protectedCount(attachment.ID); refs == 0 || protected != 0 {
+		t.Fatalf("reopened task counters: refs=%d protected=%d", refs, protected)
 	}
 	status, data, _ = env.request("POST", "/api/v1/tasks/"+result.Task.ID+"/cancel", nil, managerToken, "")
 	if status != http.StatusOK {
@@ -933,7 +940,7 @@ func TestTaskAttachmentsProtectedWhileActive(t *testing.T) {
 		t.Fatalf("cancel source task = %d, body = %s", status, data)
 	}
 	if refs, protected := protectedCount(sourceAttachment.ID); refs == 0 || protected != 0 {
-		t.Fatalf("source attachment still protected after cancel: refs=%d protected=%d", refs, protected)
+		t.Fatalf("source attachment counters after cancel: refs=%d protected=%d", refs, protected)
 	}
 
 	// Attachment from another user cannot be attached to the manager's task.

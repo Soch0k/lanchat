@@ -32,12 +32,9 @@ func (s *Service) usageLocked(ctx context.Context, _ time.Time) (Usage, error) {
 	).Scan(&usage.ReservedBytes); err != nil {
 		return Usage{}, fmt.Errorf("sum reserved bytes: %w", err)
 	}
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(size), 0) FROM blobs
-		WHERE deleted_at IS NULL AND protected_ref_count > 0`,
-	).Scan(&usage.ProtectedBytes); err != nil {
-		return Usage{}, fmt.Errorf("sum protected bytes: %w", err)
-	}
+	// All attachments, including task cards and «Избранное», are retention
+	// candidates. ProtectedBytes is kept as a zero-valued compatibility field.
+	usage.ProtectedBytes = 0
 	if err := s.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(b.size), 0) FROM blobs b
 		WHERE b.deleted_at IS NULL AND b.ref_count > 0
@@ -85,7 +82,8 @@ func (s *Service) reservedBytesLocked(ctx context.Context) (int64, error) {
 	return reserved, nil
 }
 
-// candidate is one unprotected blob eligible for eviction.
+// candidate is one blob eligible for eviction. There are no protected blobs:
+// task/task_source refs are ACL-only and do not affect retention.
 type candidate struct {
 	BlobID string
 	Size   int64
@@ -97,13 +95,7 @@ func (s *Service) oldestCandidateLocked(ctx context.Context, exclude map[string]
 		FROM blobs b
 		JOIN attachments a ON a.blob_id = b.id
 		JOIN attachment_refs ar ON ar.attachment_id = a.id AND ar.revoked_at IS NULL
-		WHERE b.deleted_at IS NULL AND b.ref_count > 0 AND b.protected_ref_count = 0
-		  AND NOT EXISTS (
-		      SELECT 1 FROM attachment_refs pr
-		      JOIN attachments pa ON pa.id = pr.attachment_id
-		      WHERE pa.blob_id = b.id AND pr.revoked_at IS NULL
-		        AND pr.ref_type IN ('task', 'task_source')
-		  )`
+		WHERE b.deleted_at IS NULL AND b.ref_count > 0`
 	args := []any{}
 	if len(exclude) > 0 {
 		query += ` AND b.id NOT IN (` + placeholders(len(exclude)) + `)`
@@ -159,13 +151,12 @@ func (s *Service) deleteBlobLocked(ctx context.Context, blobID, reason string, n
 
 	var (
 		size      int64
-		protected int64
 		deletedAt sql.NullString
 	)
 	err = tx.QueryRowContext(ctx, `
-		SELECT size, protected_ref_count, deleted_at
+		SELECT size, deleted_at
 		FROM blobs WHERE id = ?`, blobID,
-	).Scan(&size, &protected, &deletedAt)
+	).Scan(&size, &deletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, false, nil
 	}
@@ -174,9 +165,6 @@ func (s *Service) deleteBlobLocked(ctx context.Context, blobID, reason string, n
 	}
 	if deletedAt.Valid {
 		return 0, 0, false, nil
-	}
-	if protected > 0 {
-		return 0, 0, true, nil
 	}
 	if reason == "unlinked" {
 		// Recheck inside the write transaction: a user may link or save this
@@ -596,13 +584,13 @@ func (s *Service) expireCompletedUploadLocked(ctx context.Context, up UploadSess
 			return fmt.Errorf("load expired attachment: %w", err)
 		}
 		if err == nil && !linkedAt.Valid && !deletedAt.Valid {
-			var refs, protected int64
+			var refs int64
 			if err := s.db.QueryRowContext(ctx, `
-				SELECT ref_count, protected_ref_count FROM blobs WHERE id = ?`,
-				blobID).Scan(&refs, &protected); err != nil {
+				SELECT ref_count FROM blobs WHERE id = ?`,
+				blobID).Scan(&refs); err != nil {
 				return fmt.Errorf("load expired attachment blob: %w", err)
 			}
-			if refs == 0 && protected == 0 {
+			if refs == 0 {
 				if _, _, _, err := s.deleteBlobLocked(ctx, blobID, "unlinked", now); err != nil {
 					return err
 				}
@@ -757,19 +745,21 @@ func (s *Service) reconcileCountersLocked(ctx context.Context) error {
 		return fmt.Errorf("iterate blob counters: %w", err)
 	}
 	for _, c := range items {
-		var refs, protected int64
+		var refs int64
 		if err := s.db.QueryRowContext(ctx, `
-			SELECT COUNT(*), COALESCE(SUM(CASE WHEN ar.ref_type IN ('task','task_source') THEN 1 ELSE 0 END), 0)
+			SELECT COUNT(*)
 			FROM attachment_refs ar
 			JOIN attachments a ON a.id = ar.attachment_id
 			WHERE a.blob_id = ? AND ar.revoked_at IS NULL`, c.id,
-		).Scan(&refs, &protected); err != nil {
+		).Scan(&refs); err != nil {
 			return fmt.Errorf("recount blob refs: %w", err)
 		}
-		if refs != c.refs || protected != c.protected {
+		// protected_ref_count is always zero; task/task_source refs are not
+		// a protection mechanism.
+		if refs != c.refs || c.protected != 0 {
 			if _, err := s.db.ExecContext(ctx, `
-				UPDATE blobs SET ref_count = ?, protected_ref_count = ? WHERE id = ?`,
-				refs, protected, c.id); err != nil {
+				UPDATE blobs SET ref_count = ?, protected_ref_count = 0 WHERE id = ?`,
+				refs, c.id); err != nil {
 				return fmt.Errorf("reconcile blob counters: %w", err)
 			}
 		}

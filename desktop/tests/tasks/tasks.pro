@@ -1,4 +1,4 @@
-QT += testlib network widgets
+QT += testlib network widgets concurrent
 QT -= sql
 CONFIG += c++17 console testcase warn_on utf8_source
 CONFIG -= app_bundle

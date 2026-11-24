@@ -1,12 +1,16 @@
 #pragma once
 
+#include <QString>
 #include <QWidget>
 
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QToolButton;
 
-// Экран входа. Не ходит в сеть самостоятельно: только отдаёт сигналы.
+// Экран входа. Показывает только логин и пароль; адрес сервера, CA и
+// fingerprint редактируются в отдельном диалоге по кнопке-шестерне.
+// Не ходит в сеть самостоятельно: только отдаёт сигналы.
 class LoginWidget : public QWidget
 {
     Q_OBJECT
@@ -22,6 +26,7 @@ public:
     void clearPassword();
 
     void setServerUrl(const QString &url);
+    QString serverUrl() const;
     void setUsername(const QString &username);
 
     // TLS-настройки текущего входа. Пустые значения — использовать системные
@@ -33,23 +38,19 @@ public:
 signals:
     void loginRequested(const QString &serverUrl, const QString &username,
                         const QString &password);
-    void healthRequested(const QString &serverUrl);
+    void settingsRequested();
 
 private:
     void submitLogin();
-    void checkServer();
-    void browseCaFile();
 
-    QLineEdit *m_serverEdit = nullptr;
+    QString m_serverUrl;
+    QString m_tlsCaFile;
+    QString m_tlsFingerprint;
+
     QLineEdit *m_usernameEdit = nullptr;
     QLineEdit *m_passwordEdit = nullptr;
     QPushButton *m_loginButton = nullptr;
-    QPushButton *m_healthButton = nullptr;
-    QPushButton *m_tlsToggle = nullptr;
-    QWidget *m_tlsPanel = nullptr;
-    QLineEdit *m_caFileEdit = nullptr;
-    QLineEdit *m_fingerprintEdit = nullptr;
-    QPushButton *m_caBrowseButton = nullptr;
+    QToolButton *m_settingsButton = nullptr;
     QLabel *m_statusLabel = nullptr;
     bool m_busy = false;
 };

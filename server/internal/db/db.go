@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,9 +31,15 @@ func Open(ctx context.Context, dbPath string) (*sql.DB, error) {
 		return nil, fmt.Errorf("resolve database path: %w", err)
 	}
 
+	slashPath := filepath.ToSlash(absPath)
+	// Go's file URL needs an empty authority. On Windows "C:/..." would be
+	// parsed as authority "C:"; a leading slash yields file:///C:/...
+	if runtime.GOOS == "windows" && len(slashPath) >= 2 && slashPath[1] == ':' {
+		slashPath = "/" + slashPath
+	}
 	u := url.URL{
 		Scheme: "file",
-		Path:   filepath.ToSlash(absPath),
+		Path:   slashPath,
 	}
 	query := url.Values{}
 	// busy_timeout gives concurrent writers a chance to finish instead of

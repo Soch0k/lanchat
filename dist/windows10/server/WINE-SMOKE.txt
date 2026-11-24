@@ -1,0 +1,15 @@
+LanChat Server Windows build
+
+Artifact: lanchat-server.exe
+Version: 0.3.0
+Target: Windows 10 x64 (Go 1.27, CGO disabled)
+SHA-256: see lanchat-server.exe.sha256 / SHA256SUMS.
+
+Tested under Wine 11.20 on Linux:
+- starts with a normal Z:\... data path;
+- creates SQLite WAL, local CA and TLS certificate;
+- /api/v1/health returns 200 over HTTP and HTTPS.
+
+Not tested on a real Windows 10 machine yet. Windows 7 is not a supported
+server target (Go 1.21+ requires Windows 10/Server 2016+). The Windows 7
+deliverable is the legacy desktop client, not the server.

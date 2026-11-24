@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QSslConfiguration>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
 #include <QVector>
@@ -47,6 +48,10 @@ public:
     void checkHealth();
     void login(const QString &username, const QString &password);
     void fetchMe();
+    // POST /me/password. current_password/new_password уходят только в теле
+    // запроса по TLS; пароль не пишется в журналы и настройки.
+    void changePassword(const QString &currentPassword,
+                        const QString &newPassword);
     // Пользовательский opt-in RDP: PATCH /me. hostname — необязательное
     // отображаемое имя компьютера; пароль не передаётся и не хранится.
     void updateRdpProfile(const QString &rdpHost, int rdpPort, bool rdpEnabled,
@@ -121,12 +126,18 @@ public:
                     const QString &assigneeId, const QString &title,
                     const QString &description, const QString &priority,
                     const QString &dueDate,
-                    const QString &requestId = QString());
+                    const QString &requestId = QString(),
+                    const QStringList &attachmentIds = QStringList());
     void updateTask(const QString &taskId, const QJsonObject &patch);
     void changeTaskStatus(const QString &taskId, const QString &status,
                           const QString &comment = QString());
     void cancelTask(const QString &taskId, const QString &reason = QString());
     void reopenTask(const QString &taskId, const QString &comment = QString());
+
+    // Проверка обновлений: GET /client/update?platform=windows10|linux&version=…
+    // 204/пустой ответ означает «обновлений нет». Работа не блокируется;
+    // автоматическая установка не выполняется.
+    void checkForUpdate();
 
     // RDP-поддержка (admin): данные пользователя и аудит запуска.
     void getSupportInfo(const QString &userId);
@@ -186,8 +197,14 @@ public:
 
 signals:
     void healthSucceeded(const QJsonObject &info);
-    void loginSucceeded(const QJsonObject &user, const QJsonObject &server);
+    // mustChangePassword=true — сервер выдал временный пароль; чаты не
+    // открываются, пока POST /me/password не завершится успешно.
+    void loginSucceeded(const QJsonObject &user, const QJsonObject &server,
+                        bool mustChangePassword);
     void meReceived(const QJsonObject &user);
+    void passwordChangeRequired();
+    void passwordChanged();
+    void clientUpdateChecked(const QJsonObject &info);
     void rdpProfileUpdated(const QJsonObject &user);
     void logoutSucceeded();
 
@@ -361,6 +378,7 @@ private:
     qint64 m_accessExpiresAtMs = 0;
     int m_timeoutMs = 10000;
     bool m_refreshing = false;
+    bool m_mustChangePassword = false;
     QVector<PendingRequest> m_pendingRequests;
     QHash<QString, QPointer<QNetworkReply>> m_downloads;
     QHash<QString, QPair<QString, qint64>> m_uploadTotals;

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -94,6 +95,7 @@ func run() error {
 		"tls_mode", cfg.TLSMode,
 		"tls_enabled", tlsOptions != nil,
 		"data_dir", cfg.DataDir,
+		"update_dir", cfg.UpdateDir,
 		"timezone", cfg.Timezone,
 		"schema_version", schemaVersion,
 		"bootstrap_ttl", cfg.BootstrapTTL.String(),
@@ -236,12 +238,14 @@ func setupTLS(cfg config.Config, logger *slog.Logger) (*tlsRuntime, error) {
 // endpoints are allowed; credentials and authenticated data must use HTTPS.
 func httpsOnlyHandler(next http.Handler) http.Handler {
 	allowed := map[string]bool{
-		"/api/v1/health":      true,
-		"/api/v1/server/info": true,
-		"/api/v1/server/ca":   true,
+		"/api/v1/health":        true,
+		"/api/v1/server/info":   true,
+		"/api/v1/server/ca":     true,
+		"/api/v1/client/update": true,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !allowed[r.URL.Path] {
+		if !allowed[r.URL.Path] &&
+			!strings.HasPrefix(r.URL.Path, "/api/v1/client/update/file/") {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusForbidden)

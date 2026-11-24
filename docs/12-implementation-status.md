@@ -12,8 +12,11 @@
 - TLS/CA: локальный CA + server cert, HTTPS и HTTP одновременно, fingerprint, `/server/ca`; TLS 1.2+.
 - Android pairing: `/auth/pairing/start|redeem`, одноразовый QR-токен TTL 10 мин.
 - Chat: direct/group/saved, сообщения/reply/edit/delete tombstone, read, pins (max 20), `/sync`, `/snapshot`, WS hub.
-- Files: chunk upload/resume/cancel/complete, SHA-256, attachment linking, Range download, ACL, saved refs, Q+E pressure cleanup, 00:00/catch-up cleanup, disk guard, manual cleanup, cleanup_runs.
+- Files: chunk upload/resume/cancel/complete, SHA-256, attachment linking, Range download, ACL, saved refs, Q+E pressure cleanup, 00:00/catch-up cleanup, disk guard, manual cleanup, cleanup_runs. **Все файлы (включая задания и «Избранное») не защищены** от retention.
 - Tasks: manager/admin create, auto-assignee validation, offline allowed, priority/deadline/urgent, status/cancel/reopen, task cards, task events, task attachments, visibility.
+- History: 1 января 00:00 в каждом чате остаются 10 последних сообщений; catch-up при старте; `history.pruned`.
+- Новый пользователь без пароля получает `11111111` + `must_change_password`; `/me/password` обязателен.
+- Client update: `GET /api/v1/client/update` + раздача файлов из `LANCHAT_UPDATE_DIR`; версия 0.3.0.
 - RDP: `/admin/users/{id}/support`, `rdp-audit`, `PATCH /me` opt-in; no passwords.
 - Tests: `go test ./...`, `go vet`, `go test -race` — зелёные; chat/WS/files/tasks/TLS/pairing/admin tests.
 - Smoke: TLS bootstrap → login → pairing → chat → file upload/download → task → RDP audit → cleanup.
@@ -35,7 +38,10 @@
 - RDP: admin support/audit + `mstsc`/`xfreeRDP`/`remmina`; пользовательский opt-in в настройках.
 - Админка: users CRUD/reset/disable/sessions, storage Q/E/C + usage + cleanup, audit/status; только admin.
 - Refresh-токен: DPAPI (Windows) / файл 0600 (Linux), refresh на 401/4401, TLS CA/fingerprint.
-- Трей, close-to-tray, autostart, single instance, русский UI; v0.2.0.
+- Логин: только логин/пароль; сервер/CA/fingerprint — скрытые настройки по шестерне; default `https://192.168.10.6:8443`, CA в ресурсе.
+- Force-change пароля после временного входа; поиск чатов; «Новый чат» со всеми сотрудниками без direct; задача с вложениями; меню аккаунта последним.
+- Проверка `/client/update` с баннером загрузки (без тихой установки).
+- Трей, close-to-tray, autostart, single instance, русский UI; v0.3.0.
 
 **Ограничения:** нет snapshot recovery и шифрования SQLite-кэша; NSIS/AppImage-скрипты есть, но не собраны; Windows-сборка/MSVC не проверялись; `libqrencode` runtime dependency.
 
@@ -53,7 +59,8 @@
 - Files: SAF attach/upload chunks/SHA-256/progress/cancel, download/share, saved warning, 507/503 errors.
 - Tasks: list/create (manager long-press/author auto), priority/date/status, overdue, task notifications, history.
 - Refresh-токен: single-flight, AES-GCM DataStore, 401/4401 handling, logout on 4403.
-- Debug build + **66 unit tests** + assembleDebug — успешно.
+- Force-change временного пароля, default server fallback `https://192.168.10.6:8443`, проверка обновлений Android с download/install.
+- Debug build + **84 unit tests** + assembleDebug — успешно.
 - **Ограничения:** real devices/OEM/release signing/R8 не проверялись; Room не шифрован; нет RDP; групповое создание UI/поиск; нет instrumented/e2e.
 
 ## 2. Ближайший порядок работ до production
@@ -67,7 +74,14 @@
 7. **Security review**: IDOR, path traversal, TLS pinning, RDP, QR, rate limit.
 8. **Пилот 10–20 сотрудников**, затем раскатка.
 
-## 3. Как проверить
+## 3. Windows test artifacts
+
+- `dist/windows10/server/lanchat-server.exe` — реальный Windows x64 server, Go cross-build, Wine smoke; SHA-256 в `dist/windows10/server/SHA256SUMS`.
+- `dist/windows10/client/LanChat-Setup.exe` — **не собран** в Linux; build kit/CI в `scripts/windows` + `.github/workflows/windows.yml`.
+- `dist/windows7/client/LanChat-Setup-Win7.exe` — **не собран**; требуется Windows + Qt 5.15.19/MSVC2019/NSIS.
+- Точные пути/требования: `docs/13-windows-builds.md`, `dist/windows10/README.md`, `dist/windows7/README.md`.
+
+## 4. Как проверить
 
 ```bash
 cd server
@@ -84,6 +98,6 @@ qmake6 lanchat.pro && make -j2
 
 Android: `android/README.md` (debug APK). Legacy: `legacy-win7/README.md` (Windows/MSVC2019).
 
-## 4. Важно
+## 5. Важно
 
 Это уже функциональный MVP. Rate limit/lockout, bootstrap TTL, audit retention, WS revoke и deploy/backup/NSIS/AppImage заготовки добавлены. **Не production-ready** без реальной Win7-сборки, проверки Android на устройствах, собранных/подписанных installer'ов, backup drill и закрытия оставшихся security P2 (refresh replay исправлен, остались session limit/pairing cleanup/task protection max days).

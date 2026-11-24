@@ -228,7 +228,7 @@ SQLite v1: один сервер, один писатель, WAL, `synchronous=F
 Ключевые инварианты:
 
 - `used_bytes = SUM(blobs.size)` для всех неудалённых blob'ов с `ref_count > 0` (или материализованный счётчик, сверяемый ежедневно).
-- `blobs.ref_count = COUNT(active attachment_refs)`; `protected_ref_count` — только активные задания (`task`/`task_source`). «Избранное» (`saved`) не protected.
+- `blobs.ref_count = COUNT(active attachment_refs)`; `protected_ref_count` всегда 0: ни «Избранное», ни задания не защищены от retention. Task refs нужны только для ACL.
 - Удаление вложения/ссылки уменьшает refcount; blob физически удаляется только при `ref_count = 0 AND protected_ref_count = 0`. Файл активного задания нельзя удалить, даже если исходное сообщение удалено; файл «Избранного» — можно.
 - File ID в API — это `attachment_id`; `blob_id`/путь наружу не отдаются, ACL проверяется на attachment.
 - Метаданные удалённого вложения остаются для tombstone/аудита, путь к файлу очищается.

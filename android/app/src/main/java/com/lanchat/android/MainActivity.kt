@@ -1,9 +1,12 @@
 package com.lanchat.android
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -40,6 +43,7 @@ class MainActivity : ComponentActivity() {
                     onOpenLogin = viewModel::openLogin,
                     onBackToPairing = viewModel::backToPairing,
                     onLogin = viewModel::login,
+                    onChangePassword = viewModel::changeTemporaryPassword,
                     onLogout = viewModel::logout,
                     onCameraDenied = viewModel::onCameraDenied,
                     onRefreshChats = viewModel::refreshChats,
@@ -84,6 +88,10 @@ class MainActivity : ComponentActivity() {
                     onTaskCancel = viewModel::cancelTask,
                     onTaskReopen = viewModel::reopenTask,
                     onTaskEdit = viewModel::startEditTask,
+                    onDownloadUpdate = viewModel::downloadUpdate,
+                    onInstallUpdate = ::installUpdate,
+                    onDismissUpdate = viewModel::dismissUpdateDialog,
+                    onOpenUpdateSettings = ::openUpdateInstallSettings,
                 )
             }
         }
@@ -93,11 +101,32 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.setAppForeground(true)
         viewModel.refreshNotifications()
+        viewModel.refreshUpdateInstallPermission(packageManager.canRequestPackageInstalls())
     }
 
     override fun onPause() {
         viewModel.setAppForeground(false)
         super.onPause()
+    }
+
+    private fun installUpdate() {
+        if (!packageManager.canRequestPackageInstalls()) {
+            viewModel.onUpdateInstallPermissionMissing()
+            openUpdateInstallSettings()
+            return
+        }
+        val intent = viewModel.updateInstallIntent() ?: return
+        startActivity(intent)
+        viewModel.onUpdateInstallLaunched()
+    }
+
+    private fun openUpdateInstallSettings() {
+        startActivity(
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            ),
+        )
     }
 
     private fun askForNotificationPermissionIfNeeded() {

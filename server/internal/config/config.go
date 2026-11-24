@@ -63,7 +63,10 @@ type Config struct {
 	PublicHost string
 	TLSHosts   []string
 
-	DataDir        string
+	DataDir string
+	// UpdateDir contains manifest.json and client update binaries served by
+	// GET /api/v1/client/update/file/{platform}. Defaults to <DataDir>/updates.
+	UpdateDir      string
 	ServerName     string
 	BootstrapToken string
 	Timezone       string
@@ -100,6 +103,7 @@ func FromEnv(get func(string) string) (Config, error) {
 		PublicHost:         strings.TrimSpace(get("LANCHAT_PUBLIC_HOST")),
 		TLSHosts:           splitList(get("LANCHAT_TLS_HOSTS")),
 		DataDir:            strings.TrimSpace(get("LANCHAT_DATA_DIR")),
+		UpdateDir:          strings.TrimSpace(get("LANCHAT_UPDATE_DIR")),
 		ServerName:         strings.TrimSpace(get("LANCHAT_SERVER_NAME")),
 		BootstrapToken:     get("LANCHAT_BOOTSTRAP_TOKEN"),
 		Timezone:           strings.TrimSpace(get("LANCHAT_TIMEZONE")),
@@ -125,6 +129,9 @@ func FromEnv(get func(string) string) (Config, error) {
 	}
 	if cfg.DataDir == "" {
 		cfg.DataDir = DefaultDataDir
+	}
+	if cfg.UpdateDir == "" {
+		cfg.UpdateDir = filepath.Join(cfg.DataDir, "updates")
 	}
 	if cfg.TLSDir == "" {
 		cfg.TLSDir = filepath.Join(cfg.DataDir, "tls")

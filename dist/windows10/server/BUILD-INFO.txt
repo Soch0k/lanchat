@@ -1,0 +1,43 @@
+product=lanchat-server
+target=windows/amd64
+artifact=lanchat-server.exe
+size_bytes=13875200
+sha256=9cac7c8aa9a1363564117165065e7e2523ac68fded86c3fdfb999a5152068768
+go=go1.27.3-X:nodwarf5
+cgo=0
+build_time_utc=2026-11-24T16:30:07Z
+source_commit=2684c956e9beb618e72e65798f54fb181e7a0833
+server_tree_dirty=yes
+overlay_used=no
+plain_command=GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/windows10/server/lanchat-server.exe ./cmd/lanchat-server
+file_type=PE32+ executable for MS Windows 10.00 (console), x86-64, 8 sections
+minimum_windows=Windows 10 / Server 2016 (Go 1.21+ runtime requirement)
+runtime_tested_on_windows=no
+
+go version -m:
+/home/vlad/Проекты/Месенджер/dist/windows10/server/lanchat-server.exe: go1.27.3-X:nodwarf5
+	path	lanchat/server/cmd/lanchat-server
+	mod	lanchat/server	(devel)	
+	dep	github.com/coder/websocket	v1.8.15	h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
+	dep	github.com/dustin/go-humanize	v1.1.0	h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
+	dep	github.com/mattn/go-isatty	v0.0.24	h1:tGZZoVgT/KiqK1c8ocVLeDS8BSWMRd47J3Lbz7vsReI=
+	dep	github.com/ncruces/go-strftime	v1.1.0	h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL47Hk=
+	dep	github.com/remyoudompheng/bigfft	v0.0.0-20230129092748-24d4a6f8daec	h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
+	dep	golang.org/x/crypto	v0.59.0	h1:xS2jhqYbzNrpvkWP2YTDf4TJwBy3ykR03i8vFDxEc7c=
+	dep	golang.org/x/sys	v0.50.0	h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+	dep	modernc.org/libc	v1.80.1	h1:ejn7HtTV3GknNKbklqWQ1nvUrfX8mTxs1D+xp/JQwy4=
+	dep	modernc.org/mathutil	v1.7.1	h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU=
+	dep	modernc.org/memory	v1.12.1	h1:nFMiWrpStgZczNl6XI9GnIk/rWhYIyHGUaR04pGbp9g=
+	dep	modernc.org/sqlite	v1.63.0	h1:ClxazqRFNfr7XPHTVLbyzTVz2PjWPz+BfJNu2e8JDMs=
+	build	-buildmode=exe
+	build	-compiler=gc
+	build	-trimpath=true
+	build	CGO_ENABLED=0
+	build	GOARCH=amd64
+	build	GOEXPERIMENT=nodwarf5
+	build	GOOS=windows
+	build	GOAMD64=v1
+	build	vcs=git
+	build	vcs.revision=2684c956e9beb618e72e65798f54fb181e7a0833
+	build	vcs.time=2026-11-24T10:21:23Z
+	build	vcs.modified=true

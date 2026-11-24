@@ -307,7 +307,9 @@ func RevokeMessageAttachmentRefs(ctx context.Context, tx *sql.Tx, messageID stri
 }
 
 // RecomputeBlobCounters makes ref_count/protected_ref_count match active
-// attachment_refs. It returns the new ref_count.
+// attachment_refs. protected_ref_count is always zero: task/task_source refs
+// exist only for ACL checks and must not protect files from retention. It
+// returns the new ref_count.
 func RecomputeBlobCounters(ctx context.Context, tx *sql.Tx, blobID string) (int64, error) {
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE blobs SET
@@ -316,13 +318,8 @@ func RecomputeBlobCounters(ctx context.Context, tx *sql.Tx, blobID string) (int6
 				JOIN attachments a ON a.id = ar.attachment_id
 				WHERE a.blob_id = ? AND ar.revoked_at IS NULL
 			),
-			protected_ref_count = (
-				SELECT COUNT(*) FROM attachment_refs ar
-				JOIN attachments a ON a.id = ar.attachment_id
-				WHERE a.blob_id = ? AND ar.revoked_at IS NULL
-				  AND ar.ref_type IN ('task', 'task_source')
-			)
-		WHERE id = ?`, blobID, blobID, blobID); err != nil {
+			protected_ref_count = 0
+		WHERE id = ?`, blobID, blobID); err != nil {
 		return 0, fmt.Errorf("recompute blob counters: %w", err)
 	}
 	var refCount int64

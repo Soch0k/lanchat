@@ -2,11 +2,15 @@ asyncapi: 3.0.0
 id: urn:lanchat:protocol:websocket:v2
 info:
   title: LanChat WebSocket API
-  version: 2.0.0-draft
-  summary: Realtime events, presence and typing (v2 draft)
+  version: 2.1.0-draft
+  summary: Realtime events, presence and typing (v2.1 draft)
   description: |
-    Машинночитаемый контракт WSS LanChat v2. Статус: **DRAFT**.
+    Машинночитаемый контракт WSS LanChat v2.1. Статус: **DRAFT**.
     REST-контракт — `openapi.yaml`, синхронизация — `GET /api/v1/sync`.
+
+    В v2.1 добавлено персистентное событие `history.pruned` (ежегодная
+    очистка текстовой истории, по событию на чат) и уточнено, что вложения
+    `task`/`task_source` не защищают blob.
 
     Подключение: `wss://<host>:8443/api/v1/ws` с заголовком
     `Authorization: Bearer <access_token>`. Токен в query не передаётся,
@@ -284,6 +288,7 @@ components:
         - $ref: '#/components/schemas/TaskCancelledEvent'
         - $ref: '#/components/schemas/TaskReopenedEvent'
         - $ref: '#/components/schemas/ReadUpdatedEvent'
+        - $ref: '#/components/schemas/HistoryPrunedEvent'
         - $ref: '#/components/schemas/PresenceChangedEvent'
         - $ref: '#/components/schemas/TypingEvent'
     EventBase:
@@ -377,9 +382,11 @@ components:
           type: string
         protected:
           type: boolean
+          const: false
+          description: Legacy-поле; всегда false — task/task_source не защищают blob
         saved_reference:
           type: boolean
-          description: Всегда не даёт защиты от очистки
+          description: Есть saved ref; никогда не даёт защиты от очистки
     EventMessage:
       type: object
       required: [id, chat_id, seq, type, attachments, task_id, created_at]
@@ -954,6 +961,39 @@ components:
               const: read.updated
             data:
               $ref: '#/components/schemas/ReadUpdatedData'
+    HistoryPrunedData:
+      type: object
+      description: |
+        Ежегодная очистка текстовой истории: в каждом чате остаются только
+        10 последних сообщений. Событие пишется один раз на затронутый чат;
+        клиент должен обновить кэш истории (перезапросить сообщения или
+        догнать снапшотом), не удаляя задания.
+      required: [chat_id, count, year]
+      properties:
+        chat_id:
+          type: string
+          format: uuid
+        count:
+          type: integer
+          minimum: 1
+          description: Сколько сообщений удалено в этом чате
+        year:
+          type: integer
+          minimum: 2000
+          description: Год запуска очистки (локальное время сервера)
+    HistoryPrunedEvent:
+      description: |
+        Персистентное событие v2.1. Попадает в `/sync` как `EventEnvelope`
+        (`type=history.pruned`) и в WS как `event_type=history.pruned`.
+      allOf:
+        - $ref: '#/components/schemas/EventBase'
+        - type: object
+          required: [event_type, data]
+          properties:
+            event_type:
+              const: history.pruned
+            data:
+              $ref: '#/components/schemas/HistoryPrunedData'
     PresenceChangedData:
       type: object
       required: [user_id, online]
@@ -1089,6 +1129,10 @@ x-event-catalog:
     persisted: true
     audience: self_all_devices
     payload_schema: '#/components/schemas/ReadUpdatedData'
+  - type: history.pruned
+    persisted: true
+    audience: chat_members
+    payload_schema: '#/components/schemas/HistoryPrunedData'
   - type: presence.changed
     persisted: false
     implemented: false

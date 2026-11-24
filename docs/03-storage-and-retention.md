@@ -1,6 +1,6 @@
 # 03. Файлы, квота и очистка (v2)
 
-Версия v2 учитывает решения заказчика: «Избранное» — не архив, а пересылка; появилась дополнительная дневная квота; активные задания остаются защищёнными.
+Версия v2.1: «Избранное» — не архив; задания и их файлы **не защищены** от автоочистки; есть Q+E; отдельно действует ежегодная чистка текста.
 
 ## 1. Требования
 
@@ -11,7 +11,7 @@
 - В **00:00** по часовому поясу сервера дневная надбавка сбрасывается: занятость возвращается к Q, освобождается минимум C (очищаемый объём, по умолчанию 1 ГБ), если это возможно.
 - Q, E и C настраиваются администратором через клиент.
 - «Избранное» **не защищено** от автоочистки. Это сервис пересылки телефон↔компьютер, не архив.
-- Активные задания защищены (до изменения требования).
+- Файлы заданий и «Избранного» **не защищены** от автоочистки; защищённых классов файлов нет.
 - Проверка свободного места — ежедневно в 00:00 + защита при каждой загрузке.
 
 ## 2. Термины
@@ -25,7 +25,7 @@
 | Занято | `used_bytes` | Сумма физических blob'ов с активными ссылками |
 | Резерв | `reserved_bytes` | Незавершённые загрузки |
 | Эффективно занято | `effective_used` | `used + reserved` |
-| Защищено | `protected_bytes` | Только активные задания (`task`/`task_source`) |
+| Защищено | `protected_bytes` | Всегда 0; legacy-поле оставлено для совместимости |
 | Свободно | `disk_free` | Реальное свободное место ФС |
 | Резерв диска | `disk_reserve` | `max(1 ГБ, 10% тома)` |
 
@@ -71,7 +71,7 @@ cleanup_runs
 
 - Сообщение — `message`.
 - «Избранное» — `saved`; **не увеличивает** `protected_ref_count`, только `ref_count`.
-- Активное задание — `task`; вложение исходного сообщения — `task_source`; оба protected.
+- Активное задание — `task`; вложение исходного сообщения — `task_source`; это ACL-ссылки, **не protected**.
 - Удаление ссылки — `revoked_at`, пересчёт счётчиков.
 
 Инварианты:
@@ -80,7 +80,7 @@ cleanup_runs
 used_bytes = SUM(blobs.size) WHERE deleted_at IS NULL AND ref_count > 0
 protected_bytes = SUM(blobs.size) WHERE deleted_at IS NULL AND protected_ref_count > 0
 ref_count = COUNT(active attachment_refs)
-protected_ref_count = COUNT(active refs WHERE ref_type IN ('task','task_source'))
+protected_ref_count = 0  // ни один класс вложений не защищён
 physical delete: ref_count = 0 AND protected_ref_count = 0
 ```
 
@@ -216,6 +216,16 @@ evictUntil(needBytes, target, minFreed):
 - Inode-мониторинг; backup на другом диске; temp/orphans чистятся.
 - При `disk_free < disk_reserve` новые загрузки запрещены, даже если Q+E свободна.
 
+## 6.1 Ежегодная чистка истории сообщений
+
+- 1 января в 00:00 по часовому поясу сервера.
+- В каждом чате (direct/group/saved) остаются **10 последних сообщений**; остальные удаляются.
+- Catch-up: если сервер был выключен и за текущий год чистка ещё не выполнялась, она запускается при старте.
+- `attachment_refs` старых сообщений отзываются; blob'ы становятся кандидатами обычной очистки.
+- Старые карточки заданий удаляются вместе с сообщениями; сущность `tasks`/`task_events` остаётся.
+- Повторный запуск в том же году блокируется `settings.history_pruned_year`.
+- Событие `history.pruned` пишется на каждый затронутый чат.
+
 ## 7. «Избранное»
 
 - Личный чат `saved`; только владелец.
@@ -229,9 +239,8 @@ evictUntil(needBytes, target, minFreed):
 
 ## 8. Задания и админ
 
-- Вложения задания (`task`) и источника (`task_source`) protected, пока задание `new`/`in_progress`.
-- После `done`/`cancelled` — grace `task_grace_days` (30), затем кандидат.
-- `task_protection_max_days` (365): зависшее задание -> алерт; админ может закрыть/снять защиту с аудитом.
+- Вложения задания (`task`) и источника (`task_source`) **не protected**, как и «Избранное». Они являются обычными кандидатами очистки.
+- `task_grace_days`/`task_protection_max_days` оставлены как deprecated no-op.
 - Админ не читает «Избранное»/чаты; видит метаданные protected-файлов задания.
 - Admin override: `POST /admin/protected/{attachment_id}/remove` — только admin, reason, аудит, уведомление владельца. Для favorites не нужен: они не protected.
 - Закрытие зависшего задания — с аудитом.
@@ -246,8 +255,8 @@ evictUntil(needBytes, target, minFreed):
 | Часовой пояс | IANA |
 | `disk_pressure_cleanup` | default true |
 | `protect_active_tasks` | default true |
-| `task_grace_days` | 0–365 |
-| `task_protection_max_days` | 30–730 |
+| `task_grace_days` | deprecated no-op |
+| `task_protection_max_days` | deprecated no-op |
 | Максимальный файл | 0.1–10 ГБ; ≤ Q |
 | `max_reserved_bytes_per_user` | 25% Q |
 | `upload_session_ttl` | 1–24 ч; чистка каждые 15 мин |
@@ -266,11 +275,9 @@ evictUntil(needBytes, target, minFreed):
 - used > 80/90/100% Q;
 - used > Q+E (не удалось очистить);
 - disk_free < 15% / < reserve;
-- protected > Q;
 - counters mismatch > 1 МБ;
 - cleanup failed;
 - unlinked uploads > 100 / > 1 ГБ;
-- task protected > max days.
 
 ## 11. Backup/restore
 
@@ -308,7 +315,7 @@ evictUntil(needBytes, target, minFreed):
 - used=13.1, upload -> delete oldest until <=13.
 - 00:00: used=12 -> target 10, freed>=1.
 - Favorites: saved file gets deleted by cleanup; UI warning; no protected count.
-- Active task protected; no candidates -> 507/alert.
+- Task files are ordinary candidates; no candidates -> 507/alert.
 - Concurrent uploads + cleanup; disk admission.
 - Crash/power-loss with `synchronous=FULL`.
 - Backup/restore epoch/seq.
@@ -321,7 +328,7 @@ evictUntil(needBytes, target, minFreed):
 2. В течение дня файлы живут до Q+E; при превышении forcible cleanup старых.
 3. В 00:00 used возвращается к Q (и freed ≥ C, если возможно); E сгорает.
 4. «Избранное» может быть очищено; UI предупреждает; нет protected-статуса.
-5. Активные задания protected; protected > Q -> alert/block.
+5. Файлы заданий и «Избранного» могут быть очищены; protected всегда 0.
 6. Диск не переполняется; disk pressure работает.
 7. Пропущенный 00:00 догоняется; DST ок.
 8. Tombstone/event `file.deleted`; аудит.

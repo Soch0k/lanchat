@@ -25,7 +25,11 @@ const (
 	argonKeyLen    = 32
 
 	MinPasswordRunes = 10
-	MaxPasswordBytes = 1024
+	// Temporary passwords are generated/reset by an administrator and must be
+	// changed on first login, so the product policy allows 8 characters for
+	// this narrow case (the default is 11111111).
+	MinTemporaryPasswordRunes = 8
+	MaxPasswordBytes          = 1024
 )
 
 var errInvalidHash = errors.New("invalid password hash")
@@ -36,6 +40,18 @@ var errInvalidHash = errors.New("invalid password hash")
 func ValidatePassword(password string) error {
 	if utf8.RuneCountInString(password) < MinPasswordRunes {
 		return fmt.Errorf("пароль должен содержать не менее %d символов", MinPasswordRunes)
+	}
+	if len(password) > MaxPasswordBytes {
+		return fmt.Errorf("пароль слишком длинный (максимум %d байт)", MaxPasswordBytes)
+	}
+	return nil
+}
+
+// ValidateTemporaryPassword is the relaxed policy for admin-issued temporary
+// passwords. Such a password is always paired with must_change_password=true.
+func ValidateTemporaryPassword(password string) error {
+	if utf8.RuneCountInString(password) < MinTemporaryPasswordRunes {
+		return fmt.Errorf("временный пароль должен содержать не менее %d символов", MinTemporaryPasswordRunes)
 	}
 	if len(password) > MaxPasswordBytes {
 		return fmt.Errorf("пароль слишком длинный (максимум %d байт)", MaxPasswordBytes)

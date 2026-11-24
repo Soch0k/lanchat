@@ -1,0 +1,9 @@
+Known limitations of the Windows server artifact:
+
+1. This is a test build from a Linux cross-compile, not a release.
+2. It has not been run on a real Windows 10 installation yet (Wine smoke only).
+3. Windows 7 is not supported as a server platform by the current Go toolchain.
+4. TLS defaults to a self-signed local CA generated in the data directory; the
+   CA certificate must be distributed to clients.
+5. The normal HTTP port is loopback-only when TLS is enabled; do not expose it.
+6. Backup/restore and service installation must be validated on the target host.

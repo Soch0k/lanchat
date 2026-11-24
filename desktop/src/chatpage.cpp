@@ -2,6 +2,7 @@
 
 #include "apiclient.h"
 #include "cache.h"
+#include "chatutils.h"
 #include "rdpcontroller.h"
 #include "taskdialog.h"
 #include "taskutils.h"
@@ -47,6 +48,7 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QStyledItemDelegate>
+#include <QShortcut>
 #include <QStyle>
 #include <QStyleOptionViewItem>
 #include <QTextEdit>
@@ -320,8 +322,9 @@ public:
         layout->addWidget(title);
 
         auto *hint = new QLabel(
-            QStringLiteral("Будет создан личный чат. Существующий чат с этим "
-                           "сотрудником откроется без дубля."),
+            QStringLiteral("Показаны активные сотрудники, с которыми ещё нет "
+                           "личного чата. Существующий чат открывается из "
+                           "списка слева."),
             this);
         hint->setWordWrap(true);
         hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
@@ -420,7 +423,7 @@ private:
             const bool disabled = user.status == QStringLiteral("disabled");
             QString text = user.displayName();
             if (!user.username.isEmpty()) {
-                text += QStringLiteral(" · ") + user.username;
+                text += QStringLiteral(" | ") + user.username;
             }
             if (disabled) {
                 text += QStringLiteral(" (отключён)");
@@ -463,6 +466,19 @@ ChatPage::ChatPage(ApiClient *api, Cache *cache, WsClient *ws, QWidget *parent)
 
     setObjectName(QStringLiteral("chatPage"));
     setupUi();
+
+    auto *findShortcut = new QShortcut(QKeySequence::Find, this);
+    findShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(findShortcut, &QShortcut::activated, this,
+            &ChatPage::showChatSearch);
+    auto *newChatShortcut =
+        new QShortcut(QKeySequence(QStringLiteral("Ctrl+N")), this);
+    newChatShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(newChatShortcut, &QShortcut::activated, this,
+            &ChatPage::createNewChat);
+    auto *refreshShortcut = new QShortcut(QKeySequence::Refresh, this);
+    refreshShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(refreshShortcut, &QShortcut::activated, this, &ChatPage::refresh);
 
     m_retryTimer = new QTimer(this);
     m_retryTimer->setInterval(2000);
@@ -610,7 +626,6 @@ void ChatPage::setupUi()
     rootLayout->addWidget(splitter);
 
     setStyleSheet(QStringLiteral(
-        "QLabel#chatsHeading { font-size: 18px; font-weight: 600; }"
         "QLabel#chatTitle { font-size: 18px; font-weight: 600; }"
         "QLabel#chatSubtitle { color: palette(mid); font-size: 11px; }"
         "QLabel#connectionLabel { font-size: 11px; }"
@@ -642,10 +657,34 @@ QWidget *ChatPage::createSidebar()
     layout->setSpacing(8);
 
     auto *header = new QHBoxLayout;
-    auto *heading = new QLabel(QStringLiteral("Чаты"), sidebar);
+    auto *heading = new QPushButton(QStringLiteral("Чаты"), sidebar);
     heading->setObjectName(QStringLiteral("chatsHeading"));
+    heading->setFlat(true);
+    heading->setCursor(Qt::PointingHandCursor);
+    heading->setToolTip(QStringLiteral("Открыть поиск по чатам"));
+    heading->setStyleSheet(
+        QStringLiteral("QPushButton#chatsHeading { font-size: 18px; "
+                       "font-weight: 600; text-align: left; padding: 0; }"));
     header->addWidget(heading);
     header->addStretch(1);
+
+    m_searchButton = new QPushButton(sidebar);
+    m_searchButton->setObjectName(QStringLiteral("chatSearchButton"));
+    m_searchButton->setIcon(style()->standardIcon(QStyle::SP_FileDialogContentsView));
+    m_searchButton->setToolTip(QStringLiteral("Поиск по чатам"));
+    m_searchButton->setAccessibleName(QStringLiteral("Поиск по чатам"));
+    m_searchButton->setFlat(true);
+    m_searchButton->setMaximumWidth(32);
+    header->addWidget(m_searchButton);
+
+    m_refreshButton = new QPushButton(sidebar);
+    m_refreshButton->setObjectName(QStringLiteral("chatRefreshButton"));
+    m_refreshButton->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
+    m_refreshButton->setToolTip(QStringLiteral("Обновить чаты и сообщения"));
+    m_refreshButton->setAccessibleName(QStringLiteral("Обновить чаты"));
+    m_refreshButton->setFlat(true);
+    m_refreshButton->setMaximumWidth(32);
+    header->addWidget(m_refreshButton);
 
     m_savedButton = new QPushButton(QStringLiteral("Избранное"), sidebar);
     m_savedButton->setToolTip(
@@ -656,6 +695,15 @@ QWidget *ChatPage::createSidebar()
     m_newChatButton->setToolTip(QStringLiteral("Создать личный чат с сотрудником"));
     header->addWidget(m_newChatButton);
     layout->addLayout(header);
+
+    m_chatSearchEdit = new QLineEdit(sidebar);
+    m_chatSearchEdit->setObjectName(QStringLiteral("chatSearchEdit"));
+    m_chatSearchEdit->setPlaceholderText(
+        QStringLiteral("Поиск по названию или последнему сообщению"));
+    m_chatSearchEdit->setClearButtonEnabled(true);
+    m_chatSearchEdit->installEventFilter(this);
+    layout->addWidget(m_chatSearchEdit);
+    m_chatSearchEdit->hide();
 
     m_chatList = new QListWidget(sidebar);
     m_chatList->setObjectName(QStringLiteral("chatList"));
@@ -691,6 +739,13 @@ QWidget *ChatPage::createSidebar()
             &ChatPage::createNewChat);
     connect(m_savedButton, &QPushButton::clicked, this,
             &ChatPage::openSavedChat);
+    connect(heading, &QPushButton::clicked, this, &ChatPage::toggleChatSearch);
+    connect(m_searchButton, &QPushButton::clicked, this,
+            &ChatPage::toggleChatSearch);
+    connect(m_refreshButton, &QPushButton::clicked, this, &ChatPage::refresh);
+    connect(m_chatSearchEdit, &QLineEdit::textChanged, this, [this]() {
+        updateChatList();
+    });
     connect(m_chatList, &QListWidget::currentRowChanged, this, [this](int row) {
         if (!m_active || row < 0) {
             return;
@@ -978,6 +1033,13 @@ QWidget *ChatPage::createEmptyArea()
 
 bool ChatPage::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_chatSearchEdit && event->type() == QEvent::KeyPress) {
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->key() == Qt::Key_Escape) {
+            hideChatSearch();
+            return true;
+        }
+    }
     if (watched == m_composer && event->type() == QEvent::DragEnter) {
         dragEnterEvent(static_cast<QDragEnterEvent *>(event));
         return true;
@@ -1098,7 +1160,7 @@ void ChatPage::start(const QJsonObject &user)
     m_logoutRequested = false;
     m_syncInFlight = false;
     m_snapshotRequired = false;
-    m_openNewChatAfterUsers = false;
+    m_newChatDialogPending = false;
     m_usersRequested = false;
     m_currentChatId.clear();
     m_replyToId.clear();
@@ -1175,7 +1237,7 @@ void ChatPage::stop()
     m_logoutRequested = false;
     m_syncInFlight = false;
     m_snapshotRequired = false;
-    m_openNewChatAfterUsers = false;
+    m_newChatDialogPending = false;
     m_usersRequested = false;
 
     if (m_ws) {
@@ -1298,7 +1360,7 @@ void ChatPage::requestUsers()
 {
     if (m_active) {
         m_usersRequested = true;
-        m_api->getUsers(QString(), 100);
+        m_api->getUsers(QString(), 500);
     }
 }
 
@@ -1307,19 +1369,42 @@ void ChatPage::createNewChat()
     if (!m_active) {
         return;
     }
-    if (m_users.isEmpty()) {
-        m_openNewChatAfterUsers = true;
-        requestUsers();
-        showStatus(QStringLiteral("Загрузка справочника сотрудников…"), 4000);
+    if (m_newChatDialogPending) {
+        showStatus(QStringLiteral("Справочник сотрудников уже загружается…"),
+                   3000);
         return;
     }
 
+    // Не полагаемся на кэш: /users запрашивается при каждом открытии формы,
+    // чтобы новый сотрудник появился без перезапуска клиента.
+    m_newChatDialogPending = true;
+    showStatus(QStringLiteral("Загрузка справочника сотрудников…"), 4000);
+    m_api->getUsers(QString(), 500);
+}
+
+void ChatPage::openNewChatDialog()
+{
     QVector<UserSummary> userList;
     userList.reserve(m_users.size());
     for (auto it = m_users.cbegin(); it != m_users.cend(); ++it) {
         userList.append(it.value());
     }
-    NewChatDialog dialog(userList, m_currentUserId, this);
+    openNewChatDialog(userList);
+}
+
+void ChatPage::openNewChatDialog(const QVector<UserSummary> &sourceUsers)
+{
+    const QVector<UserSummary> candidates = ChatFilters::newChatCandidates(
+        sourceUsers, m_chats, m_currentUserId);
+    if (candidates.isEmpty()) {
+        QMessageBox::information(
+            this, QStringLiteral("Новый чат"),
+            QStringLiteral("Нет активных сотрудников без личного чата. "
+                           "Существующий чат открывается из списка слева."));
+        return;
+    }
+
+    NewChatDialog dialog(candidates, m_currentUserId, this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
@@ -1348,6 +1433,48 @@ void ChatPage::openSavedChat()
     showStatus(QStringLiteral("Открытие «Избранного»…"), 4000);
 }
 
+void ChatPage::toggleChatSearch()
+{
+    if (m_chatSearchEdit && !m_chatSearchEdit->isHidden()) {
+        hideChatSearch();
+    } else {
+        showChatSearch();
+    }
+}
+
+void ChatPage::showChatSearch()
+{
+    if (!m_chatSearchEdit) {
+        return;
+    }
+    if (!m_active) {
+        return;
+    }
+    m_chatSearchEdit->show();
+    m_chatSearchEdit->setFocus();
+    m_chatSearchEdit->selectAll();
+    updateChatList();
+}
+
+void ChatPage::hideChatSearch()
+{
+    if (!m_chatSearchEdit) {
+        return;
+    }
+    m_chatSearchEdit->clear();
+    m_chatSearchEdit->hide();
+    updateChatList();
+}
+
+bool ChatPage::chatMatchesFilter(const Chat &chat) const
+{
+    if (!m_chatSearchEdit) {
+        return true;
+    }
+    return ChatFilters::chatMatchesSearch(
+        chatTitle(chat), chatPreview(chat), m_chatSearchEdit->text());
+}
+
 void ChatPage::updateChatList()
 {
     if (!m_chatList) {
@@ -1367,12 +1494,24 @@ void ChatPage::updateChatList()
               });
 
     const QString selectedId = m_currentChatId;
+    const QString query = m_chatSearchEdit
+        ? m_chatSearchEdit->text().trimmed()
+        : QString();
+    QVector<const Chat *> visibleChats;
+    visibleChats.reserve(m_chats.size());
+    for (const Chat &chat : m_chats) {
+        if (chatMatchesFilter(chat)) {
+            visibleChats.append(&chat);
+        }
+    }
+
     QScrollBar *listScrollBar = m_chatList->verticalScrollBar();
     const int listScrollValue = listScrollBar ? listScrollBar->value() : 0;
     {
         const QSignalBlocker blocker(m_chatList);
         m_chatList->clear();
-        for (const Chat &chat : m_chats) {
+        for (const Chat *chatPtr : visibleChats) {
+            const Chat &chat = *chatPtr;
             auto *item = new QListWidgetItem(m_chatList);
             item->setData(ChatIdRole, chat.id);
             item->setData(TitleRole, chatTitle(chat));
@@ -1395,16 +1534,27 @@ void ChatPage::updateChatList()
         }
     }
 
-    const bool empty = m_chats.isEmpty();
-    m_chatList->setVisible(!empty);
-    m_emptyChatsLabel->setVisible(empty);
-    if (empty && !m_currentChatId.isEmpty()) {
+    const bool allChatsEmpty = m_chats.isEmpty();
+    const bool visibleEmpty = visibleChats.isEmpty();
+    m_chatList->setVisible(!visibleEmpty);
+    m_emptyChatsLabel->setVisible(visibleEmpty);
+    if (visibleEmpty) {
+        m_emptyChatsLabel->setText(
+            allChatsEmpty
+                ? QStringLiteral("Пока нет чатов.\n\nНажмите «Новый чат», "
+                                 "чтобы начать переписку с сотрудником.")
+                : (query.isEmpty()
+                       ? QStringLiteral("Пока нет чатов.")
+                       : QStringLiteral("Ничего не найдено.\n\nИзмените запрос "
+                                        "или очистите поиск (Esc).")));
+    }
+    if (allChatsEmpty && !m_currentChatId.isEmpty()) {
         m_currentChatId.clear();
         m_contentStack->setCurrentWidget(m_emptyPage);
         updateChatHeader();
     }
 
-    if (!empty) {
+    if (!visibleEmpty) {
         int row = -1;
         for (int index = 0; index < m_chatList->count(); ++index) {
             if (m_chatList->item(index)->data(ChatIdRole).toString()
@@ -1413,17 +1563,13 @@ void ChatPage::updateChatList()
                 break;
             }
         }
-        if (row < 0 && selectedId.isEmpty()) {
-            row = 0;
-        }
 
         if (row >= 0) {
             const QSignalBlocker blocker(m_chatList);
             m_chatList->setCurrentRow(row);
-        } else if (!selectedId.isEmpty()) {
-            m_currentChatId.clear();
-            m_contentStack->setCurrentWidget(m_emptyPage);
         }
+        // Если текущий чат не попал в фильтр, разговор не закрываем:
+        // поиск лишь сужает список слева.
         if (listScrollBar) {
             listScrollBar->setValue(qMin(listScrollValue,
                                          listScrollBar->maximum()));
@@ -1440,8 +1586,8 @@ void ChatPage::updateChatList()
         }
     }
 
-    if (!m_chats.isEmpty() && m_currentChatId.isEmpty()) {
-        selectChat(m_chats.first().id);
+    if (!visibleChats.isEmpty() && m_currentChatId.isEmpty()) {
+        selectChat(visibleChats.first()->id);
     }
     updateChatHeader();
     updateComposerState();
@@ -1523,7 +1669,7 @@ void ChatPage::updateConnectionUi()
     }
 
     if (m_snapshotRequired && m_ws->state() != WsClient::State::Online) {
-        text += QStringLiteral(" · нужна полная синхронизация");
+        text += QStringLiteral(" | нужна полная синхронизация");
     }
     m_connectionLabel->setText(text);
     m_connectionLabel->setStyleSheet(QStringLiteral("color: %1;").arg(color));
@@ -1892,21 +2038,21 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
 
     QString meta = formatMessageTime(message.createdAtMs);
     if (message.editedAtMs > 0 && !message.isDeleted()) {
-        meta += QStringLiteral(" · изменено");
+        meta += QStringLiteral(" | изменено");
     }
     if (pending && pendingMessage) {
         if (pendingMessage->permanentFailure) {
-            meta += QStringLiteral(" · не отправлено: ")
+            meta += QStringLiteral(" | не отправлено: ")
                 + pendingMessage->lastError;
         } else if (pendingMessage->attempts > 0) {
-            meta += QStringLiteral(" · повтор отправки…");
+            meta += QStringLiteral(" | повтор отправки…");
         } else {
-            meta += QStringLiteral(" · отправка…");
+            meta += QStringLiteral(" | отправка…");
         }
     } else if (own && isLastOwn && chat) {
         const QString readState = readStateFor(*chat, message);
         if (!readState.isEmpty()) {
-            meta += QStringLiteral(" · ") + readState;
+            meta += QStringLiteral(" | ") + readState;
         }
     }
 
@@ -2070,7 +2216,7 @@ QWidget *ChatPage::createAttachmentWidget(const Attachment &attachment,
 
     QString detail = formatByteSize(attachment.size);
     if (!attachment.kind.isEmpty()) {
-        detail += QStringLiteral(" · ") + attachment.kind;
+        detail += QStringLiteral(" | ") + attachment.kind;
     }
     auto *detailLabel = new QLabel(detail, card);
     detailLabel->setTextFormat(Qt::PlainText);
@@ -3514,7 +3660,7 @@ void ChatPage::updateAttachmentBar()
         if (task.failed) {
             status = QStringLiteral("Ошибка: ") + task.error;
         } else if (task.ready) {
-            status = QStringLiteral("Готово · %1").arg(formatByteSize(task.size));
+            status = QStringLiteral("Готово | %1").arg(formatByteSize(task.size));
         } else if (task.hashing) {
             status = QStringLiteral("Вычисление SHA-256…");
         } else if (task.inFlight) {
@@ -3880,13 +4026,14 @@ void ChatPage::handleUsersReceived(const QVector<UserSummary> &users, bool)
         renderMessages(false);
     }
 
-    if (m_openNewChatAfterUsers) {
-        m_openNewChatAfterUsers = false;
-        if (m_users.isEmpty()) {
+    if (m_newChatDialogPending) {
+        m_newChatDialogPending = false;
+        if (users.isEmpty()) {
             showStatus(QStringLiteral("Сотрудники не найдены или недоступны."),
                        7000);
         } else {
-            createNewChat();
+            // Используем именно свежий ответ /users, а не объединение с кэшем.
+            openNewChatDialog(users);
         }
     }
 }
@@ -4050,8 +4197,8 @@ void ChatPage::handleRequestFailed(const QString &operation,
         }
     }
 
-    if (operation == QStringLiteral("getUsers") && m_openNewChatAfterUsers) {
-        m_openNewChatAfterUsers = false;
+    if (operation == QStringLiteral("getUsers") && m_newChatDialogPending) {
+        m_newChatDialogPending = false;
         showStatus(QStringLiteral("Не удалось загрузить сотрудников: ") + message,
                    8000);
         return;
@@ -4937,7 +5084,7 @@ void ChatPage::applyTaskCreated(const QJsonObject &data, qint64 seq)
         && task.creatorId != m_currentUserId) {
         QString text = task.title;
         text += QStringLiteral("\n") + TaskRules::dueSummary(task)
-            + QStringLiteral(" · от ") + userDisplayName(task.creatorId);
+            + QStringLiteral(" | от ") + userDisplayName(task.creatorId);
         notifyTask(key, QStringLiteral("Вам выдано задание"), text,
                    task.priority == QStringLiteral("urgent"));
     } else if (task.creatorId == m_currentUserId) {
@@ -5400,9 +5547,9 @@ QString ChatPage::chatPreview(const Chat &chat) const
             }
             QString text = QStringLiteral("Вы: ") + preview;
             if (pending->permanentFailure) {
-                text += QStringLiteral(" · не отправлено");
+                text += QStringLiteral(" | не отправлено");
             } else {
-                text += QStringLiteral(" · отправка…");
+                text += QStringLiteral(" | отправка…");
             }
             return text.left(140);
         }
@@ -5492,7 +5639,7 @@ QString ChatPage::messagePreviewText(const Message &message, int maxLength) cons
         const Task task = taskForMessage(message);
         if (task.isValid()) {
             QString preview = QStringLiteral("Задание: ") + task.title;
-            preview += QStringLiteral(" · ")
+            preview += QStringLiteral(" | ")
                 + TaskRules::statusLabel(task.status);
             if (maxLength > 0 && preview.size() > maxLength) {
                 preview = preview.left(maxLength - 1) + QStringLiteral("…");

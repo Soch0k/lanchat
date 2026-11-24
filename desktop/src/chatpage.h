@@ -14,6 +14,7 @@
 class QDragEnterEvent;
 class QDropEvent;
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QMenu;
 class QProgressBar;
@@ -110,6 +111,12 @@ private:
     void updateConnectionUi();
     void updateReplyBanner();
     void updateComposerState();
+    void toggleChatSearch();
+    void showChatSearch();
+    void hideChatSearch();
+    bool chatMatchesFilter(const Chat &chat) const;
+    void openNewChatDialog(const QVector<UserSummary> &sourceUsers);
+    void openNewChatDialog();
 
     void selectChat(const QString &chatId);
     void loadOlderMessages();
@@ -322,7 +329,7 @@ private:
     bool m_logoutRequested = false;
     bool m_syncInFlight = false;
     bool m_snapshotRequired = false;
-    bool m_openNewChatAfterUsers = false;
+    bool m_newChatDialogPending = false;
     bool m_usersRequested = false;
 
     QString m_currentUserId;
@@ -361,6 +368,9 @@ private:
 
     QListWidget *m_chatList = nullptr;
     QLabel *m_emptyChatsLabel = nullptr;
+    QLineEdit *m_chatSearchEdit = nullptr;
+    QPushButton *m_searchButton = nullptr;
+    QPushButton *m_refreshButton = nullptr;
     QPushButton *m_newChatButton = nullptr;
     QPushButton *m_savedButton = nullptr;
     QStackedWidget *m_contentStack = nullptr;

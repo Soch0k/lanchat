@@ -1,9 +1,11 @@
 package com.lanchat.android
 
 import android.app.Application
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lanchat.android.data.ApiClient
@@ -11,9 +13,12 @@ import com.lanchat.android.data.ApiException
 import com.lanchat.android.data.AttachmentDto
 import com.lanchat.android.data.AuthSession
 import com.lanchat.android.data.ChatRepository
+import com.lanchat.android.data.ClientUpdateDto
 import com.lanchat.android.data.FileRepository
 import com.lanchat.android.data.PairingPayload
 import com.lanchat.android.data.PairingStore
+import com.lanchat.android.data.PasswordChangeError
+import com.lanchat.android.data.PasswordChangeRules
 import com.lanchat.android.data.SavedRetention
 import com.lanchat.android.data.ServerConfig
 import com.lanchat.android.data.SessionManager
@@ -29,6 +34,7 @@ import com.lanchat.android.data.TaskPriority
 import com.lanchat.android.data.TaskRoleFilter
 import com.lanchat.android.data.TaskStatus
 import com.lanchat.android.data.TaskUpdateRequest
+import com.lanchat.android.data.UpdateProtocol
 import com.lanchat.android.data.UploadProtocol
 import com.lanchat.android.data.UserDto
 import com.lanchat.android.data.attachmentsFromJson
@@ -54,12 +60,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.File
 import java.util.UUID
 
 enum class Screen {
     Loading,
     Pairing,
     Login,
+    ChangePassword,
     Chats,
 }
 
@@ -148,6 +156,18 @@ data class AppUiState(
     val statusMessage: String? = null,
     val error: String? = null,
     val notificationsEnabled: Boolean = true,
+    // Обязательная смена временного пароля.
+    val passwordChanging: Boolean = false,
+    val passwordError: String? = null,
+    // Проверка обновлений после входа: диалог, скачивание, установка.
+    val updateInfo: ClientUpdateDto? = null,
+    val updateDialogVisible: Boolean = false,
+    val updateDownloading: Boolean = false,
+    val updateProgress: Int = 0,
+    val updateFilePath: String? = null,
+    val updateReady: Boolean = false,
+    val updateError: String? = null,
+    val updateInstallPermissionRequired: Boolean = false,
     // Кэш чатов/сообщений.
     val chats: List<ChatListRow> = emptyList(),
     val selectedChat: ChatEntity? = null,
@@ -205,6 +225,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var observedUserId: String? = null
     private var networkAvailable = false
     private var appForeground = false
+
+    @Volatile
+    private var updateCheckAttempted = false
+    private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
     @Volatile
     private var sessionExpiryHandled = false
     private val uploadSemaphore = Semaphore(3)
@@ -234,6 +259,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 stopChatObservers()
                 tasksRefreshGeneration += 1
                 cancelAllUploads()
+                updateCheckAttempted = false
+                updateCheckJob?.cancel()
+                updateCheckJob = null
+                updateDownloadJob?.cancel()
+                updateDownloadJob = null
                 // Новый сервер/аккаунт не должен показывать чужой кэш.
                 repository.clearAll()
                 _uiState.update {
@@ -261,6 +291,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         busy = false,
                         statusMessage = null,
                         error = null,
+                        passwordChanging = false,
+                        passwordError = null,
+                        updateInfo = null,
+                        updateDialogVisible = false,
+                        updateDownloading = false,
+                        updateProgress = 0,
+                        updateFilePath = null,
+                        updateReady = false,
+                        updateError = null,
+                        updateInstallPermissionRequired = false,
                     )
                 }
             } catch (e: CancellationException) {
@@ -359,15 +399,34 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun onAuthenticated(session: AuthSession, server: ServerConfig) {
         sessionExpiryHandled = false
         sessions.activate(session, server, currentDeviceName())
+        updateCheckAttempted = false
+        updateCheckJob?.cancel()
+        updateCheckJob = null
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
         _uiState.update {
             it.copy(
-                screen = Screen.Chats,
+                screen = if (session.mustChangePassword) {
+                    Screen.ChangePassword
+                } else {
+                    Screen.Chats
+                },
                 server = server,
                 session = session,
                 pendingPairingToken = null,
                 busy = false,
                 statusMessage = null,
                 error = null,
+                passwordChanging = false,
+                passwordError = null,
+                updateInfo = null,
+                updateDialogVisible = false,
+                updateDownloading = false,
+                updateProgress = 0,
+                updateFilePath = null,
+                updateReady = false,
+                updateError = null,
+                updateInstallPermissionRequired = false,
                 selectedChat = null,
                 messages = emptyList(),
                 tasks = emptyList(),
@@ -385,6 +444,370 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (session.mustChangePassword) return
         startChatObservers(session)
         ServiceController.start(app)
+        maybeCheckForUpdate(server)
+    }
+
+    /**
+     * Обязательная смена временного пароля. Пароль нигде не сохраняется:
+     * после успеха профиль перечитывается через `GET /me`, токены ротируются.
+     */
+    fun changeTemporaryPassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmation: String,
+    ) {
+        val state = _uiState.value
+        val session = state.session ?: return
+        val server = state.server ?: return
+        val validation = PasswordChangeRules.validate(
+            currentPassword = currentPassword,
+            newPassword = newPassword,
+            confirmation = confirmation,
+        )
+        if (validation != null) {
+            _uiState.update { it.copy(passwordError = validation.toUserMessage()) }
+            return
+        }
+        if (!LanNetwork.isAvailable(app)) {
+            _uiState.update {
+                it.copy(
+                    passwordError = "Подключитесь к Wi-Fi или локальной сети. " +
+                        "Мобильный интернет для сервера не используется.",
+                )
+            }
+            return
+        }
+        if (state.passwordChanging) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update { it.copy(passwordChanging = true, passwordError = null) }
+            try {
+                val api = ApiClient(server, sessions = sessions)
+                api.changePassword(currentPassword, newPassword)
+                val profile = api.getMe()
+                if (profile.mustChangePassword) {
+                    _uiState.update {
+                        it.copy(
+                            passwordChanging = false,
+                            passwordError = "Сервер всё ещё требует сменить пароль. " +
+                                "Проверьте требования к новому паролю и повторите.",
+                        )
+                    }
+                    return@launch
+                }
+                var updated = session.copy(
+                    userId = profile.userId.ifBlank { session.userId },
+                    username = profile.username.ifBlank { session.username },
+                    fullName = profile.fullName.ifBlank { session.fullName },
+                    role = profile.role.ifBlank { session.role },
+                    mustChangePassword = false,
+                )
+                // Сначала сохраняем профиль и снимаем флаг, затем (best effort)
+                // ротируем токены. Даже если refresh недоступен по сети, вход
+                // с текущим access-токеном уже разрешён сервером.
+                runCatching {
+                    store.saveSession(updated, server, currentDeviceName())
+                }
+                sessions.activate(updated, server, currentDeviceName())
+
+                val rotated = try {
+                    sessions.refreshNow()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (rotated != null) {
+                    updated = rotated.copy(
+                        userId = profile.userId.ifBlank { rotated.userId },
+                        username = profile.username.ifBlank { rotated.username },
+                        fullName = profile.fullName.ifBlank { rotated.fullName },
+                        role = profile.role.ifBlank { rotated.role },
+                        mustChangePassword = false,
+                    )
+                } else if (sessions.currentSession() == null) {
+                    // Refresh отклонён (сессия отозвана). Не воскрешаем токены.
+                    _uiState.update {
+                        it.copy(
+                            passwordChanging = false,
+                            passwordError = "Пароль изменён, но сессия была отозвана. " +
+                                "Войдите заново с новым паролем.",
+                        )
+                    }
+                    handleSessionRejected()
+                    return@launch
+                }
+                onAuthenticated(updated, server)
+                _uiState.update {
+                    it.copy(statusMessage = "Пароль изменён. Доступ к чатам открыт.")
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(passwordChanging = false) }
+                throw e
+            } catch (e: SessionRejectedException) {
+                _uiState.update { it.copy(passwordChanging = false) }
+                handleSessionRejected()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        passwordChanging = false,
+                        passwordError = e.toPasswordChangeMessage(),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun PasswordChangeError.toUserMessage(): String = when (this) {
+        PasswordChangeError.CURRENT_REQUIRED -> "Введите текущий временный пароль"
+        PasswordChangeError.NEW_REQUIRED -> "Введите новый пароль"
+        PasswordChangeError.NEW_TOO_SHORT ->
+            "Новый пароль должен содержать не менее ${PasswordChangeRules.MIN_LENGTH} символов"
+        PasswordChangeError.NEW_TOO_LONG ->
+            "Новый пароль слишком длинный (не более ${PasswordChangeRules.MAX_LENGTH} символов)"
+        PasswordChangeError.SAME_AS_CURRENT ->
+            "Новый пароль должен отличаться от временного"
+        PasswordChangeError.CONFIRM_MISMATCH -> "Пароли не совпадают"
+    }
+
+    /**
+     * Сервер мог выставить `must_change_password` уже после входа (например,
+     * администратор сбросил пароль). В этом случае не показываем одинаковую
+     * ошибку на каждое действие, а один раз переводим в обязательную смену.
+     */
+    private suspend fun handlePasswordChangeRequired(error: Throwable): Boolean {
+        val api = error as? ApiException ?: return false
+        if (api.code != "PASSWORD_CHANGE_REQUIRED") return false
+        val state = _uiState.value
+        val server = state.server ?: return true
+        val session = state.session ?: return true
+        if (state.screen == Screen.ChangePassword) return true
+        val updated = session.copy(mustChangePassword = true)
+        cancelAllUploads()
+        ServiceController.stop(app)
+        stopChatObservers()
+        tasksRefreshGeneration += 1
+        runCatching { store.saveSession(updated, server, currentDeviceName()) }
+        sessions.activate(updated, server, currentDeviceName())
+        _uiState.update {
+            it.copy(
+                screen = Screen.ChangePassword,
+                session = updated,
+                busy = false,
+                syncing = false,
+                tasksLoading = false,
+                passwordChanging = false,
+                passwordError = "Сервер требует сменить временный пароль. " +
+                    "После смены доступ к чатам откроется автоматически.",
+                error = null,
+                syncError = null,
+                sendError = null,
+                attachmentError = null,
+                tasksError = null,
+                savedError = null,
+                taskActionError = null,
+                taskDialog = null,
+                taskDialogOpening = false,
+                newChatVisible = false,
+                newChatBusy = false,
+                newChatError = null,
+                selectedTaskId = null,
+                taskEvents = emptyList(),
+            )
+        }
+        return true
+    }
+
+    private fun Throwable.toPasswordChangeMessage(): String {
+        val api = this as? ApiException
+        return when {
+            api?.httpCode == 401 || api?.code == "AUTH_INVALID" ->
+                "Неверный текущий пароль"
+            api?.code == "VALIDATION" ->
+                api.message.ifBlank { "Сервер отклонил новый пароль" }
+            else -> toUserMessage()
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Обновления APK
+    // ---------------------------------------------------------------------
+
+    /**
+     * Проверка не блокирует вход: запускается после перехода в чаты и молча
+     * игнорирует сетевые ошибки. Диалог показывается только при update_available.
+     */
+    private fun maybeCheckForUpdate(server: ServerConfig) {
+        if (updateCheckAttempted || updateCheckJob?.isActive == true) return
+        if (!LanNetwork.isAvailable(app)) return
+        updateCheckAttempted = true
+        updateCheckJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val update = ApiClient(server).checkForUpdate()
+                if (update.updateAvailable && update.latestVersion.isNotBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            updateInfo = update,
+                            updateDialogVisible = true,
+                            updateError = null,
+                            updateInstallPermissionRequired = false,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Проверка обновлений — необязательная функция; чат не ломаем.
+                updateCheckAttempted = false
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(updateDialogVisible = false) }
+    }
+
+    fun downloadUpdate() {
+        val state = _uiState.value
+        val server = state.server ?: return
+        val update = state.updateInfo ?: return
+        if (state.updateDownloading || state.updateReady) return
+        if (update.downloadUrl.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    updateDialogVisible = true,
+                    updateError = "Сервер не вернул ссылку на APK обновления",
+                )
+            }
+            return
+        }
+        if (!LanNetwork.isAvailable(app)) {
+            _uiState.update {
+                it.copy(
+                    updateDialogVisible = true,
+                    updateError = "Подключитесь к Wi-Fi или локальной сети, чтобы скачать обновление",
+                )
+            }
+            return
+        }
+        val directory = File(app.filesDir, "updates")
+        val target = File(directory, UpdateProtocol.safeApkFileName(update.latestVersion))
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    updateDownloading = true,
+                    updateProgress = 0,
+                    updateError = null,
+                    updateInstallPermissionRequired = false,
+                )
+            }
+            try {
+                val file = ApiClient(server).downloadUpdate(
+                    downloadUrl = update.downloadUrl,
+                    target = target,
+                    expectedSha256 = update.sha256,
+                ) { received, total ->
+                    val percent = if (total > 0) {
+                        ((received * 100) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        -1
+                    }
+                    _uiState.update { current ->
+                        if (current.updateProgress == percent) {
+                            current
+                        } else {
+                            current.copy(updateProgress = percent)
+                        }
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateProgress = 100,
+                        updateFilePath = file.absolutePath,
+                        updateReady = true,
+                        updateDialogVisible = true,
+                        updateError = null,
+                        statusMessage = "Обновление скачано: ${update.latestVersion}",
+                    )
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(updateDownloading = false) }
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        updateDownloading = false,
+                        updateDialogVisible = true,
+                        updateError = e.toUserMessage(),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * content:// на скачанный APK через FileProvider. Вызывающая Activity
+     * проверяет разрешение «неизвестные источники» и запускает установщик.
+     */
+    fun updateInstallIntent(): Intent? {
+        val path = _uiState.value.updateFilePath ?: return null
+        val file = File(path)
+        if (!file.exists() || file.length() <= 0) {
+            _uiState.update {
+                it.copy(
+                    updateDialogVisible = true,
+                    updateError = "Скачанный APK не найден. Скачайте обновление заново.",
+                    updateReady = false,
+                    updateFilePath = null,
+                )
+            }
+            return null
+        }
+        val uri = try {
+            FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+        } catch (e: IllegalArgumentException) {
+            _uiState.update {
+                it.copy(
+                    updateDialogVisible = true,
+                    updateError = "Не удалось открыть APK для установки",
+                )
+            }
+            return null
+        }
+        return Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, APK_MIME_TYPE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .also { intent ->
+                // Некоторые системные установщики читают URI только из ClipData.
+                intent.clipData = ClipData.newRawUri("apk", uri)
+            }
+    }
+
+    fun onUpdateInstallPermissionMissing() {
+        _uiState.update {
+            it.copy(
+                updateDialogVisible = true,
+                updateInstallPermissionRequired = true,
+                updateError = "Разрешите установку из этого источника в настройках Android",
+            )
+        }
+    }
+
+    fun refreshUpdateInstallPermission(granted: Boolean) {
+        if (granted && _uiState.value.updateInstallPermissionRequired) {
+            _uiState.update {
+                it.copy(
+                    updateInstallPermissionRequired = false,
+                    updateError = null,
+                )
+            }
+        }
+    }
+
+    fun onUpdateInstallLaunched() {
+        _uiState.update { it.copy(updateDialogVisible = false) }
     }
 
     fun logout() {
@@ -396,6 +819,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             stopChatObservers()
             tasksRefreshGeneration += 1
             cancelAllUploads()
+            updateCheckAttempted = false
+            updateCheckJob?.cancel()
+            updateCheckJob = null
+            updateDownloadJob?.cancel()
+            updateDownloadJob = null
             try {
                 sessions.logoutLocal()
                 repository.clearAll()
@@ -432,6 +860,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     syncError = null,
                     sendError = null,
                     attachmentError = null,
+                    passwordChanging = false,
+                    passwordError = null,
+                    updateInfo = null,
+                    updateDialogVisible = false,
+                    updateDownloading = false,
+                    updateProgress = 0,
+                    updateFilePath = null,
+                    updateReady = false,
+                    updateError = null,
+                    updateInstallPermissionRequired = false,
                 )
             }
             // Локальный выход уже выполнен; серверный отзыв — best effort.
@@ -466,6 +904,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: Exception) {
                 if (e is SessionRejectedException) {
                     handleSessionRejected()
+                } else if (handlePasswordChangeRequired(e)) {
+                    // Переключились на обязательную смену пароля без повторной ошибки.
                 } else {
                     _uiState.update {
                         it.copy(
@@ -649,7 +1089,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: SessionRejectedException) {
                 handleSessionRejected()
             } catch (e: Exception) {
-                // Сообщение осталось в outbox; отправится при следующем подключении.
+                // Сообщение осталось в outbox; если нужна смена пароля —
+                // переключимся на неё, иначе отправим при следующем подключении.
+                handlePasswordChangeRequired(e)
             }
         }
     }
@@ -663,7 +1105,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: SessionRejectedException) {
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update { it.copy(sendError = e.toUserMessage()) }
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update { it.copy(sendError = e.toUserMessage()) }
+                }
             }
         }
     }
@@ -807,6 +1251,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             error = e.toUserMessage(),
                         )
                     }
+                    handlePasswordChangeRequired(e)
                 }
             }
         }
@@ -925,7 +1370,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: SessionRejectedException) {
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update { it.copy(attachmentError = e.toUserMessage()) }
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update { it.copy(attachmentError = e.toUserMessage()) }
+                }
             }
         }
     }
@@ -955,7 +1402,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: SessionRejectedException) {
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update { it.copy(attachmentError = e.toUserMessage()) }
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update { it.copy(attachmentError = e.toUserMessage()) }
+                }
             }
         }
     }
@@ -986,7 +1435,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: SessionRejectedException) {
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update { it.copy(attachmentError = e.toUserMessage()) }
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update { it.copy(attachmentError = e.toUserMessage()) }
+                }
             }
         }
     }
@@ -1026,8 +1477,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(savedBusy = false) }
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(savedBusy = false, savedError = e.toUserMessage())
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update {
+                        it.copy(savedBusy = false, savedError = e.toUserMessage())
+                    }
+                } else {
+                    _uiState.update { it.copy(savedBusy = false) }
                 }
             }
         }
@@ -1044,7 +1499,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: SessionRejectedException) {
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update { it.copy(savedError = e.toUserMessage()) }
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update { it.copy(savedError = e.toUserMessage()) }
+                }
             }
         }
     }
@@ -1056,6 +1513,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         stopChatObservers()
         tasksRefreshGeneration += 1
         cancelAllUploads()
+        updateCheckAttempted = false
+        updateCheckJob?.cancel()
+        updateCheckJob = null
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
         runCatching { sessions.logoutLocal() }
         runCatching { repository.clearAll() }
         _uiState.update {
@@ -1086,6 +1548,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 syncError = null,
                 sendError = null,
                 attachmentError = null,
+                passwordChanging = false,
+                passwordError = null,
+                updateInfo = null,
+                updateDialogVisible = false,
+                updateDownloading = false,
+                updateProgress = 0,
+                updateFilePath = null,
+                updateReady = false,
+                updateError = null,
+                updateInstallPermissionRequired = false,
             )
         }
     }
@@ -1102,8 +1574,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(syncError = null) }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SessionRejectedException) {
+                handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update { it.copy(syncError = e.toUserMessage()) }
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update { it.copy(syncError = e.toUserMessage()) }
+                }
             }
         }
     }
@@ -1195,15 +1671,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 handleSessionRejected()
             } catch (e: Exception) {
                 if (generation == tasksRefreshGeneration) {
-                    _uiState.update {
-                        it.copy(
-                            tasksLoading = false,
-                            tasksError = if (LanNetwork.isAvailable(app)) {
-                                e.toUserMessage()
-                            } else {
-                                null
-                            },
-                        )
+                    if (handlePasswordChangeRequired(e)) {
+                        _uiState.update { it.copy(tasksLoading = false) }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                tasksLoading = false,
+                                tasksError = if (LanNetwork.isAvailable(app)) {
+                                    e.toUserMessage()
+                                } else {
+                                    null
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1348,11 +1828,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(taskDialogOpening = false) }
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        taskDialogOpening = false,
-                        taskActionError = e.toUserMessage(),
-                    )
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update {
+                        it.copy(
+                            taskDialogOpening = false,
+                            taskActionError = e.toUserMessage(),
+                        )
+                    }
                 }
             }
         }
@@ -1541,8 +2023,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 updateTaskDialog { it.copy(saving = false) }
                 handleSessionRejected()
             } catch (e: Exception) {
-                updateTaskDialog {
-                    it.copy(saving = false, error = e.toUserMessage())
+                if (!handlePasswordChangeRequired(e)) {
+                    updateTaskDialog {
+                        it.copy(saving = false, error = e.toUserMessage())
+                    }
                 }
             }
         }
@@ -1626,8 +2110,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(taskActionBusy = false) }
                 handleSessionRejected()
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(taskActionBusy = false, taskActionError = e.toUserMessage())
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update {
+                        it.copy(taskActionBusy = false, taskActionError = e.toUserMessage())
+                    }
                 }
             }
         }
@@ -1718,8 +2204,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(newChatBusy = false, newChatError = e.toUserMessage())
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update {
+                        it.copy(newChatBusy = false, newChatError = e.toUserMessage())
+                    }
                 }
             }
         }
@@ -1826,6 +2314,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (e: Exception) {
                 // Прочтение останется локальным и отправится при следующем sync.
+                handlePasswordChangeRequired(e)
             }
         }
     }
@@ -1844,6 +2333,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ) {
                         refreshChats()
                         if (_uiState.value.mainTab == MainTab.Tasks) refreshTasks()
+                        _uiState.value.server?.let { maybeCheckForUpdate(it) }
                     }
                 }
         }
@@ -1878,12 +2368,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             _uiState.update {
                 it.copy(
-                    screen = if (snapshot.session != null) Screen.Chats else Screen.Pairing,
+                    screen = when {
+                        snapshot.session == null -> Screen.Pairing
+                        snapshot.session.mustChangePassword -> Screen.ChangePassword
+                        else -> Screen.Chats
+                    },
                     server = snapshot.server,
                     pendingPairingToken = snapshot.pendingPairingToken,
                     session = snapshot.session,
                     deviceName = snapshot.deviceName,
                     busy = false,
+                    passwordChanging = false,
+                    passwordError = null,
                 )
             }
 
@@ -1898,6 +2394,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (session != null && !session.mustChangePassword) {
                 startChatObservers(session)
                 ServiceController.start(app)
+                snapshot.server?.let { maybeCheckForUpdate(it) }
             }
         }
     }
@@ -1918,5 +2415,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun showError(message: String) {
         _uiState.update { it.copy(error = message, statusMessage = null) }
+    }
+
+    private companion object {
+        const val APK_MIME_TYPE = "application/vnd.android.package-archive"
     }
 }

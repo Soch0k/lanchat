@@ -5,7 +5,7 @@
 ;   * dist\ produced by windeployqt with Qt 6.8+ MSVC2022 x64
 ;
 ; Compile from the desktop/ directory or pass an absolute payload path:
-;   makensis /DVERSION=0.2.0 /DPAYLOAD_DIR=dist packaging/windows/lanchat.nsi
+;   makensis /DVERSION=0.3.0 /DPAYLOAD_DIR=dist packaging/windows/lanchat.nsi
 ;
 ; The installer is per-user ($LOCALAPPDATA), never requests elevation, and
 ; keeps QSettings + the message cache when uninstalling unless the user
@@ -25,10 +25,10 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.2.0"
+  !define VERSION "0.3.0"
 !endif
 !ifndef VERSION_QUAD
-  !define VERSION_QUAD "0.2.0.0"
+  !define VERSION_QUAD "0.3.0.0"
 !endif
 !ifndef PAYLOAD_DIR
   !define PAYLOAD_DIR "..\..\dist"

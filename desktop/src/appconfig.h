@@ -10,6 +10,10 @@ public:
     AppConfig();
 
     static QString defaultServerUrl();
+    // Встроенный CA (QRC). При пустой настройке tls/caFile копируется в
+    // AppConfigLocation/LanChat/ca.crt при первом запуске и возвращается путь.
+    static QString bundledCaResource();
+    QString ensureBundledCa();
 
     QString serverUrl() const;
     void setServerUrl(const QString &url);

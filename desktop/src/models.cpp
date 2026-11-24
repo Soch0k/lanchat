@@ -52,7 +52,9 @@ QString formatByteSize(qint64 bytes)
         return QStringLiteral("%1 Б").arg(bytes);
     }
 
-    static const char *units[] = {"КБ", "МБ", "ГБ", "ТБ"};
+    static const QString units[] = {
+        QStringLiteral("КБ"), QStringLiteral("МБ"),
+        QStringLiteral("ГБ"), QStringLiteral("ТБ")};
     double value = static_cast<double>(bytes);
     int unit = -1;
     do {
@@ -63,7 +65,9 @@ QString formatByteSize(qint64 bytes)
     const int precision = value >= 100.0 ? 0 : (value >= 10.0 ? 1 : 2);
     const QString number = QLocale(QLocale::Russian).toString(value, 'f',
                                                               precision);
-    return QStringLiteral("%1 %2").arg(number, QString::fromLatin1(units[unit]));
+    // Единицы — QStringLiteral с кириллицей: fromLatin1() здесь раньше
+    // превращал «ГБ» в «Ð“Ð‘»/квадраты — это было видно в админ-панели.
+    return QStringLiteral("%1 %2").arg(number, units[unit]);
 }
 
 qint64 parseIsoTimestamp(const QString &text)

@@ -3,10 +3,11 @@ package store
 import (
 	"context"
 	"fmt"
-	"syscall"
 )
 
-// Usage contains storage counters used by the admin panel.
+// Usage contains storage counters used by the admin panel. ProtectedBytes is
+// kept for API compatibility and is always zero: no attachment class is
+// protected from retention cleanup (task/task_source refs are ACL-only).
 type Usage struct {
 	UsedBytes      int64
 	ReservedBytes  int64
@@ -35,12 +36,9 @@ func (s *Store) GetUsage(ctx context.Context, dataDir string) (Usage, error) {
 		return Usage{}, fmt.Errorf("sum reserved bytes: %w", err)
 	}
 
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(size), 0) FROM blobs
-		WHERE deleted_at IS NULL AND protected_ref_count > 0`,
-	).Scan(&usage.ProtectedBytes); err != nil {
-		return Usage{}, fmt.Errorf("sum protected bytes: %w", err)
-	}
+	// No attachment class is protected from retention cleanup anymore. The
+	// legacy counter is normalised by migration 0005 and kept at zero.
+	usage.ProtectedBytes = 0
 
 	free, total, err := DiskStats(dataDir)
 	if err != nil {
@@ -51,14 +49,4 @@ func (s *Store) GetUsage(ctx context.Context, dataDir string) (Usage, error) {
 	return usage, nil
 }
 
-// DiskStats returns free and total bytes of the filesystem containing path.
-func DiskStats(path string) (free, total int64, err error) {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err != nil {
-		return 0, 0, fmt.Errorf("statfs %s: %w", path, err)
-	}
-	blockSize := int64(stat.Bsize)
-	free = int64(stat.Bavail) * blockSize
-	total = int64(stat.Blocks) * blockSize
-	return free, total, nil
-}
+

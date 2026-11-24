@@ -329,7 +329,7 @@ func insertTaskEvent(
 }
 
 // ---------------------------------------------------------------------------
-// Attachment protection
+// Task event helpers
 
 func (s *Service) writeTaskEvent(
 	ctx context.Context,
@@ -379,7 +379,7 @@ func (s *Service) writeTaskEvent(
 }
 
 // ---------------------------------------------------------------------------
-// Attachment protection
+// Task attachment refs (ACL only; never retention protection)
 
 func addTaskAttachmentRefs(
 	ctx context.Context,
@@ -463,7 +463,7 @@ func recomputeTaskBlobs(ctx context.Context, tx *sql.Tx, blobIDs []string) error
 	return nil
 }
 
-func activateTaskProtection(
+func activateTaskAttachmentRefs(
 	ctx context.Context,
 	tx *sql.Tx,
 	taskID, creatorID, cardMessageID, sourceMessageID, ts string,
@@ -479,7 +479,7 @@ func activateTaskProtection(
 	return recomputeTaskBlobs(ctx, tx, append(blobs, sourceBlobs...))
 }
 
-func deactivateTaskProtection(ctx context.Context, tx *sql.Tx, taskID, ts string) error {
+func deactivateTaskAttachmentRefs(ctx context.Context, tx *sql.Tx, taskID, ts string) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT a.blob_id
 		FROM attachment_refs ar
@@ -487,24 +487,24 @@ func deactivateTaskProtection(ctx context.Context, tx *sql.Tx, taskID, ts string
 		WHERE ar.ref_id = ? AND ar.ref_type IN ('task', 'task_source')
 		  AND ar.revoked_at IS NULL`, taskID)
 	if err != nil {
-		return fmt.Errorf("list task protection blobs: %w", err)
+		return fmt.Errorf("list task attachment ref blobs: %w", err)
 	}
 	blobIDs := make([]string, 0, 2)
 	for rows.Next() {
 		var blobID sql.NullString
 		if err := rows.Scan(&blobID); err != nil {
 			rows.Close()
-			return fmt.Errorf("scan task protection blob: %w", err)
+			return fmt.Errorf("scan task attachment ref blob: %w", err)
 		}
 		if blobID.Valid {
 			blobIDs = append(blobIDs, blobID.String)
 		}
 	}
 	if err := rows.Close(); err != nil {
-		return fmt.Errorf("close task protection blobs: %w", err)
+		return fmt.Errorf("close task attachment ref blobs: %w", err)
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate task protection blobs: %w", err)
+		return fmt.Errorf("iterate task attachment ref blobs: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE attachment_refs SET revoked_at = ?
@@ -767,7 +767,7 @@ func (s *Service) CreateTask(
 			return TaskCreateResult{}, nil, err
 		}
 	}
-	if err := activateTaskProtection(
+	if err := activateTaskAttachmentRefs(
 		ctx, tx, taskID, actorID, messageID, input.SourceMessageID, ts,
 	); err != nil {
 		return TaskCreateResult{}, nil, err
@@ -1273,7 +1273,7 @@ func (s *Service) ChangeTaskStatus(
 		return Task{}, nil, fmt.Errorf("update task status: %w", err)
 	}
 	if status == "done" {
-		if err := deactivateTaskProtection(ctx, tx, task.ID, ts); err != nil {
+		if err := deactivateTaskAttachmentRefs(ctx, tx, task.ID, ts); err != nil {
 			return Task{}, nil, err
 		}
 	}
@@ -1342,7 +1342,7 @@ func (s *Service) CancelTask(
 		WHERE id = ?`, ts, ts, task.ID); err != nil {
 		return Task{}, nil, fmt.Errorf("cancel task: %w", err)
 	}
-	if err := deactivateTaskProtection(ctx, tx, task.ID, ts); err != nil {
+	if err := deactivateTaskAttachmentRefs(ctx, tx, task.ID, ts); err != nil {
 		return Task{}, nil, err
 	}
 	if err := insertTaskEvent(ctx, tx, task.ID, actorID, "cancelled",
@@ -1401,7 +1401,7 @@ func (s *Service) ReopenTask(
 		WHERE id = ?`, ts, task.ID); err != nil {
 		return Task{}, nil, fmt.Errorf("reopen task: %w", err)
 	}
-	if err := activateTaskProtection(ctx, tx, task.ID, task.CreatorID,
+	if err := activateTaskAttachmentRefs(ctx, tx, task.ID, task.CreatorID,
 		taskCardMessageID(task), optionalStringRaw(task.SourceMessageID), ts); err != nil {
 		return Task{}, nil, err
 	}

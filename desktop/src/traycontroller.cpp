@@ -154,7 +154,7 @@ void TrayController::setBadgeCount(int count)
     m_badgeCount = qMax(0, count);
     m_tray->setToolTip(
         m_badgeCount > 0
-            ? QStringLiteral("LanChat — Modern client · активных заданий: %1")
+            ? QStringLiteral("LanChat — Modern client | активных заданий: %1")
                   .arg(m_badgeCount)
             : QStringLiteral("LanChat — Modern client"));
     m_icon = createIcon(m_badgeCount);

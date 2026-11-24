@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="lanchat-ca.crt">resources/lanchat-ca.crt</file>
+    </qresource>
+</RCC>

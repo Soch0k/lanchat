@@ -1,5 +1,7 @@
 #include "apiclient.h"
+#include "appconfig.h"
 #include "cache.h"
+#include "chatutils.h"
 #include "models.h"
 
 #include <QCryptographicHash>
@@ -141,6 +143,8 @@ public:
     quint16 port() const { return m_server.serverPort(); }
 
     QByteArray lastMessageBody;
+    QByteArray lastPasswordBody;
+    QByteArray lastUpdateQuery;
     int chunkCount = 0;
     qint64 receivedBytes = 0;
 
@@ -212,6 +216,9 @@ private:
             QJsonDocument::fromJson(body).object();
 
         if (method == "POST" && path == "/api/v1/auth/login") {
+            const bool temporary =
+                payload.value(QStringLiteral("username")).toString()
+                == QStringLiteral("temp");
             respondJson(socket, 200,
                         QJsonObject{
                             {QStringLiteral("access_token"),
@@ -219,16 +226,48 @@ private:
                             {QStringLiteral("refresh_token"),
                              QStringLiteral("test-refresh")},
                             {QStringLiteral("access_expires_in"), 3600},
+                            {QStringLiteral("must_change_password"), temporary},
                             {QStringLiteral("user"),
                              QJsonObject{
                                  {QStringLiteral("id"),
                                   QStringLiteral("user-1")},
                                  {QStringLiteral("username"),
-                                  QStringLiteral("tester")},
+                                  temporary ? QStringLiteral("temp")
+                                            : QStringLiteral("tester")},
                                  {QStringLiteral("full_name"),
                                   QStringLiteral("Тестовый пользователь")},
                              }},
                             {QStringLiteral("server"), QJsonObject{}},
+                        });
+            return;
+        }
+
+        if (method == "POST" && path == "/api/v1/me/password") {
+            lastPasswordBody = body;
+            if (payload.value(QStringLiteral("current_password")).toString()
+                == QStringLiteral("bad")) {
+                respondError(socket, 401, QStringLiteral("AUTH_INVALID"),
+                             QStringLiteral("Неверный текущий пароль"));
+                return;
+            }
+            respond(socket, 204, QByteArray(), QByteArray());
+            return;
+        }
+
+        if (method == "GET" && path == "/api/v1/client/update") {
+            lastUpdateQuery = rawTarget.mid(queryIndex + 1);
+            respondJson(socket, 200,
+                        QJsonObject{
+                            {QStringLiteral("update_available"), true},
+                            {QStringLiteral("latest_version"),
+                             QStringLiteral("9.9.9")},
+                            {QStringLiteral("download_url"),
+                             QStringLiteral(
+                                 "/api/v1/client/update/file/linux")},
+                            {QStringLiteral("sha256"), QString(64, QLatin1Char('b'))},
+                            {QStringLiteral("mandatory"), false},
+                            {QStringLiteral("notes"),
+                             QStringLiteral("Тестовое обновление")},
                         });
             return;
         }
@@ -444,6 +483,148 @@ private slots:
     {
         delete m_api;
         m_api = nullptr;
+    }
+
+    void loginWithTemporaryPasswordAndChange()
+    {
+        ApiClient client;
+        QVERIFY(client.setServerUrl(
+            QStringLiteral("http://127.0.0.1:%1").arg(m_server.port())));
+        client.setTimeoutMs(5000);
+
+        QSignalSpy login(&client, &ApiClient::loginSucceeded);
+        client.login(QStringLiteral("temp"), QStringLiteral("11111111"));
+        QTRY_COMPARE_WITH_TIMEOUT(login.count(), 1, 5000);
+        QCOMPARE(login.at(0).at(2).toBool(), true);
+        QCOMPARE(login.at(0).at(0).value<QJsonObject>()
+                     .value(QStringLiteral("username")).toString(),
+                 QStringLiteral("temp"));
+
+        QSignalSpy changed(&client, &ApiClient::passwordChanged);
+        client.changePassword(QStringLiteral("11111111"),
+                              QStringLiteral("new-password-1"));
+        QTRY_COMPARE_WITH_TIMEOUT(changed.count(), 1, 5000);
+        QCOMPARE(QJsonDocument::fromJson(m_server.lastPasswordBody)
+                     .object()
+                     .value(QStringLiteral("current_password")).toString(),
+                 QStringLiteral("11111111"));
+        QCOMPARE(QJsonDocument::fromJson(m_server.lastPasswordBody)
+                     .object()
+                     .value(QStringLiteral("new_password")).toString(),
+                 QStringLiteral("new-password-1"));
+
+        QSignalSpy failed(&client, &ApiClient::requestFailedDetailed);
+        QSignalSpy unauthorized(&client, &ApiClient::unauthorized);
+        client.changePassword(QStringLiteral("bad"),
+                              QStringLiteral("new-password-2"));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 5000);
+        QCOMPARE(unauthorized.count(), 0);
+        QVERIFY(failed.at(0).at(1).toString().contains(
+            QStringLiteral("Неверный текущий пароль")));
+        QCOMPARE(failed.at(0).at(2).toString(),
+                 QStringLiteral("AUTH_INVALID"));
+    }
+
+    void checkForUpdateParsesResponse()
+    {
+        QSignalSpy checked(m_api, &ApiClient::clientUpdateChecked);
+        m_api->checkForUpdate();
+        QTRY_COMPARE_WITH_TIMEOUT(checked.count(), 1, 5000);
+        const QJsonObject info = checked.at(0).at(0).toJsonObject();
+        QVERIFY(info.value(QStringLiteral("update_available")).toBool());
+        QCOMPARE(info.value(QStringLiteral("latest_version")).toString(),
+                 QStringLiteral("9.9.9"));
+        QVERIFY(m_server.lastUpdateQuery.contains("platform="));
+        QVERIFY(m_server.lastUpdateQuery.contains("version="));
+    }
+
+    void byteSizeUsesCyrillicUnits()
+    {
+        QCOMPARE(formatByteSize(10LL * 1024 * 1024 * 1024),
+                 QStringLiteral("10,0 ГБ"));
+        QCOMPARE(formatByteSize(512LL * 1024 * 1024),
+                 QStringLiteral("512 МБ"));
+        QVERIFY(!formatByteSize(1024LL * 1024).contains(
+            QStringLiteral("Ð")));
+    }
+
+    void bundledCaCopiedOnFirstRun()
+    {
+        AppConfig config;
+        config.setTlsCaFile(QString());
+        const QString path = config.ensureBundledCa();
+        QVERIFY(!path.isEmpty());
+        QVERIFY(QFile::exists(path));
+        QCOMPARE(config.tlsCaFile(), path);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.read(27).startsWith("-----BEGIN CERTIFICATE"));
+        QCOMPARE(AppConfig::defaultServerUrl(),
+                 QStringLiteral("https://192.168.10.6:8443"));
+    }
+
+    void chatSearchAndNewChatCandidates()
+    {
+        Chat chat;
+        chat.id = QStringLiteral("chat-1");
+        chat.type = QStringLiteral("direct");
+        ChatMember member;
+        member.userId = QStringLiteral("user-2");
+        chat.members.append(member);
+
+        QVERIFY(ChatFilters::chatMatchesSearch(
+            QStringLiteral("Иван Петров"), QStringLiteral("Отчёт готов"),
+            QStringLiteral("петров")));
+        QVERIFY(ChatFilters::chatMatchesSearch(
+            QStringLiteral("Иван Петров"), QStringLiteral("Отчёт готов"),
+            QStringLiteral("отчёт")));
+        QVERIFY(!ChatFilters::chatMatchesSearch(
+            QStringLiteral("Иван Петров"), QStringLiteral("Отчёт готов"),
+            QStringLiteral("бухгалтерия")));
+        QCOMPARE(ChatFilters::directPeerId(chat, QStringLiteral("user-1")),
+                 QStringLiteral("user-2"));
+
+        QVector<UserSummary> users;
+        UserSummary existing;
+        existing.id = QStringLiteral("user-2");
+        existing.username = QStringLiteral("ivan");
+        existing.fullName = QStringLiteral("Иван Петров");
+        existing.status = QStringLiteral("active");
+        users.append(existing);
+
+        UserSummary fresh;
+        fresh.id = QStringLiteral("user-3");
+        fresh.username = QStringLiteral("anna");
+        fresh.fullName = QStringLiteral("Анна Смирнова");
+        fresh.status = QStringLiteral("active");
+        users.append(fresh);
+
+        UserSummary disabled;
+        disabled.id = QStringLiteral("user-4");
+        disabled.username = QStringLiteral("off");
+        disabled.fullName = QStringLiteral("Отключённый");
+        disabled.status = QStringLiteral("disabled");
+        users.append(disabled);
+
+        UserSummary self;
+        self.id = QStringLiteral("user-1");
+        self.username = QStringLiteral("me");
+        self.fullName = QStringLiteral("Я");
+        self.status = QStringLiteral("active");
+        users.append(self);
+
+        const QVector<UserSummary> candidates =
+            ChatFilters::newChatCandidates(users, QVector<Chat>{chat},
+                                           QStringLiteral("user-1"));
+        QCOMPARE(candidates.size(), 1);
+        QCOMPARE(candidates.first().id, QStringLiteral("user-3"));
+
+        const QVector<UserSummary> filtered =
+            ChatFilters::newChatCandidates(users, QVector<Chat>{chat},
+                                           QStringLiteral("user-1"),
+                                           QStringLiteral("анна"));
+        QCOMPARE(filtered.size(), 1);
+        QCOMPARE(filtered.first().id, QStringLiteral("user-3"));
     }
 
     void uploadChunkAndSend()

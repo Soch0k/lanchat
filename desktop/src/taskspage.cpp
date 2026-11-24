@@ -790,7 +790,7 @@ void TasksPage::updateItem(QListWidgetItem *item, const Task &task)
     item->setData(AssigneeRole,
                   QStringLiteral("Исполнитель: ") + userName(task.assigneeId));
     item->setData(MetaRole,
-                  TaskRules::dueSummary(task) + QStringLiteral(" · ")
+                  TaskRules::dueSummary(task) + QStringLiteral(" | ")
                       + TaskRules::statusLabel(task.status));
     item->setData(PriorityRole, task.priority);
     item->setData(StatusRole, task.status);
@@ -867,14 +867,22 @@ void TasksPage::updateDetails()
         info.append(QStringLiteral("Отменено: ")
                     + TaskRules::formatTaskDateTime(task.cancelledAtMs));
     }
+    if (!task.attachments.isEmpty()) {
+        info.append(QStringLiteral("Файлы задания (не защищены от автоочистки):"));
+        for (const Attachment &attachment : task.attachments) {
+            info.append(QStringLiteral("- %1 | %2")
+                            .arg(attachment.displayName(),
+                                 formatByteSize(attachment.size)));
+        }
+    }
     m_detailInfo->setText(info.join(QLatin1Char('\n')));
 
     QStringList history;
     for (const TaskEvent &event : task.events) {
         QString line = TaskRules::formatTaskDateTime(event.createdAtMs)
-            + QStringLiteral(" · ") + TaskRules::eventTypeLabel(event.type);
+            + QStringLiteral(" | ") + TaskRules::eventTypeLabel(event.type);
         if (!event.actorId.isEmpty()) {
-            line += QStringLiteral(" · ") + userName(event.actorId);
+            line += QStringLiteral(" | ") + userName(event.actorId);
         }
         history.append(line);
     }

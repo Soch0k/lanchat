@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Установка обновлённого APK через FileProvider; без тихого самообновления. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- QR-сканер. Камера не обязательна: сканирование можно не использовать. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature

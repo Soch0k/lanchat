@@ -23,6 +23,9 @@ func TestFromEnvDefaults(t *testing.T) {
 	if cfg.TLSDir != filepath.Join("./data", "tls") {
 		t.Fatalf("TLSDir = %q", cfg.TLSDir)
 	}
+	if cfg.UpdateDir != filepath.Join("./data", "updates") {
+		t.Fatalf("UpdateDir = %q", cfg.UpdateDir)
+	}
 	if cfg.DataDir != "./data" {
 		t.Fatalf("DataDir = %q", cfg.DataDir)
 	}
@@ -73,6 +76,7 @@ func TestFromEnvOverrides(t *testing.T) {
 		"LANCHAT_ADMIN_RATE_LIMIT":     "120",
 		"LANCHAT_AUDIT_RETENTION_DAYS": "90",
 		"LANCHAT_DATA_DIR":             "/var/lib/lanchat",
+		"LANCHAT_UPDATE_DIR":           "/srv/lanchat-updates",
 		"LANCHAT_SERVER_NAME":          "Office",
 		"LANCHAT_BOOTSTRAP_TOKEN":      "secret-token",
 		"LANCHAT_TIMEZONE":             "Europe/Moscow",
@@ -87,6 +91,7 @@ func TestFromEnvOverrides(t *testing.T) {
 		cfg.TLSDir != "/tmp/lanchat-tls" ||
 		cfg.PublicHost != "lanchat.office.local" ||
 		cfg.DataDir != "/var/lib/lanchat" ||
+		cfg.UpdateDir != "/srv/lanchat-updates" ||
 		cfg.ServerName != "Office" ||
 		cfg.BootstrapToken != "secret-token" ||
 		cfg.Timezone != "Europe/Moscow" {
@@ -149,6 +154,9 @@ func TestFromEnvTLSDirDefaultsToDataDir(t *testing.T) {
 	}
 	if cfg.TLSDir != "/var/lib/lanchat/tls" {
 		t.Fatalf("TLSDir = %q", cfg.TLSDir)
+	}
+	if cfg.UpdateDir != "/var/lib/lanchat/updates" {
+		t.Fatalf("UpdateDir = %q", cfg.UpdateDir)
 	}
 }
 

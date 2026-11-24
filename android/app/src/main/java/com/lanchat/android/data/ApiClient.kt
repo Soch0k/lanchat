@@ -15,8 +15,12 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
@@ -87,6 +91,110 @@ class ApiClient(
             serverEpoch = json.nullableString("server_epoch")
                 ?: json.nullableString("epoch"),
         )
+    }
+
+    /**
+     * Публичная проверка обновлений. Возвращает `update_available=false` и
+     * пустую версию для `204 No Content` (manifest ещё не настроен).
+     * Относительный `download_url` приводится к адресу текущего сервера.
+     */
+    suspend fun checkForUpdate(
+        version: String = BuildConfig.VERSION_NAME,
+    ): ClientUpdateDto = withContext(Dispatchers.IO) {
+        val json = execute(
+            Request.Builder()
+                .url(UpdateProtocol.updateCheckUrl(server.originUrl, version))
+                .get(),
+        )
+        val parsed = UpdateProtocol.parse(json)
+        if (!parsed.updateAvailable) {
+            parsed
+        } else {
+            parsed.copy(
+                downloadUrl = UpdateProtocol.resolveDownloadUrl(
+                    server.originUrl,
+                    parsed.downloadUrl,
+                ).orEmpty(),
+            )
+        }
+    }
+
+    /** Скачивает APK обновления через pinned TLS во внутренний файл приложения. */
+    suspend fun downloadUpdate(
+        downloadUrl: String,
+        target: File,
+        expectedSha256: String? = null,
+        onProgress: (received: Long, total: Long) -> Unit = { _, _ -> },
+    ): File = withContext(Dispatchers.IO) {
+        require(downloadUrl.startsWith("https://", ignoreCase = true)) {
+            "Ссылка на обновление должна использовать HTTPS"
+        }
+        val parent = target.parentFile
+            ?: throw FileOperationException("Не удалось определить каталог обновления")
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw FileOperationException("Не удалось создать каталог обновления")
+        }
+        val temp = File(parent, "${target.name}.part")
+        temp.delete()
+        try {
+            openResponse(
+                Request.Builder().url(downloadUrl).get(),
+                download = true,
+            ).use { response ->
+                if (!response.isSuccessful) {
+                    throw parseApiError(
+                        response.code,
+                        response.body?.string().orEmpty(),
+                        response.header("Retry-After"),
+                    )
+                }
+                val body = response.body
+                    ?: throw ApiException(response.code, "BAD_RESPONSE", "Пустой ответ обновления")
+                val total = body.contentLength()
+                val digest = MessageDigest.getInstance("SHA-256")
+                var received = 0L
+                body.byteStream().use { input ->
+                    FileOutputStream(temp).use { output ->
+                        val buffer = ByteArray(DOWNLOAD_BUFFER)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) continue
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            received += read
+                            onProgress(received, total)
+                        }
+                        output.flush()
+                    }
+                }
+                if (total > 0 && received != total) {
+                    throw FileOperationException("Обновление скачано не полностью")
+                }
+                val normalizedExpected = expectedSha256
+                    ?.let(UpdateProtocol::normalizeSha256)
+                    ?.takeIf { it.isNotBlank() }
+                if (normalizedExpected != null) {
+                    val actual = digest.digest().joinToString("") { byte ->
+                        String.format(Locale.US, "%02x", byte.toInt() and 0xff)
+                    }
+                    if (!actual.equals(normalizedExpected, ignoreCase = true)) {
+                        throw FileOperationException(
+                            "Контрольная сумма обновления не совпала",
+                        )
+                    }
+                }
+            }
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            target
+        } catch (e: Exception) {
+            temp.delete()
+            throw e
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -346,7 +454,7 @@ class ApiClient(
             .put("device_name", deviceName)
             .put("platform", "android")
             .put("app_version", BuildConfig.VERSION_NAME)
-        parseAuth(execute(postJson(url("/auth/login"), body)))
+        AuthProtocol.parse(execute(postJson(url("/auth/login"), body)))
     }
 
     suspend fun redeemPairing(
@@ -358,7 +466,7 @@ class ApiClient(
             .put("device_name", deviceName)
             .put("platform", "android")
             .put("app_version", BuildConfig.VERSION_NAME)
-        parseAuth(execute(postJson(url("/auth/pairing/redeem"), body)))
+        AuthProtocol.parse(execute(postJson(url("/auth/pairing/redeem"), body)))
     }
 
     /**
@@ -368,7 +476,7 @@ class ApiClient(
     suspend fun refreshSession(refreshToken: String): AuthSession =
         withContext(Dispatchers.IO) {
             val body = JSONObject().put("refresh_token", refreshToken)
-            parseAuth(execute(postJson(url("/auth/refresh"), body)))
+            AuthProtocol.parse(execute(postJson(url("/auth/refresh"), body)))
         }
 
     /** Best-effort отзыв сессии на сервере; локальному выходу не мешает. */
@@ -378,6 +486,66 @@ class ApiClient(
         execute(postJson(url("/auth/logout"), body))
         Unit
     }
+
+    /** Профиль после смены пароля; доступен и при `must_change_password=true`. */
+    suspend fun getMe(): MeProfileDto = withContext(Dispatchers.IO) {
+        val json = execute(Request.Builder().url(url("/me")).get())
+        val user = json.optJSONObject("user") ?: JSONObject()
+        MeProfileDto(
+            userId = user.optString("id"),
+            username = user.optString("username"),
+            fullName = user.optString("full_name"),
+            role = user.optString("role").ifBlank { "employee" },
+            mustChangePassword = user.optBoolean("must_change_password", false),
+        )
+    }
+
+    /**
+     * `POST /me/password` (204). Сервер отзывает остальные сессии, текущая
+     * остаётся; клиент после успеха обновляет профиль и ротирует токены.
+     *
+     * Здесь нельзя использовать общий авто-повтор на 401: сервер отвечает
+     * `401 AUTH_INVALID` и на неверный текущий пароль. Поэтому 401 сначала
+     * разбирается, refresh делается только как попытка восстановить сессию,
+     * а второй 401 возвращается в UI без `invalidate()` (иначе неверный пароль
+     * выкидывал бы пользователя на QR-экран).
+     */
+    suspend fun changePassword(currentPassword: String, newPassword: String) =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+                .put("current_password", currentPassword)
+                .put("new_password", newPassword)
+            val builder = postJson(url("/me/password"), body)
+            val staleToken = resolveToken()
+            var response = client
+                .newCall(authenticatedRequest(builder, staleToken))
+                .execute()
+            if (response.code == 401 && sessions != null) {
+                val text = response.body?.string().orEmpty()
+                val retryAfter = response.header("Retry-After")
+                response.close()
+                val error = parseApiError(401, text, retryAfter)
+                if (error.code in RETRYABLE_AUTH_CODES) {
+                    val refreshed = sessions.refresh(staleToken)
+                        ?: throw SessionRejectedException()
+                    response = client
+                        .newCall(authenticatedRequest(builder, refreshed.accessToken))
+                        .execute()
+                } else {
+                    throw error
+                }
+            }
+            response.use {
+                if (!response.isSuccessful) {
+                    throw parseApiError(
+                        response.code,
+                        response.body?.string().orEmpty(),
+                        response.header("Retry-After"),
+                    )
+                }
+            }
+            Unit
+        }
 
     // ---------------------------------------------------------------------
     // Файлы: загрузка
@@ -740,40 +908,15 @@ class ApiClient(
         }
     }
 
-    private fun parseAuth(json: JSONObject): AuthSession {
-        val user = json.optJSONObject("user") ?: JSONObject()
-        val access = json.optString("access_token").takeIf { it.isNotBlank() }
-            ?: throw ApiException(
-                httpCode = 200,
-                code = "AUTH_INVALID",
-                message = "Сервер не вернул access_token",
-            )
-        val deviceId = json.optString("device_id").takeIf { it.isNotBlank() }
-            ?: json.optJSONObject("device")?.optString("id")?.takeIf { it.isNotBlank() }
-        val userId = user.optString("id").takeIf { it.isNotBlank() }
-            ?: json.optString("user_id").takeIf { it.isNotBlank() }
-            ?: ""
-
-        return AuthSession(
-            userId = userId,
-            username = user.optString("username").ifBlank {
-                json.optString("username")
-            },
-            fullName = user.optString("full_name").ifBlank {
-                json.optString("full_name")
-            },
-            role = user.optString("role").ifBlank { "employee" },
-            accessToken = access,
-            refreshToken = json.optString("refresh_token").takeIf { it.isNotBlank() },
-            deviceId = deviceId,
-            mustChangePassword = json.optBoolean("must_change_password", false),
-        )
-    }
-
     private companion object {
         // Protocol v2: QR v=2, тот же /api/v1; сервер принимает N и N-1.
         const val PROTOCOL_VERSION = "2"
         const val DOWNLOAD_BUFFER = 64 * 1024
+        val RETRYABLE_AUTH_CODES = setOf(
+            "AUTH_INVALID",
+            "AUTH_EXPIRED",
+            "SESSION_REVOKED",
+        )
         val USER_AGENT = "LanChat-Android/${BuildConfig.VERSION_NAME}"
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val BINARY_MEDIA_TYPE = "application/octet-stream".toMediaType()

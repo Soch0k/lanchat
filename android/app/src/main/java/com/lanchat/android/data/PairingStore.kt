@@ -111,8 +111,14 @@ class PairingStore(context: Context) {
     /**
      * Обновляет только токены после `/auth/refresh`. Остальные поля сессии
      * (userId, ФИО, роль) не перезаписываются: refresh-ответ их не содержит.
+     * `mustChangePassword` записывается, если сервер прислал флаг в refresh:
+     * после успешной смены пароля он должен сброситься и на диске.
      */
-    suspend fun saveTokens(accessToken: String, refreshToken: String?) {
+    suspend fun saveTokens(
+        accessToken: String,
+        refreshToken: String?,
+        mustChangePassword: Boolean? = null,
+    ) {
         val encryptedAccess = tokenCipher.encrypt(accessToken)
         val encryptedRefresh = refreshToken
             ?.takeIf { it.isNotBlank() }
@@ -123,6 +129,9 @@ class PairingStore(context: Context) {
                 prefs[Keys.REFRESH_TOKEN] = encryptedRefresh
             } else {
                 prefs.remove(Keys.REFRESH_TOKEN)
+            }
+            if (mustChangePassword != null) {
+                prefs[Keys.MUST_CHANGE_PASSWORD] = mustChangePassword
             }
         }
     }
