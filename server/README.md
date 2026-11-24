@@ -1,19 +1,21 @@
 # LanChat Server
 
-Фундамент сервера LAN-мессенджера: конфигурация, SQLite-схема v1, bootstrap
-первого администратора, аутентификация, административные пользователи,
-настройки хранилища (Q/E/C), аудит и health/info endpoints.
+Сервер LAN-мессенджера: конфигурация, SQLite-схема, bootstrap первого
+администратора, аутентификация, административные пользователи, настройки
+хранилища (Q/E/C), аудит, health/info endpoints, текстовые чаты 1:1/группы,
+«Избранное», сообщения, прочтения, персональные закрепления, журнал событий
+`/sync`, snapshot и realtime WebSocket.
 
-Текущий этап **не реализует** чат, сообщения, файлы, задания, WebSocket,
-очистку по расписанию и TLS. Таблицы этих сущностей уже созданы миграцией,
-чтобы следующие этапы не ломали схему.
+Текущий этап **не реализует** файлы/загрузки/вложения, задания, RDP-запуск,
+pairing Android, очистку по расписанию, TLS и mDNS. Схема для этих сущностей
+уже создана, чтобы следующие этапы не ломали БД.
 
 ## Требования
 
 - Go 1.27.
 - Linux (SQLite-файл и `statfs` для статистики диска).
-- Зависимости: `modernc.org/sqlite` (pure Go, без CGO) и
-  `golang.org/x/crypto/argon2`.
+- Зависимости: `modernc.org/sqlite` (pure Go, без CGO),
+  `golang.org/x/crypto/argon2` и `github.com/coder/websocket`.
 
 ## Быстрый старт
 
@@ -172,6 +174,154 @@ curl -sS -X PATCH "http://127.0.0.1:8080/api/v1/admin/users/$USER_ID" \
 Нельзя отключить или понизить последнего активного администратора, а также
 снять роль/отключить самого себя.
 
+## Чаты и сообщения
+
+Типы чатов: `direct` (ровно один собеседник), `group` (название и участники)
+и `saved` (личный чат пользователя, создаётся автоматически при первом
+`GET /chats`). Direct-чат идемпотентен: канонический ключ пары хранится в
+`chats.direct_key`, повторный запрос возвращает существующий чат с `200`.
+
+```bash
+# 1:1. Повторный запрос вернёт тот же чат (200 вместо 201).
+curl -sS -X POST http://127.0.0.1:8080/api/v1/chats \
+  -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"direct","member_ids":["<USER_ID>"]}'
+
+# Группа: title обязателен, member_ids — от 1 до 100 участников.
+curl -sS -X POST http://127.0.0.1:8080/api/v1/chats \
+  -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"group","title":"Проект","member_ids":["<USER_ID_1>","<USER_ID_2>"]}'
+
+# Список: закреплённые первыми, затем по последнему сообщению.
+# Каждый элемент содержит last_message, unread_count, last_read_seq,
+# pinned/pinned_at и участников с краткими профилями.
+curl -sS 'http://127.0.0.1:8080/api/v1/chats?limit=50' \
+  -H "Authorization: Bearer $ACCESS"
+
+curl -sS "http://127.0.0.1:8080/api/v1/chats/$CHAT_ID" \
+  -H "Authorization: Bearer $ACCESS"
+
+# История: новые сообщения первыми. before и before_id — взаимозаменяемые
+# курсоры; limit 1..100. Tombstone возвращается с deleted_at и text=null.
+curl -sS "http://127.0.0.1:8080/api/v1/chats/$CHAT_ID/messages?limit=50" \
+  -H "Authorization: Bearer $ACCESS"
+curl -sS "http://127.0.0.1:8080/api/v1/chats/$CHAT_ID/messages?limit=50&before=$MESSAGE_ID" \
+  -H "Authorization: Bearer $ACCESS"
+
+# Отправка. client_msg_id обязателен (UUID). Повтор с тем же client_msg_id и
+# тем же текстом вернёт существующее сообщение с 200; другое содержимое —
+# 409 IDEMPOTENCY_MISMATCH.
+curl -sS -X POST "http://127.0.0.1:8080/api/v1/chats/$CHAT_ID/messages" \
+  -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "client_msg_id":"9f0f1d9e-6a8a-4c1e-9d6f-0d5f47d0c111",
+    "text":"Привет",
+    "reply_to_id":null
+  }'
+
+# Редактирование и удаление (tombstone) — только автор; владелец группы может
+# удалить чужое сообщение. Admin не удаляет чужие сообщения через этот API.
+curl -sS -X PATCH "http://127.0.0.1:8080/api/v1/messages/$MESSAGE_ID" \
+  -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Привет (ред.)"}'
+
+curl -sS -i -X DELETE "http://127.0.0.1:8080/api/v1/messages/$MESSAGE_ID" \
+  -H "Authorization: Bearer $ACCESS"
+# 204 No Content
+
+# Прочтение: по чату (до seq) или по конкретному сообщению.
+curl -sS -X POST "http://127.0.0.1:8080/api/v1/chats/$CHAT_ID/read" \
+  -H "Authorization: Bearer $ACCESS" \
+  -H 'Content-Type: application/json' \
+  -d '{"last_read_seq":42}'
+
+curl -sS -X POST "http://127.0.0.1:8080/api/v1/messages/$MESSAGE_ID/read" \
+  -H "Authorization: Bearer $ACCESS"
+```
+
+`last_read_seq` монотонно растёт и ограничивается максимальным `seq` чата.
+`unread_count` считает чужие непрочитанные сообщения с `seq > last_read_seq`.
+Доступ проверяется на каждой операции: чужой существующий чат/сообщение даёт
+`403 FORBIDDEN`, несуществующий — `404 NOT_FOUND`.
+
+### Закреплённые чаты
+
+Закрепление персональное и синхронизируется между устройствами пользователя.
+Максимум 20; повторный `POST` идемпотентен, `DELETE` идемпотентен (`204`).
+Сортировка v1 — последнее закрепление сверху (`position: 1` у нового пина).
+
+```bash
+curl -sS -X POST "http://127.0.0.1:8080/api/v1/chats/$CHAT_ID/pin" \
+  -H "Authorization: Bearer $ACCESS"
+# 409 PIN_LIMIT_REACHED после 20 закреплений
+
+curl -sS -i -X DELETE "http://127.0.0.1:8080/api/v1/chats/$CHAT_ID/pin" \
+  -H "Authorization: Bearer $ACCESS"
+# 204 No Content
+```
+
+## Синхронизация и WebSocket
+
+Все изменения чата/сообщения/пина/прочтения пишутся в `events` в той же
+транзакции, что и сама операция. `GET /sync` отдаёт только события, доступные
+пользователю: события чата — его участникам, `chat.pinned`/`chat.unpinned`/
+`read.updated` — только владельцу пина/прочтения.
+
+```bash
+# since_seq обязателен. limit 1..500. server_epoch опционален: несовпадение
+# (как и слишком старый/будущий since_seq) даёт 409 SNAPSHOT_REQUIRED.
+curl -sS 'http://127.0.0.1:8080/api/v1/sync?since_seq=0&limit=500' \
+  -H "Authorization: Bearer $ACCESS"
+
+# Полный снапшот: snapshot_seq, server_epoch, чаты, участники, последние
+# сообщения и пустой tasks (этап заданий ещё не реализован).
+curl -sS 'http://127.0.0.1:8080/api/v1/snapshot?message_limit_per_chat=20' \
+  -H "Authorization: Bearer $ACCESS"
+```
+
+`/sync` возвращает `events` (возрастание `seq`), `next_seq`, `has_more`,
+`server_epoch`, `server_time`; `snapshot_seq` в `/sync` пока всегда `null`.
+Клиент сохраняет `snapshot_seq` из `/snapshot`, затем догоняет через
+`/sync?since_seq=<snapshot_seq>`. Если `next_seq > since_seq`, следующий запрос
+делается с новым `next_seq` даже при пустом `events`.
+
+WebSocket: `GET /api/v1/ws` с заголовком `Authorization: Bearer <access>`.
+Токен в query не передаётся. Один пользователь может иметь несколько
+соединений (устройств).
+
+```bash
+websocat -H "Authorization: Bearer $ACCESS" \
+  ws://127.0.0.1:8080/api/v1/ws
+```
+
+Первым кадром сервер всегда присылает `hello`:
+
+```json
+{"type":"hello","seq":123,"server_epoch":"…","server_time":"2026-11-24T10:00:00.000000Z","protocol":2,"heartbeat_seconds":30,"pong_timeout_seconds":90,"resume_supported":true,"max_frame_bytes":1048576,"user_id":"…","session_id":"…"}
+```
+
+Далее — события (поле `type` занято значением `event`, тип события лежит в
+`event_type`):
+
+```json
+{"type":"event","seq":124,"event_type":"message.created","ts":"2026-11-24T10:00:01.000000Z","data":{"message":{…}}}
+```
+
+Клиент может отправить `{"type":"subscribe","since_seq":123}`; сервер ответит
+`{"type":"subscribed","from_seq":123,"current_seq":…}` и дошлёт доступные
+события. Опционально `?since_seq=` можно передать при подключении. `ping`
+клиента получает `pong` с эхом `ts` и `server_time`; сервер также шлёт
+protocol-level ping каждые 30 секунд. При истечении access-токена соединение
+закрывается кодом `4401`, при отзыве сессии/отключении пользователя — `4403`.
+Медленный потребитель отключается; клиент догоняет через `/sync`.
+
+Без TLS WebSocket использует `ws://`; в контракте для боевого контура указан
+`wss://` после этапа TLS.
+
 ## Хранилище и квота
 
 Модель v2: `Q = quota_bytes`, `E = daily_extra_quota_bytes`,
@@ -246,6 +396,20 @@ curl -sS http://127.0.0.1:8080/api/v1/server/info
 | GET | `/api/v1/me` | Bearer |
 | POST | `/api/v1/me/password` | Bearer |
 | GET | `/api/v1/users` | Bearer |
+| GET | `/api/v1/chats` | Bearer |
+| POST | `/api/v1/chats` | Bearer |
+| GET | `/api/v1/chats/{id}` | Bearer (участник) |
+| GET | `/api/v1/chats/{id}/messages` | Bearer (участник) |
+| POST | `/api/v1/chats/{id}/messages` | Bearer (участник) |
+| POST | `/api/v1/chats/{id}/read` | Bearer (участник) |
+| POST | `/api/v1/chats/{id}/pin` | Bearer (участник) |
+| DELETE | `/api/v1/chats/{id}/pin` | Bearer (участник) |
+| PATCH | `/api/v1/messages/{id}` | автор |
+| DELETE | `/api/v1/messages/{id}` | автор / владелец группы |
+| POST | `/api/v1/messages/{id}/read` | Bearer (участник) |
+| GET | `/api/v1/sync` | Bearer |
+| GET | `/api/v1/snapshot` | Bearer |
+| GET | `/api/v1/ws` | Bearer (WebSocket) |
 | GET | `/api/v1/admin/users` | admin |
 | POST | `/api/v1/admin/users` | admin |
 | PATCH | `/api/v1/admin/users/{id}` | admin |
@@ -268,8 +432,9 @@ curl -sS http://127.0.0.1:8080/api/v1/server/info
 `X-Request-ID` можно передать свой; сервер проверит формат и вернёт его в
 заголовке и в теле ошибки. Ответы JSON, `Content-Type: application/json`.
 Коды: `AUTH_INVALID`, `AUTH_EXPIRED`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION`,
-`CONFLICT`, `PASSWORD_CHANGE_REQUIRED`, `METHOD_NOT_ALLOWED`,
-`PAYLOAD_TOO_LARGE`, `INTERNAL`. Добавлены security headers
+`CONFLICT`, `IDEMPOTENCY_MISMATCH`, `PIN_LIMIT_REACHED`, `SNAPSHOT_REQUIRED`,
+`PASSWORD_CHANGE_REQUIRED`, `METHOD_NOT_ALLOWED`, `PAYLOAD_TOO_LARGE`,
+`INTERNAL`. Добавлены security headers
 (`X-Content-Type-Options`, `X-Frame-Options`, CSP, `Cache-Control: no-store`).
 CORS не включён.
 
@@ -281,16 +446,22 @@ CORS не включён.
                         # foreign_keys=ON
 ```
 
-Схема v1 создаётся встроенными миграциями при старте:
+Схема создаётся встроенными миграциями при старте (текущая версия — 2):
 `schema_migrations`, `users`, `sessions`, `devices`, `pairing_tokens`,
 `settings`, `audit_log`, `chats`, `chat_members`, `messages`, `events`,
 `blobs`, `attachments`, `attachment_refs`, `saved_items`, `chat_pins`,
 `tasks`, `task_events`, `upload_sessions`, `cleanup_runs`.
 
+Миграция `0002_chat_ws.sql` добавляет `chats.direct_key` (частичный UNIQUE-
+индекс для канонического ключа пары), `events.chat_id` с индексами
+`(seq)`/`(chat_id, seq)`, `messages.seq` (seq события `message.created`) и
+`messages.deleted_by` с индексами `(chat_id, seq)`/`(chat_id, deleted_at)`.
+`chat_pins` и `messages` созданы ещё в v1.
+
 У `users` уже есть `rdp_host`, `rdp_port`, `rdp_enabled`, `hostname`,
 `last_ip`. У `settings` — Q/E/C и `server_epoch`. `saved_items` намеренно не
-имеет признака `protected`; `chat_pins` и `pairing_tokens` созданы для
-следующих этапов.
+имеет признака `protected`; «Избранное» не защищено от автоочистки. Таблицы
+`blobs`, `attachments`, `tasks`, `upload_sessions` пока не используются API.
 
 Сервер рассчитан на один процесс (SQLite — один писатель). Не запускайте две
 копии на одном файле БД. Для backup нужен `sqlite3 .backup` и копирование
@@ -303,10 +474,15 @@ cd server
 go test ./...
 ```
 
-Покрыты: миграции/прагмы/обязательные таблицы, конфиг, Argon2id, health,
-server info, bootstrap (включая сгенерированный токен и повтор 409), login,
-me, refresh-ротация, logout, must_change_password, создание/список/патч
-пользователей, валидация Q/E/C, usage, аудит и JSON-ошибки 404/405.
+Покрыты: миграции/прагмы/обязательные таблицы и поля v2, конфиг, Argon2id,
+health, server info, bootstrap (включая сгенерированный токен и повтор 409),
+login, me, refresh-ротация, logout, must_change_password, создание/список/патч
+пользователей, валидация Q/E/C, usage, аудит и JSON-ошибки 404/405. Для чатов:
+идемпотентность direct (включая обратный порядок участников), видимость чата
+двумя участниками, IDOR (403 на чужой чат/сообщение/пин), send/list/sync,
+идемпотентность `client_msg_id`, edit/delete tombstone, unread/read, пагинация,
+лимит 20 пинов и персональность пинов, `/snapshot`, WebSocket `hello` и
+broadcast `message.created` через `websocket.Dial` + `httptest`.
 
 ## systemd
 
@@ -327,8 +503,19 @@ sudo journalctl -u lanchat -f
 - Нет TLS/CA, mDNS, QR-пейринга и fingerprint. Только HTTP в доверенной LAN.
 - На томе меньше ~17 ГиБ значения Q/E по умолчанию (10+3 ГиБ) не пройдут
   проверку `Q + E ≤ 80%`: уменьшите квоту через `PUT /admin/storage`.
-- Нет чатов, сообщений, событий `/sync`, WebSocket, файлов/загрузок, заданий,
-  закреплений, «Избранного» и RDP-запуска (схема готова, API — позже).
+- Нет файлов/загрузок/вложений и задач: сообщения только `text`,
+  `attachments` всегда `[]`, блок `tasks` в snapshot пустой.
+- Нет управления участниками группы (`POST/DELETE /chats/{id}/members`),
+  переименования чата, поиска и forward/save.
+- Нет admin-override удаления чужих сообщений через API.
+- Закрепления не имеют ручной сортировки: положение вычисляется как
+  newest-first (`position: 1` у последнего пина).
+- Журнал `events` не чистится и не сжимается; `SNAPSHOT_REQUIRED` по возрасту
+  появится вместе с retention.
+- WebSocket hub хранится в памяти процесса: при рестарте соединения рвутся,
+  клиенты переподключаются и догоняют через `/sync`. Несколько экземпляров
+  сервера на одной БД не поддерживаются.
+- Нет rate limit на отправку сообщений и `/sync`.
 - Нет планировщика очистки 00:00, форсированной очистки при загрузке и
   контроля свободного места при загрузке.
 - Нет смены/сброса пароля администратором, `revoke-sessions`, списка сессий и

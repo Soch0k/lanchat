@@ -19,16 +19,16 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if version != 1 {
-		t.Fatalf("schema version = %d, want 1", version)
+	if version != 2 {
+		t.Fatalf("schema version = %d, want 2", version)
 	}
 	// Re-running migrations must be a no-op.
 	again, err := Migrate(context.Background(), database)
 	if err != nil {
 		t.Fatalf("Migrate again: %v", err)
 	}
-	if again != 1 {
-		t.Fatalf("second schema version = %d, want 1", again)
+	if again != 2 {
+		t.Fatalf("second schema version = %d, want 2", again)
 	}
 
 	requiredTables := []string{
@@ -71,6 +71,19 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 		if !columns[column] {
 			t.Errorf("settings missing column %q", column)
 		}
+	}
+	// Chat/WS migration (v2).
+	if !tableColumns(t, database, "chats")["direct_key"] {
+		t.Error("chats missing direct_key column")
+	}
+	if !tableColumns(t, database, "events")["chat_id"] {
+		t.Error("events missing chat_id column")
+	}
+	if !tableColumns(t, database, "messages")["seq"] {
+		t.Error("messages missing seq column")
+	}
+	if !tableColumns(t, database, "messages")["deleted_by"] {
+		t.Error("messages missing deleted_by column")
 	}
 	// "Saved" must not be protected from cleanup.
 	if tableColumns(t, database, "saved_items")["protected"] {

@@ -117,3 +117,10 @@ data class HealthInfo(
     val status: String,
     val version: String?,
 )
+
+data class ServerInfoDto(
+    val name: String,
+    val version: String,
+    val protocol: Int,
+    val serverEpoch: String?,
+)

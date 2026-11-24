@@ -27,6 +27,15 @@ fun AppRoot(
     onLogin: (String, String, String, String) -> Unit,
     onLogout: () -> Unit,
     onCameraDenied: () -> Unit,
+    onRefreshChats: () -> Unit,
+    onOpenChat: (String) -> Unit,
+    onCloseChat: () -> Unit,
+    onSendMessage: (String) -> Unit,
+    onRetryOutbox: () -> Unit,
+    onTogglePin: (String) -> Unit,
+    onShowNewChat: () -> Unit,
+    onDismissNewChat: () -> Unit,
+    onSelectNewChatUser: (String) -> Unit,
 ) {
     when (state.screen) {
         Screen.Loading -> LoadingScreen()
@@ -44,10 +53,27 @@ fun AppRoot(
             onBackToPairing = onBackToPairing,
         )
 
-        Screen.Chats -> ChatListScreen(
-            state = state,
-            onLogout = onLogout,
-        )
+        Screen.Chats -> {
+            if (state.selectedChat != null) {
+                ChatScreen(
+                    state = state,
+                    onBack = onCloseChat,
+                    onSend = onSendMessage,
+                    onRetryOutbox = onRetryOutbox,
+                )
+            } else {
+                ChatListScreen(
+                    state = state,
+                    onLogout = onLogout,
+                    onRefresh = onRefreshChats,
+                    onOpenChat = onOpenChat,
+                    onTogglePin = onTogglePin,
+                    onShowNewChat = onShowNewChat,
+                    onDismissNewChat = onDismissNewChat,
+                    onSelectNewChatUser = onSelectNewChatUser,
+                )
+            }
+        }
     }
 }
 

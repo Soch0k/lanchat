@@ -52,6 +52,28 @@ void AppConfig::setLastUsername(const QString &username)
     m_settings.sync();
 }
 
+QString AppConfig::cacheServerUrl() const
+{
+    return m_settings.value(QStringLiteral("cache/serverUrl")).toString();
+}
+
+void AppConfig::setCacheServerUrl(const QString &url)
+{
+    m_settings.setValue(QStringLiteral("cache/serverUrl"), url);
+    m_settings.sync();
+}
+
+QString AppConfig::cacheUserId() const
+{
+    return m_settings.value(QStringLiteral("cache/userId")).toString();
+}
+
+void AppConfig::setCacheUserId(const QString &userId)
+{
+    m_settings.setValue(QStringLiteral("cache/userId"), userId);
+    m_settings.sync();
+}
+
 bool AppConfig::closeToTray() const
 {
     return m_settings.value(QStringLiteral("ui/closeToTray"), true).toBool();

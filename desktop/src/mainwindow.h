@@ -5,14 +5,16 @@
 
 class QAction;
 class QLabel;
-class QListWidget;
 class QStackedWidget;
 class QWidget;
 
 class ApiClient;
 class AppConfig;
+class Cache;
+class ChatPage;
 class LoginWidget;
 class TrayController;
+class WsClient;
 
 class MainWindow : public QMainWindow
 {
@@ -30,7 +32,6 @@ protected:
 
 private:
     void setupUi();
-    QWidget *createChatsPage();
     void updateUserStatus(const QJsonObject &user);
     QString userDisplayName(const QJsonObject &user) const;
     void showAbout();
@@ -43,20 +44,22 @@ private:
     void onMeReceived(const QJsonObject &user);
     void onRequestFailed(const QString &operation, const QString &message);
     void logoutAccount();
+    void endSession(const QString &reason, bool notifyServer);
     void quitApplication();
 
     AppConfig *m_config = nullptr;
     ApiClient *m_api = nullptr;
+    Cache *m_cache = nullptr;
+    WsClient *m_ws = nullptr;
     TrayController *m_tray = nullptr;
     QStackedWidget *m_stack = nullptr;
     LoginWidget *m_login = nullptr;
-    QWidget *m_chatsPage = nullptr;
-    QListWidget *m_chatList = nullptr;
-    QLabel *m_chatTitle = nullptr;
-    QLabel *m_chatPlaceholder = nullptr;
+    ChatPage *m_chatPage = nullptr;
     QLabel *m_statusLabel = nullptr;
     QLabel *m_userLabel = nullptr;
     QAction *m_logoutAction = nullptr;
+    QAction *m_newChatAction = nullptr;
+    QAction *m_refreshAction = nullptr;
 
     bool m_loggedIn = false;
     bool m_quitRequested = false;

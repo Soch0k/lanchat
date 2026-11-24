@@ -1,6 +1,6 @@
 # LAN Messenger / «Месенджер»
 
-**Статус:** план v2 согласован, начата реализация. Windows 7 вынесена в отдельный legacy-клиент; современный стек больше не ограничен Win7.
+**Статус:** план v2 согласован, идёт реализация. Уже работают: server foundation, текстовый чат, WebSocket, sync, pins, modern desktop с SQLite-кэшем, Android Room/sync. Windows 7 вынесена в отдельный legacy-клиент.
 
 ## Что это
 
@@ -89,7 +89,7 @@ qmake6 lanchat.pro && make -j2
 
 Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
 
-**Важно:** текущий сервер — foundation без TLS, чатов, файлов и WS. Это следующий этап; не выпускать в LAN в таком виде.
+**Важно:** текстовый чат/WS/sync уже работают, но сервер пока без TLS, файлов, заданий и RDP. В общую LAN в таком виде не выпускать; следующий этап — TLS/CA.
 
 ## Ближайшие шаги
 

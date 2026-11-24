@@ -14,9 +14,14 @@ import androidx.core.app.ServiceCompat
 import com.lanchat.android.MainActivity
 import com.lanchat.android.R
 import com.lanchat.android.data.ApiClient
+import com.lanchat.android.data.ChatRepository
+import com.lanchat.android.data.EventTypes
 import com.lanchat.android.data.PairingStore
+import com.lanchat.android.data.ProtocolJson
 import com.lanchat.android.data.StoredSession
+import com.lanchat.android.data.nullableString
 import com.lanchat.android.net.LanNetwork
+import com.lanchat.android.sync.SyncEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,24 +38,31 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.time.Instant
+import kotlin.math.max
 
 /**
  * Foreground service с постоянным WebSocket-соединением (без FCM).
  *
+ * После hello подписывается с last_seq из Room, затем делает REST /sync,
+ * чтобы закрыть разрыв между последним сохранённым событием и текущим seq.
+ * События message.created/updated/deleted, chat.*, read.updated применяются
+ * в Room; UI получает их через Flow. Повторный приход события не создаёт дубль.
+ *
  * API 29–33: startForeground без типа; в манифесте тип specialUse, старые
  * платформы неизвестный флаг игнорируют.
  * API 34+: ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_SPECIAL_USE).
- *
- * Reconnect: 1/2/5/10/30 секунд, ожидание Wi-Fi/LAN. Heartbeat — прикладной ping,
- * 90 секунд без входящих сообщений → разрыв и reconnect.
  */
 class ChatService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val store by lazy { PairingStore(applicationContext) }
+    private val repository by lazy { ChatRepository(applicationContext) }
+    private val syncEngine by lazy { SyncEngine(applicationContext, repository) }
     private var loopJob: Job? = null
     private var webSocket: WebSocket? = null
     private var authFailed = false
+    @Volatile
+    private var lastNotifiedSeq = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -129,7 +141,7 @@ class ChatService : Service() {
             }
 
             if (authFailed) {
-                // Refresh-токен в скелете не реализован: сессию, которую сервер
+                // Refresh-токен в этой версии не реализован: сессию, которую сервер
                 // уже отозвал, хранить бессмысленно. Пользователь войдёт заново.
                 try {
                     store.clearSession()
@@ -150,6 +162,8 @@ class ChatService : Service() {
      * внешний цикл. Бросает [SessionExpiredException] только при 4401/4403.
      */
     private suspend fun connectOnce(stored: StoredSession) = coroutineScope {
+        val userId = stored.session.userId
+        lastNotifiedSeq = max(lastNotifiedSeq, syncEngine.currentLastSeq())
         val events = Channel<WsEvent>(Channel.UNLIMITED)
         val api = ApiClient(stored.server, stored.session.accessToken)
         val listener = object : WebSocketListener() {
@@ -162,8 +176,8 @@ class ChatService : Service() {
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                // Код закрытия от сервера важен: 4401/4403 означают отзыв сессии.
-                // onClosed уже может содержать наш код 1000, поэтому фиксируем здесь.
+                // 4401/4403 означают истечение/отзыв сессии. onClosed уже может
+                // содержать наш код 1000, поэтому фиксируем здесь.
                 events.trySend(WsEvent.Closed(code))
                 webSocket.close(WS_CLOSE_NORMAL, null)
             }
@@ -199,13 +213,11 @@ class ChatService : Service() {
                     WsEvent.Open -> {
                         lastIncomingAt = System.currentTimeMillis()
                         updateServiceNotification(getString(R.string.service_connected))
-                        // TODO: since_seq из Room/DataStore после появления sync.
-                        socket.send("""{"type":"subscribe","since_seq":0}""")
                     }
 
                     is WsEvent.Message -> {
                         lastIncomingAt = System.currentTimeMillis()
-                        handleServerMessage(event.text)
+                        handleServerFrame(event.text, socket, userId)
                     }
 
                     is WsEvent.Closed -> {
@@ -229,28 +241,120 @@ class ChatService : Service() {
         }
     }
 
-    private fun handleServerMessage(text: String) {
+    private suspend fun handleServerFrame(text: String, socket: WebSocket, userId: String) {
         val json = runCatching { JSONObject(text) }.getOrNull() ?: return
         when (json.optString("type")) {
-            "event" -> when (json.optString("event_type")) {
-                "message.created" -> notify(
-                    channelId = NotificationChannels.MESSAGES,
-                    notificationId = MESSAGE_NOTIFICATION_ID,
-                    title = getString(R.string.new_message_title),
-                    text = getString(R.string.new_message_text),
-                    category = NotificationCompat.CATEGORY_MESSAGE,
-                    priority = NotificationCompat.PRIORITY_DEFAULT,
-                )
-
-                "task.created" -> notify(
-                    channelId = NotificationChannels.TASKS,
-                    notificationId = TASK_NOTIFICATION_ID,
-                    title = getString(R.string.new_task_title),
-                    text = getString(R.string.new_task_text),
-                    category = NotificationCompat.CATEGORY_REMINDER,
-                    priority = NotificationCompat.PRIORITY_HIGH,
-                )
+            "hello" -> {
+                val seq = json.optLong("seq", 0)
+                val epoch = json.nullableString("server_epoch")
+                val hello = try {
+                    syncEngine.onHello(seq, epoch)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Не удалось обработать hello: ${e.message}")
+                    return
+                }
+                lastNotifiedSeq = max(lastNotifiedSeq, hello.sinceSeq)
+                if (hello.needsSync) {
+                    // Первый snapshot / смена epoch: сначала строим кэш и курсор,
+                    // потом подписываемся, чтобы не реплеить всю историю событий.
+                    scope.launch {
+                        val synced = runSync()
+                        if (synced) {
+                            var since = syncEngine.currentLastSeq()
+                            if (since <= 0) {
+                                // Fallback без snapshot: hello даёт корректную границу.
+                                val retry = syncEngine.onHello(seq, epoch)
+                                since = retry.sinceSeq
+                            }
+                            lastNotifiedSeq = max(lastNotifiedSeq, since)
+                            socket.send("""{"type":"subscribe","since_seq":$since}""")
+                        }
+                    }
+                } else {
+                    socket.send("""{"type":"subscribe","since_seq":${hello.sinceSeq}}""")
+                    // /sync закрывает разрыв, пока WS не начал отдавать события.
+                    scope.launch { runSync() }
+                }
             }
+
+            "event" -> {
+                val event = ProtocolJson.parseWsEvent(json) ?: return
+                val result = try {
+                    repository.applyWsEvent(event, userId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Не удалось применить событие ${event.type}: ${e.message}")
+                    return
+                }
+
+                if (result.applied) {
+                    when (event.type) {
+                        EventTypes.MESSAGE_CREATED -> notifyIncomingMessage(event, userId)
+                        EventTypes.TASK_CREATED -> notify(
+                            channelId = NotificationChannels.TASKS,
+                            notificationId = TASK_NOTIFICATION_ID,
+                            title = getString(R.string.new_task_title),
+                            text = getString(R.string.new_task_text),
+                            category = NotificationCompat.CATEGORY_REMINDER,
+                            priority = NotificationCompat.PRIORITY_HIGH,
+                        )
+                    }
+                    lastNotifiedSeq = max(lastNotifiedSeq, event.seq)
+                }
+
+                if (result.gapBefore) {
+                    // Событие не применено: его заберёт /sync с прежнего last_seq.
+                    if (event.type == EventTypes.MESSAGE_CREATED) {
+                        notifyIncomingMessage(event, userId)
+                        lastNotifiedSeq = max(lastNotifiedSeq, event.seq)
+                    }
+                    scope.launch { runSync() }
+                }
+            }
+
+            "ping" -> {
+                val ts = json.optString("ts")
+                socket.send("""{"type":"pong","ts":"$ts"}""")
+            }
+
+            "pong" -> Unit
+            "subscribed" -> Log.d(TAG, "WS subscribed: $text")
+            "error" -> Log.w(TAG, "WS error frame: $text")
+        }
+    }
+
+    private fun notifyIncomingMessage(event: com.lanchat.android.data.SyncEvent, userId: String) {
+        if (event.seq <= lastNotifiedSeq) return
+        val messageJson = event.data.optJSONObject("message") ?: return
+        val sender = messageJson.nullableString("sender_id")
+        if (!sender.isNullOrBlank() && sender == userId) return
+        notify(
+            channelId = NotificationChannels.MESSAGES,
+            notificationId = MESSAGE_NOTIFICATION_ID,
+            title = getString(R.string.new_message_title),
+            text = getString(R.string.new_message_text),
+            category = NotificationCompat.CATEGORY_MESSAGE,
+            priority = NotificationCompat.PRIORITY_DEFAULT,
+        )
+    }
+
+    private suspend fun runSync(): Boolean {
+        return try {
+            val report = syncEngine.syncNow()
+            Log.d(TAG, "sync: $report")
+            if (report !is SyncEngine.SyncReport.Offline) {
+                updateServiceNotification(getString(R.string.service_connected))
+            }
+            report !is SyncEngine.SyncReport.Offline
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Синхронизация не удалась: ${e.message}")
+            updateServiceNotification(getString(R.string.service_reconnecting))
+            false
         }
     }
 

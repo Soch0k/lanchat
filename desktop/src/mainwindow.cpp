@@ -2,72 +2,96 @@
 
 #include "apiclient.h"
 #include "appconfig.h"
+#include "cache.h"
+#include "chatpage.h"
 #include "loginwidget.h"
 #include "traycontroller.h"
+#include "wsclient.h"
 
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDebug>
-#include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
-#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QPalette>
-#include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QSystemTrayIcon>
 #include <QTimer>
-#include <QVBoxLayout>
 #include <QWidget>
 
 MainWindow::MainWindow(AppConfig *config, QWidget *parent)
     : QMainWindow(parent)
     , m_config(config)
     , m_api(new ApiClient(this))
+    , m_cache(new Cache(this))
+    , m_ws(new WsClient(this))
     , m_tray(new TrayController(this))
 {
     Q_ASSERT(m_config);
 
+    if (!m_cache->open()) {
+        qWarning() << "Локальный кэш недоступен:" << m_cache->lastError();
+    }
+
     setWindowTitle(QStringLiteral("LanChat — Modern client"));
-    setMinimumSize(820, 520);
-    resize(1040, 700);
+    setMinimumSize(900, 560);
+    resize(1120, 740);
     setWindowIcon(m_tray->icon());
 
     m_api->setServerUrl(m_config->serverUrl());
     setupUi();
 
-    connect(m_login, &LoginWidget::loginRequested, this, &MainWindow::onLoginRequested);
-    connect(m_login, &LoginWidget::healthRequested, this, &MainWindow::onHealthRequested);
-    connect(m_api, &ApiClient::loginSucceeded, this, &MainWindow::onLoginSucceeded);
-    connect(m_api, &ApiClient::healthSucceeded, this, &MainWindow::onHealthSucceeded);
+    connect(m_login, &LoginWidget::loginRequested, this,
+            &MainWindow::onLoginRequested);
+    connect(m_login, &LoginWidget::healthRequested, this,
+            &MainWindow::onHealthRequested);
+    connect(m_api, &ApiClient::loginSucceeded, this,
+            &MainWindow::onLoginSucceeded);
+    connect(m_api, &ApiClient::healthSucceeded, this,
+            &MainWindow::onHealthSucceeded);
     connect(m_api, &ApiClient::meReceived, this, &MainWindow::onMeReceived);
-    connect(m_api, &ApiClient::requestFailed, this, &MainWindow::onRequestFailed);
+    connect(m_api, &ApiClient::requestFailed, this,
+            &MainWindow::onRequestFailed);
 
-    connect(m_tray, &TrayController::showRequested, this, &MainWindow::showWindow);
-    connect(m_tray, &TrayController::quitRequested, this, &MainWindow::quitApplication);
-    connect(m_tray, &TrayController::closeToTrayChanged, this, [this](bool enabled) {
-        m_config->setCloseToTray(enabled);
-    });
-    connect(m_tray, &TrayController::autostartChanged, this, [this](bool enabled) {
-        if (!m_config->setAutostartEnabled(enabled)) {
-            m_tray->setAutostart(m_config->autostartEnabled());
-            m_tray->showMessage(
-                QStringLiteral("Автозапуск"),
-                QStringLiteral("Не удалось изменить автозапуск. "
-                               "Проверьте права на запись в настройки системы."),
-                QSystemTrayIcon::Warning);
-            return;
-        }
-        m_tray->showMessage(QStringLiteral("Автозапуск"),
-                            enabled ? QStringLiteral("Автозапуск включён.")
-                                    : QStringLiteral("Автозапуск отключён."));
-    });
+    connect(m_chatPage, &ChatPage::logoutRequested, this,
+            [this](const QString &reason) { endSession(reason, false); });
+    connect(m_chatPage, &ChatPage::statusMessage, this,
+            [this](const QString &message, int timeoutMs) {
+                statusBar()->showMessage(message, timeoutMs);
+            });
+    connect(m_chatPage, &ChatPage::connectionStateChanged, this,
+            [this](const QString &text) {
+                m_statusLabel->setText(text);
+                m_statusLabel->setToolTip(text);
+            });
+
+    connect(m_tray, &TrayController::showRequested, this,
+            &MainWindow::showWindow);
+    connect(m_tray, &TrayController::quitRequested, this,
+            &MainWindow::quitApplication);
+    connect(m_tray, &TrayController::closeToTrayChanged, this,
+            [this](bool enabled) { m_config->setCloseToTray(enabled); });
+    connect(m_tray, &TrayController::autostartChanged, this,
+            [this](bool enabled) {
+                if (!m_config->setAutostartEnabled(enabled)) {
+                    m_tray->setAutostart(m_config->autostartEnabled());
+                    m_tray->showMessage(
+                        QStringLiteral("Автозапуск"),
+                        QStringLiteral("Не удалось изменить автозапуск. "
+                                       "Проверьте права на запись в настройки системы."),
+                        QSystemTrayIcon::Warning);
+                    return;
+                }
+                m_tray->showMessage(
+                    QStringLiteral("Автозапуск"),
+                    enabled ? QStringLiteral("Автозапуск включён.")
+                            : QStringLiteral("Автозапуск отключён."));
+            });
 
     m_tray->setCloseToTray(m_config->closeToTray());
     m_tray->setAutostart(m_config->autostartEnabled());
@@ -83,32 +107,53 @@ void MainWindow::setupUi()
     m_stack = new QStackedWidget(this);
     setCentralWidget(m_stack);
 
-    m_login = new LoginWidget(m_config->serverUrl(), m_config->lastUsername(), m_stack);
+    m_login = new LoginWidget(m_config->serverUrl(), m_config->lastUsername(),
+                              m_stack);
     m_stack->addWidget(m_login);
 
-    m_chatsPage = createChatsPage();
-    m_stack->addWidget(m_chatsPage);
+    m_chatPage = new ChatPage(m_api, m_cache, m_ws, m_stack);
+    m_stack->addWidget(m_chatPage);
     m_stack->setCurrentWidget(m_login);
 
     auto *fileMenu = menuBar()->addMenu(QStringLiteral("Файл"));
-    m_logoutAction = fileMenu->addAction(QStringLiteral("Выйти из учётной записи"));
+    m_logoutAction = fileMenu->addAction(
+        QStringLiteral("Выйти из учётной записи"));
     m_logoutAction->setEnabled(false);
-    connect(m_logoutAction, &QAction::triggered, this, &MainWindow::logoutAccount);
+    connect(m_logoutAction, &QAction::triggered, this,
+            &MainWindow::logoutAccount);
 
     fileMenu->addSeparator();
     auto *quitAction = fileMenu->addAction(QStringLiteral("Выход"));
     quitAction->setShortcut(QKeySequence::Quit);
-    connect(quitAction, &QAction::triggered, this, &MainWindow::quitApplication);
+    connect(quitAction, &QAction::triggered, this,
+            &MainWindow::quitApplication);
+
+    auto *chatsMenu = menuBar()->addMenu(QStringLiteral("Чаты"));
+    m_newChatAction = chatsMenu->addAction(QStringLiteral("Новый чат…"));
+    m_newChatAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+N")));
+    m_newChatAction->setEnabled(false);
+    connect(m_newChatAction, &QAction::triggered, this, [this]() {
+        m_chatPage->createNewChat();
+    });
+
+    m_refreshAction = chatsMenu->addAction(QStringLiteral("Обновить"));
+    m_refreshAction->setShortcut(QKeySequence::Refresh);
+    m_refreshAction->setEnabled(false);
+    connect(m_refreshAction, &QAction::triggered, this, [this]() {
+        m_chatPage->refresh();
+    });
 
     auto *serverMenu = menuBar()->addMenu(QStringLiteral("Сервер"));
-    auto *checkServerAction = serverMenu->addAction(QStringLiteral("Проверить соединение"));
+    auto *checkServerAction =
+        serverMenu->addAction(QStringLiteral("Проверить соединение"));
     connect(checkServerAction, &QAction::triggered, this, [this]() {
         if (!m_api->setServerUrl(m_config->serverUrl())) {
             statusBar()->showMessage(
                 QStringLiteral("Некорректный адрес сервера в настройках."), 8000);
             return;
         }
-        statusBar()->showMessage(QStringLiteral("Проверка соединения с сервером…"), 3000);
+        statusBar()->showMessage(
+            QStringLiteral("Проверка соединения с сервером…"), 3000);
         m_api->checkHealth();
     });
 
@@ -116,96 +161,13 @@ void MainWindow::setupUi()
     auto *aboutAction = helpMenu->addAction(QStringLiteral("О программе"));
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAbout);
 
-    m_statusLabel = new QLabel(QStringLiteral("Modern client"), this);
-    m_statusLabel->setToolTip(QStringLiteral("Qt 6 Widgets · Windows 10/11 и Linux"));
+    m_statusLabel = new QLabel(QStringLiteral("Не в сети"), this);
+    m_statusLabel->setToolTip(
+        QStringLiteral("Qt 6 Widgets · Windows 10/11 и Linux"));
     statusBar()->addWidget(m_statusLabel);
 
     m_userLabel = new QLabel(QStringLiteral("Вход не выполнен"), this);
     statusBar()->addPermanentWidget(m_userLabel);
-}
-
-QWidget *MainWindow::createChatsPage()
-{
-    auto *page = new QWidget(this);
-    page->setObjectName(QStringLiteral("chatsPage"));
-    page->setStyleSheet(QStringLiteral(
-        "QLabel#chatTitle { font-size: 18px; font-weight: 600; }"));
-
-    auto *layout = new QHBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-
-    auto *splitter = new QSplitter(Qt::Horizontal, page);
-
-    auto *sidebar = new QWidget(splitter);
-    sidebar->setMinimumWidth(240);
-    sidebar->setMaximumWidth(340);
-    auto *sidebarLayout = new QVBoxLayout(sidebar);
-    sidebarLayout->setContentsMargins(12, 12, 12, 12);
-    sidebarLayout->setSpacing(8);
-
-    auto *chatsHeading = new QLabel(QStringLiteral("Чаты"), sidebar);
-    chatsHeading->setObjectName(QStringLiteral("chatTitle"));
-    sidebarLayout->addWidget(chatsHeading);
-
-    m_chatList = new QListWidget(sidebar);
-    m_chatList->setAlternatingRowColors(true);
-    m_chatList->addItem(QStringLiteral("Общий чат"));
-    m_chatList->addItem(QStringLiteral("Разработка"));
-    m_chatList->addItem(QStringLiteral("Избранное (пересылка)"));
-    sidebarLayout->addWidget(m_chatList, 1);
-
-    auto *hint = new QLabel(
-        QStringLiteral("Заглушка. Реальный список чатов и сообщений появится "
-                       "после подключения API и WebSocket."),
-        sidebar);
-    hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 11px;"));
-    sidebarLayout->addWidget(hint);
-
-    auto *content = new QWidget(splitter);
-    auto *contentLayout = new QVBoxLayout(content);
-    contentLayout->setContentsMargins(20, 16, 20, 16);
-    contentLayout->setSpacing(10);
-
-    m_chatTitle = new QLabel(QStringLiteral("Чат не выбран"), content);
-    m_chatTitle->setObjectName(QStringLiteral("chatTitle"));
-    contentLayout->addWidget(m_chatTitle);
-
-    m_chatPlaceholder = new QLabel(
-        QStringLiteral("Выберите чат в списке слева.\n\n"
-                       "Это скелет клиента: лента сообщений, composer, файлы "
-                       "и синхронизация будут добавлены на следующих этапах."),
-        content);
-    m_chatPlaceholder->setAlignment(Qt::AlignCenter);
-    m_chatPlaceholder->setWordWrap(true);
-    m_chatPlaceholder->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    contentLayout->addWidget(m_chatPlaceholder, 1);
-
-    splitter->addWidget(sidebar);
-    splitter->addWidget(content);
-    splitter->setStretchFactor(0, 0);
-    splitter->setStretchFactor(1, 1);
-    splitter->setSizes({280, 760});
-    layout->addWidget(splitter);
-
-    connect(m_chatList, &QListWidget::currentRowChanged, this, [this](int row) {
-        if (row < 0) {
-            m_chatTitle->setText(QStringLiteral("Чат не выбран"));
-            m_chatPlaceholder->setText(QStringLiteral("Выберите чат в списке слева."));
-            return;
-        }
-
-        const QString chatName = m_chatList->item(row)->text();
-        m_chatTitle->setText(chatName);
-        m_chatPlaceholder->setText(
-            QStringLiteral("Заглушка чата «%1».\n\n"
-                           "Лента сообщений и отправка появятся после подключения API.")
-                .arg(chatName));
-    });
-    m_chatList->setCurrentRow(0);
-
-    return page;
 }
 
 void MainWindow::showWindow()
@@ -257,6 +219,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
 
+    m_chatPage->stop();
     if (m_loggedIn) {
         m_api->logout();
     }
@@ -264,7 +227,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QMainWindow::closeEvent(event);
 }
 
-void MainWindow::onLoginRequested(const QString &serverUrl, const QString &username,
+void MainWindow::onLoginRequested(const QString &serverUrl,
+                                  const QString &username,
                                   const QString &password)
 {
     m_login->clearStatus();
@@ -299,7 +263,8 @@ void MainWindow::onHealthRequested(const QString &serverUrl)
     m_api->checkHealth();
 }
 
-void MainWindow::onLoginSucceeded(const QJsonObject &user, const QJsonObject &server)
+void MainWindow::onLoginSucceeded(const QJsonObject &user,
+                                  const QJsonObject &server)
 {
     m_login->setBusy(false);
     m_login->clearPassword();
@@ -314,11 +279,30 @@ void MainWindow::onLoginSucceeded(const QJsonObject &user, const QJsonObject &se
         m_config->setLastUsername(username);
     }
 
+    const QString serverUrl = m_api->serverUrl();
+    const QString cacheServerUrl = m_config->cacheServerUrl();
+    const QString userId = user.value(QStringLiteral("id")).toString();
+    const QString cacheUserId = m_config->cacheUserId();
+    const bool serverChanged = !cacheServerUrl.isEmpty()
+        && cacheServerUrl != serverUrl;
+    const bool userChanged = !cacheUserId.isEmpty() && !userId.isEmpty()
+        && cacheUserId != userId;
+    if (serverChanged || userChanged) {
+        m_cache->clearAll();
+        qInfo() << "Сменился сервер или пользователь: локальный кэш чатов очищен.";
+    }
+    m_config->setCacheServerUrl(serverUrl);
+    if (!userId.isEmpty()) {
+        m_config->setCacheUserId(userId);
+    }
+
     updateUserStatus(user);
-    m_stack->setCurrentWidget(m_chatsPage);
+    m_stack->setCurrentWidget(m_chatPage);
     m_logoutAction->setEnabled(true);
-    m_statusLabel->setText(QStringLiteral("Modern client"));
-    m_chatList->setCurrentRow(0);
+    m_newChatAction->setEnabled(true);
+    m_refreshAction->setEnabled(true);
+    m_statusLabel->setText(QStringLiteral("Подключение…"));
+    m_chatPage->start(user);
 
     if (server.value(QStringLiteral("protocol")).toInt(1) != 2) {
         qWarning() << "Сервер сообщил другую версию протокола:"
@@ -363,15 +347,17 @@ void MainWindow::onMeReceived(const QJsonObject &user)
     }
 }
 
-void MainWindow::onRequestFailed(const QString &operation, const QString &message)
+void MainWindow::onRequestFailed(const QString &operation,
+                                 const QString &message)
 {
     if (operation == QStringLiteral("health")) {
         m_login->setBusy(false);
         if (m_loggedIn) {
-            statusBar()->showMessage(QStringLiteral("Ошибка проверки сервера: ") + message,
-                                     10000);
+            statusBar()->showMessage(
+                QStringLiteral("Ошибка проверки сервера: ") + message, 10000);
         } else {
-            m_login->showError(QStringLiteral("Не удалось проверить сервер: ") + message);
+            m_login->showError(QStringLiteral("Не удалось проверить сервер: ")
+                               + message);
         }
         return;
     }
@@ -388,7 +374,14 @@ void MainWindow::onRequestFailed(const QString &operation, const QString &messag
         return;
     }
 
-    statusBar()->showMessage(QStringLiteral("Ошибка: ") + message, 10000);
+    if (operation == QStringLiteral("me")) {
+        if (!m_loggedIn) {
+            return;
+        }
+    }
+
+    // Ошибки чатов/сообщений показывает ChatPage, чтобы не дублировать текст.
+    qWarning() << "Ошибка запроса" << operation << ":" << message;
 }
 
 void MainWindow::updateUserStatus(const QJsonObject &user)
@@ -424,9 +417,18 @@ QString MainWindow::userDisplayName(const QJsonObject &user) const
 
 void MainWindow::logoutAccount()
 {
-    if (m_loggedIn) {
+    endSession(QString(), true);
+}
+
+void MainWindow::endSession(const QString &reason, bool notifyServer)
+{
+    if (m_loggedIn && notifyServer) {
         m_api->logout();
+    } else {
+        m_api->clearSession();
     }
+
+    m_chatPage->stop();
     m_loggedIn = false;
     m_serverName.clear();
 
@@ -435,21 +437,26 @@ void MainWindow::logoutAccount()
     m_login->setUsername(m_config->lastUsername());
     m_login->clearPassword();
     m_login->clearStatus();
-    m_login->showInfo(QStringLiteral("Вы вышли из учётной записи."));
+    if (!reason.isEmpty()) {
+        m_login->showInfo(reason);
+    } else {
+        m_login->showInfo(QStringLiteral("Вы вышли из учётной записи."));
+    }
 
     m_stack->setCurrentWidget(m_login);
     m_logoutAction->setEnabled(false);
+    m_newChatAction->setEnabled(false);
+    m_refreshAction->setEnabled(false);
     m_userLabel->setText(QStringLiteral("Вход не выполнен"));
     m_userLabel->setToolTip(QString());
-    m_statusLabel->setText(QStringLiteral("Modern client"));
-    m_chatList->setCurrentRow(-1);
-    m_chatTitle->setText(QStringLiteral("Чат не выбран"));
-    m_chatPlaceholder->setText(QStringLiteral("Выберите чат в списке слева."));
+    m_statusLabel->setText(QStringLiteral("Не в сети"));
+    statusBar()->clearMessage();
 }
 
 void MainWindow::quitApplication()
 {
     m_quitRequested = true;
+    m_chatPage->stop();
     if (m_loggedIn) {
         m_api->logout();
     }
@@ -466,7 +473,9 @@ void MainWindow::showAbout()
             "<p>Версия %1, Qt %2.</p>"
             "<p>Клиент для Windows 10/11 и Linux. Windows 7 поддерживается "
             "отдельным legacy-клиентом.</p>"
-            "<p>Сейчас реализованы вход через REST API, трей, single instance "
-            "и настройки. Чаты, сообщения и файлы — следующие шаги.</p>")
-            .arg(QCoreApplication::applicationVersion(), QString::fromLatin1(qVersion())));
+            "<p>Текстовые чаты: REST API, WebSocket-события, SQLite-кэш "
+            "истории и очередь отправки. Файлы, задания, RDP и QR-пейринг — "
+            "следующие этапы.</p>")
+            .arg(QCoreApplication::applicationVersion(),
+                 QString::fromLatin1(qVersion())));
 }

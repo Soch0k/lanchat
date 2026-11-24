@@ -3,6 +3,7 @@ module lanchat/server
 go 1.27.0
 
 require (
+	github.com/coder/websocket v1.8.15
 	golang.org/x/crypto v0.59.0
 	modernc.org/sqlite v1.63.0
 )

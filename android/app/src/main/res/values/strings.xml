@@ -41,11 +41,39 @@
 
     <string name="chats_title">Чаты</string>
     <string name="chats_empty_title">Пока нет чатов</string>
-    <string name="chats_empty_text">После первой синхронизации здесь появится список чатов. Синхронизация и кэш Room будут добавлены на следующем этапе.</string>
-    <string name="chats_offline">Нет Wi-Fi/LAN. Синхронизация остановлена. Локальный кэш сообщений появится на следующем этапе.</string>
+    <string name="chats_empty_text">После синхронизации здесь появятся чаты. Кэш уже работает офлайн: прочитанные сообщения останутся на телефоне.</string>
+    <string name="chats_offline">Нет Wi-Fi/LAN. Показаны сохранённые сообщения; новые отправятся после подключения.</string>
+    <string name="chats_loading">Загрузка чатов с сервера…</string>
+    <string name="chats_refresh">Обновить</string>
+    <string name="chats_new_direct">Новый чат</string>
     <string name="chats_logged_in_as">Вы вошли как %1$s</string>
     <string name="chats_server">Сервер: %1$s:%2$d</string>
     <string name="chats_logout">Выйти</string>
+
+    <!-- Чат -->
+    <string name="chat_back">Назад</string>
+    <string name="chat_title_fallback">Чат</string>
+    <string name="chat_pin">Закрепить</string>
+    <string name="chat_unpin">Открепить</string>
+    <string name="chat_pin_confirm">Закрепить этот чат? Закреплённые чаты показываются сверху.</string>
+    <string name="chat_unpin_confirm">Открепить этот чат?</string>
+    <string name="chat_pinned_marker">Чат закреплён</string>
+    <string name="chat_empty">Сообщений пока нет. Напишите первым.</string>
+    <string name="chat_composer_hint">Сообщение</string>
+    <string name="chat_send">Отправить</string>
+    <string name="chat_retry_outbox">Повторить отправку</string>
+    <string name="chat_status_sending">Отправка…</string>
+    <string name="chat_status_failed">Не отправлено</string>
+    <string name="chat_deleted">Сообщение удалено</string>
+    <string name="chat_attachment">Вложение</string>
+    <string name="chat_unknown_sender">Сотрудник</string>
+    <string name="saved_chat_notice">Сервис для пересылки, не для хранения. Файлы могут быть удалены автоочисткой.</string>
+
+    <!-- Новый чат -->
+    <string name="new_chat_title">Новый чат</string>
+    <string name="new_chat_loading">Загрузка сотрудников…</string>
+    <string name="new_chat_empty">Сотрудники не найдены. Проверьте Wi-Fi/LAN и повторите.</string>
+    <string name="cancel">Отмена</string>
     <string name="password_change_required_title">Требуется смена пароля</string>
     <string name="password_change_required_text">Сервер требует сменить временный пароль. Смена пароля в Android-клиенте пока не реализована: смените пароль в desktop-клиенте и войдите заново.</string>
     <string name="notifications_disabled_title">Уведомления отключены</string>

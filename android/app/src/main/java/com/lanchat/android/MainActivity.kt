@@ -42,6 +42,15 @@ class MainActivity : ComponentActivity() {
                     onLogin = viewModel::login,
                     onLogout = viewModel::logout,
                     onCameraDenied = viewModel::onCameraDenied,
+                    onRefreshChats = viewModel::refreshChats,
+                    onOpenChat = viewModel::openChat,
+                    onCloseChat = viewModel::closeChat,
+                    onSendMessage = viewModel::sendMessage,
+                    onRetryOutbox = viewModel::retryOutbox,
+                    onTogglePin = viewModel::togglePin,
+                    onShowNewChat = viewModel::showNewChat,
+                    onDismissNewChat = viewModel::hideNewChat,
+                    onSelectNewChatUser = viewModel::startDirectChat,
                 )
             }
         }
@@ -49,7 +58,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.setAppForeground(true)
         viewModel.refreshNotifications()
+    }
+
+    override fun onPause() {
+        viewModel.setAppForeground(false)
+        super.onPause()
     }
 
     private fun askForNotificationPermissionIfNeeded() {

@@ -17,6 +17,14 @@ public:
     QString lastUsername() const;
     void setLastUsername(const QString &username);
 
+    // Адрес сервера, к которому относится локальный кэш чатов.
+    QString cacheServerUrl() const;
+    void setCacheServerUrl(const QString &url);
+
+    // Пользователь, которому принадлежит локальный кэш.
+    QString cacheUserId() const;
+    void setCacheUserId(const QString &userId);
+
     bool closeToTray() const;
     void setCloseToTray(bool enabled);
 

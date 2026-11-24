@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sync"
 
+	"lanchat/server/internal/chat"
 	"lanchat/server/internal/config"
 	"lanchat/server/internal/security"
 	"lanchat/server/internal/store"
@@ -26,6 +27,9 @@ type App struct {
 	cfg    config.Config
 	store  *store.Store
 	logger *slog.Logger
+
+	chats *chat.Service
+	hub   *wsHub
 
 	bootstrapMu    sync.Mutex
 	bootstrapToken string
@@ -55,6 +59,8 @@ func New(opts Options) (*App, error) {
 		cfg:               opts.Config,
 		store:             opts.Store,
 		logger:            logger,
+		chats:             chat.NewService(opts.Store.DB()),
+		hub:               newWSHub(),
 		dummyPasswordHash: dummyHash,
 	}
 	if err := app.store.SetTimezone(context.Background(), opts.Config.Timezone); err != nil {
@@ -120,6 +126,22 @@ func (a *App) buildHandler() http.Handler {
 	mux.Handle("GET /api/v1/me", a.requireAuth(http.HandlerFunc(a.handleMe)))
 	mux.Handle("POST /api/v1/me/password", a.requireAuth(http.HandlerFunc(a.handleChangePassword)))
 	mux.Handle("GET /api/v1/users", a.requireAuth(http.HandlerFunc(a.handleUsers)))
+
+	// Chats, messages, read receipts, pins and realtime sync.
+	mux.Handle("GET /api/v1/chats", a.requireAuth(http.HandlerFunc(a.handleListChats)))
+	mux.Handle("POST /api/v1/chats", a.requireAuth(http.HandlerFunc(a.handleCreateChat)))
+	mux.Handle("GET /api/v1/chats/{id}", a.requireAuth(http.HandlerFunc(a.handleGetChat)))
+	mux.Handle("GET /api/v1/chats/{id}/messages", a.requireAuth(http.HandlerFunc(a.handleListMessages)))
+	mux.Handle("POST /api/v1/chats/{id}/messages", a.requireAuth(http.HandlerFunc(a.handleSendMessage)))
+	mux.Handle("POST /api/v1/chats/{id}/read", a.requireAuth(http.HandlerFunc(a.handleReadChat)))
+	mux.Handle("POST /api/v1/chats/{id}/pin", a.requireAuth(http.HandlerFunc(a.handlePinChat)))
+	mux.Handle("DELETE /api/v1/chats/{id}/pin", a.requireAuth(http.HandlerFunc(a.handleUnpinChat)))
+	mux.Handle("PATCH /api/v1/messages/{id}", a.requireAuth(http.HandlerFunc(a.handleUpdateMessage)))
+	mux.Handle("DELETE /api/v1/messages/{id}", a.requireAuth(http.HandlerFunc(a.handleDeleteMessage)))
+	mux.Handle("POST /api/v1/messages/{id}/read", a.requireAuth(http.HandlerFunc(a.handleReadMessage)))
+	mux.Handle("GET /api/v1/sync", a.requireAuth(http.HandlerFunc(a.handleSync)))
+	mux.Handle("GET /api/v1/snapshot", a.requireAuth(http.HandlerFunc(a.handleSnapshot)))
+	mux.Handle("GET /api/v1/ws", a.requireAuth(http.HandlerFunc(a.handleWS)))
 
 	// Admin endpoints.
 	mux.Handle("GET /api/v1/admin/users", a.requireAdmin(http.HandlerFunc(a.handleAdminListUsers)))

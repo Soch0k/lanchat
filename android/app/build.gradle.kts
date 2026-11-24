@@ -4,6 +4,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -53,6 +54,17 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+}
+
+ksp {
+    // Схема Room коммитится в app/schemas: по ней проверяются будущие миграции.
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 kotlin {
@@ -83,12 +95,16 @@ dependencies {
     // HTTP/WS. OkHttp 4.x выбран ради minSdk 29 и стабильности.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Кэш сообщений/чатов (в этом скелете только зависимость, см. README).
+    // Кэш сообщений/чатов. KSP обязателен для Room.
     implementation("androidx.room:room-runtime:2.7.1")
     implementation("androidx.room:room-ktx:2.7.1")
+    ksp("androidx.room:room-compiler:2.7.1")
 
     implementation("androidx.datastore:datastore-preferences:1.1.7")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+
+    // Иконки (core достаточно; extended сильно увеличивает APK).
+    implementation("androidx.compose.material:material-icons-core")
 
     // QR-сканер без Google Play Services.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
@@ -96,6 +112,12 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.room:room-testing:2.7.1")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.json:json:20240303")
+
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")

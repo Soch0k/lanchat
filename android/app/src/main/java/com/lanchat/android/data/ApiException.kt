@@ -12,6 +12,7 @@ class ApiException(
     val httpCode: Int,
     val code: String,
     override val message: String,
+    val details: org.json.JSONObject? = null,
 ) : IOException(message)
 
 /** Человекочитаемые русские сообщения вместо стектрейсов в UI. */
@@ -30,7 +31,11 @@ fun Throwable.toUserMessage(): String {
                 "PAIRING_EXPIRED" -> "Срок действия QR-кода истёк. Отсканируйте новый"
                 "USER_DISABLED" -> "Учётная запись отключена администратором"
                 "FORBIDDEN" -> "Недостаточно прав"
-                "NOT_FOUND" -> "Сервер не найден или QR-код уже использован"
+                "NOT_FOUND" -> "Объект не найден на сервере"
+                "CONFLICT" -> "Конфликт данных на сервере"
+                "IDEMPOTENCY_MISMATCH" -> "Сообщение уже отправлено с другим содержимым"
+                "PIN_LIMIT_REACHED" -> "Можно закрепить не более 20 чатов"
+                "SNAPSHOT_REQUIRED" -> "Требуется полная синхронизация"
                 "VALIDATION" -> error.message.ifBlank { "Сервер отклонил данные" }
                 "RATE_LIMITED" -> "Слишком много попыток. Подождите и повторите"
                 "VERSION_UNSUPPORTED" -> "Версия приложения не поддерживается сервером"

@@ -4,6 +4,8 @@ import com.lanchat.android.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,8 +19,9 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 
 /**
- * Минимальный REST/WS-клиент Android-скелета:
- * /health, /auth/login, /auth/pairing/redeem, /ws.
+ * REST/WS-клиент LanChat v2:
+ * /health, /server/info, /auth/..., /chats, /messages, /read, /pin, /users,
+ * /sync, /snapshot, /ws.
  *
  * Все запросы идут только на сервер из PairingStore, TLS проверяется pinning'ом.
  * Никаких внешних/CDN/телеметрии.
@@ -53,6 +56,160 @@ class ApiClient(
         )
     }
 
+    /** Epoch и версия сервера до/после входа; секретов не содержит. */
+    suspend fun serverInfo(): ServerInfoDto = withContext(Dispatchers.IO) {
+        val json = execute(Request.Builder().url(url("/server/info")).get())
+        ServerInfoDto(
+            name = json.optString("name"),
+            version = json.optString("version"),
+            protocol = json.optInt("protocol", 0),
+            serverEpoch = json.nullableString("server_epoch")
+                ?: json.nullableString("epoch"),
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // Чаты и сообщения
+    // ---------------------------------------------------------------------
+
+    suspend fun listChats(limit: Int = 100, cursor: String? = null): ChatPageDto =
+        withContext(Dispatchers.IO) {
+            val json = execute(
+                Request.Builder()
+                    .url(
+                        url(
+                            "/chats",
+                            "limit" to limit.toString(),
+                            "cursor" to cursor,
+                        ),
+                    )
+                    .get(),
+            )
+            ProtocolJson.parseChatPage(json)
+        }
+
+    suspend fun createDirectChat(userId: String): ChatDto = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("type", "direct")
+            .put("member_ids", listOf(userId))
+        ProtocolJson.parseChat(
+            execute(postJson(url("/chats"), body)),
+        )
+    }
+
+    suspend fun listMessages(
+        chatId: String,
+        beforeId: String? = null,
+        limit: Int = 50,
+    ): MessagePageDto = withContext(Dispatchers.IO) {
+        val json = execute(
+            Request.Builder()
+                .url(
+                    url(
+                        "/chats/$chatId/messages",
+                        "before_id" to beforeId,
+                        "limit" to limit.toString(),
+                    ),
+                )
+                .get(),
+        )
+        ProtocolJson.parseMessagePage(json)
+    }
+
+    suspend fun sendMessage(
+        chatId: String,
+        clientMsgId: String,
+        text: String,
+    ): MessageDto = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("client_msg_id", clientMsgId)
+            .put("text", text)
+        val builder = postJson(url("/chats/$chatId/messages"), body)
+            .header("Idempotency-Key", clientMsgId)
+        ProtocolJson.parseMessage(execute(builder))
+    }
+
+    suspend fun markRead(chatId: String, lastReadSeq: Long): ReadReceiptDto =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("last_read_seq", lastReadSeq)
+            ProtocolJson.parseReadReceipt(
+                execute(postJson(url("/chats/$chatId/read"), body)),
+            )
+        }
+
+    suspend fun pinChat(chatId: String): ChatPinDto = withContext(Dispatchers.IO) {
+        ProtocolJson.parseChatPin(
+            execute(postJson(url("/chats/$chatId/pin"), JSONObject())),
+        )
+    }
+
+    suspend fun unpinChat(chatId: String) = withContext(Dispatchers.IO) {
+        execute(Request.Builder().url(url("/chats/$chatId/pin")).delete())
+        Unit
+    }
+
+    suspend fun getUsers(
+        query: String? = null,
+        limit: Int = 100,
+        cursor: String? = null,
+    ): UserPageDto = withContext(Dispatchers.IO) {
+        val json = execute(
+            Request.Builder()
+                .url(
+                    url(
+                        "/users",
+                        "query" to query,
+                        "limit" to limit.toString(),
+                        "cursor" to cursor,
+                    ),
+                )
+                .get(),
+        )
+        ProtocolJson.parseUserPage(json)
+    }
+
+    // ---------------------------------------------------------------------
+    // Синхронизация
+    // ---------------------------------------------------------------------
+
+    suspend fun sync(
+        sinceSeq: Long,
+        serverEpoch: String? = null,
+        limit: Int = 500,
+    ): SyncResponseDto = withContext(Dispatchers.IO) {
+        val json = execute(
+            Request.Builder()
+                .url(
+                    url(
+                        "/sync",
+                        "since_seq" to sinceSeq.toString(),
+                        "limit" to limit.toString(),
+                        "server_epoch" to serverEpoch,
+                    ),
+                )
+                .get(),
+        )
+        ProtocolJson.parseSyncResponse(json)
+    }
+
+    suspend fun snapshot(
+        sinceSeq: Long? = null,
+        messageLimitPerChat: Int = 50,
+    ): SnapshotDto = withContext(Dispatchers.IO) {
+        val json = execute(
+            Request.Builder()
+                .url(
+                    url(
+                        "/snapshot",
+                        "since_seq" to sinceSeq?.toString(),
+                        "message_limit_per_chat" to messageLimitPerChat.toString(),
+                    ),
+                )
+                .get(),
+        )
+        ProtocolJson.parseSnapshot(json)
+    }
+
     suspend fun login(
         username: String,
         password: String,
@@ -64,7 +221,7 @@ class ApiClient(
             .put("device_name", deviceName)
             .put("platform", "android")
             .put("app_version", BuildConfig.VERSION_NAME)
-        parseAuth(execute(postJson("${server.apiBaseUrl}/auth/login", body)))
+        parseAuth(execute(postJson(url("/auth/login"), body)))
     }
 
     suspend fun redeemPairing(
@@ -76,14 +233,14 @@ class ApiClient(
             .put("device_name", deviceName)
             .put("platform", "android")
             .put("app_version", BuildConfig.VERSION_NAME)
-        parseAuth(execute(postJson("${server.apiBaseUrl}/auth/pairing/redeem", body)))
+        parseAuth(execute(postJson(url("/auth/pairing/redeem"), body)))
     }
 
     /** Best-effort отзыв сессии на сервере; локальному выходу не мешает. */
     suspend fun logout(refreshToken: String?) = withContext(Dispatchers.IO) {
         val body = JSONObject().put("all_sessions", false)
         refreshToken?.takeIf { it.isNotBlank() }?.let { body.put("refresh_token", it) }
-        execute(postJson("${server.apiBaseUrl}/auth/logout", body))
+        execute(postJson(url("/auth/logout"), body))
         Unit
     }
 
@@ -105,7 +262,17 @@ class ApiClient(
         client.dispatcher.cancelAll()
     }
 
-    private fun postJson(url: String, body: JSONObject): Request.Builder =
+    private fun url(path: String, vararg query: Pair<String, String?>): HttpUrl {
+        return ("${server.apiBaseUrl}$path").toHttpUrl().newBuilder().apply {
+            for ((key, value) in query) {
+                if (value != null && value.isNotBlank()) {
+                    addQueryParameter(key, value)
+                }
+            }
+        }.build()
+    }
+
+    private fun postJson(url: HttpUrl, body: JSONObject): Request.Builder =
         Request.Builder()
             .url(url)
             .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
@@ -179,11 +346,17 @@ class ApiClient(
                 401 -> "Требуется авторизация"
                 403 -> "Доступ запрещён"
                 404 -> "Сервер не найден"
+                409 -> "Конфликт данных"
                 429 -> "Слишком много запросов"
                 503 -> "Сервер временно недоступен"
                 else -> "Ошибка сервера ($httpCode)"
             }
-        return ApiException(httpCode = httpCode, code = code, message = message)
+        return ApiException(
+            httpCode = httpCode,
+            code = code,
+            message = message,
+            details = json?.optJSONObject("details"),
+        )
     }
 
     private companion object {

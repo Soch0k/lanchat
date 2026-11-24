@@ -1,11 +1,11 @@
-QT += widgets network
+QT += widgets network websockets sql
 
 CONFIG += c++17 warn_on utf8_source
-CONFIG -= qml quick websockets
+CONFIG -= qml quick
 
 TEMPLATE = app
 TARGET = lanchat
-VERSION = 0.1.0
+VERSION = 0.2.0
 
 DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 
@@ -23,14 +23,22 @@ SOURCES += \
     src/loginwidget.cpp \
     src/apiclient.cpp \
     src/appconfig.cpp \
-    src/traycontroller.cpp
+    src/traycontroller.cpp \
+    src/models.cpp \
+    src/cache.cpp \
+    src/wsclient.cpp \
+    src/chatpage.cpp
 
 HEADERS += \
     src/mainwindow.h \
     src/loginwidget.h \
     src/apiclient.h \
     src/appconfig.h \
-    src/traycontroller.h
+    src/traycontroller.h \
+    src/models.h \
+    src/cache.h \
+    src/wsclient.h \
+    src/chatpage.h
 
 unix:!macx {
     target.path = /usr/local/bin
