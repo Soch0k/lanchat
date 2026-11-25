@@ -22,13 +22,15 @@
 
 ### Тестовые артефакты
 
+- Windows 10/11 x64 client: `dist/windows10/client/LanChat-Setup.exe` — собран GitHub Actions (Qt 6.8.3 MSVC2022, NSIS), приложен к релизу.
 - Windows 10/11 x64 server: `dist/windows10/server/lanchat-server.exe`.
 - Android debug APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
-- Windows 10/11 и Windows 7 клиенты требуют Windows-сборки (Qt/MSVC/NSIS); см. `docs/13-windows-builds.md`.
+- Windows 7 client: `dist/windows7/client/LanChat-Setup-Win7.exe` — не собран; нужен self-hosted runner с Qt 5.15.19/MSVC2019/NSIS; см. `docs/13-windows-builds.md`.
 
 ### Известные ограничения
 
-- Windows-клиенты не собраны в Linux-окружении.
+- Windows installer не подписан и не проверен на чистой Windows 10/11 VM.
+- Windows 7 клиент не собран; Qt 5.15.19/MSVC2019/Win7 не проверены.
 - Нет production code signing/installer-подписи.
 - Нет mDNS auto-discovery (QR/ручной адрес).
 - Нет E2EE.

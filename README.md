@@ -1,8 +1,8 @@
 # LAN Messenger / «Месенджер»
 
-**Релизы:** [v0.3.0](https://github.com/Soch0k/lanchat/releases/tag/v0.3.0) · **CI:** [Windows builds](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · **Windows build guide:** [docs/13-windows-builds.md](docs/13-windows-builds.md)
+**Релизы:** [v0.3.0](https://github.com/Soch0k/lanchat/releases/tag/v0.3.0) · **CI:** [Windows 10/11](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · [Windows 7 (manual)](https://github.com/Soch0k/lanchat/actions/workflows/windows7.yml) · **Windows build guide:** [docs/13-windows-builds.md](docs/13-windows-builds.md)
 
-**Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server собран, Windows-клиенты требуют Windows-сборки.
+**Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server и установщик Windows 10/11 собраны в CI; для Windows 7 нужен отдельный self-hosted runner с Qt 5.15.19/MSVC2019.
 
 ## Что это
 
@@ -20,6 +20,17 @@
 - администратор управляет пользователями, ролями, хранилищем, а также может запустить RDP-подключение к компьютеру сотрудника системным клиентом;
 - Windows-клиент закрывается в трей, умеет автозапуск и уведомления;
 - Android подключается самим сотрудником по QR после входа в desktop, APK — с GitHub/облака.
+
+## Скачать (v0.3.0)
+
+| Файл | Для чего |
+|---|---|
+| [LanChat-Setup.exe](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/LanChat-Setup.exe) | Клиент Windows 10/11 x64, per-user NSIS, без UAC |
+| [lanchat-server.exe](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/lanchat-server.exe) | Сервер Windows 10/11 x64 (альтернатива Linux-серверу) |
+| [app-debug.apk](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/app-debug.apk) | Android 10+ debug APK |
+| [SHA256SUMS](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/SHA256SUMS) | Контрольные суммы Windows-файлов |
+
+Установщик Windows 7 (`LanChat-Setup-Win7.exe`) в релиз не входит: его нужно собрать на Windows с Qt 5.15.19/MSVC2019 по [docs/13-windows-builds.md](docs/13-windows-builds.md). Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
 
 ## Ключевые решения
 
@@ -100,15 +111,15 @@ qmake6 lanchat.pro && make -j2
 
 Для телефона `LANCHAT_PUBLIC_HOST` должен быть LAN-IP сервера, а не `127.0.0.1`. Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
 
-**Windows test artifacts:** `dist/windows10/server/lanchat-server.exe` — реальный серверный x64 exe; клиентские `dist/windows10/client/LanChat-Setup.exe` и `dist/windows7/client/LanChat-Setup-Win7.exe` требуют Windows-сборки (Qt/MSVC/NSIS) и здесь не созданы. Инструкции: `docs/13-windows-builds.md`.
+**Windows artifacts:** `dist/windows10/client/LanChat-Setup.exe` собран GitHub Actions (`windows-2022`, Qt 6.8.3 MSVC2022, NSIS) и приложен к релизу; `dist/windows10/server/lanchat-server.exe` — серверный x64 exe. Установщик Windows 7 (`dist/windows7/client/LanChat-Setup-Win7.exe`) требует self-hosted runner с Qt 5.15.19/MSVC2019. Инструкции: `docs/13-windows-builds.md`.
 
-**Важно:** это функциональный MVP. Rate limit/lockout, bootstrap TTL, TLS-only API, audit retention, WS revoke и deploy/backup/installer-заготовки есть. Но нет реальной сборки Win7, проверки Android-устройств, собранных installer'ов, backup drill и части security P2 — до этого в общую LAN не выпускать.
+**Важно:** это функциональный MVP. Rate limit/lockout, bootstrap TTL, TLS-only API, audit retention, WS revoke и deploy/backup есть. Но Windows installer не подписан и не прошёл smoke на чистой Win10/11, Win7-клиент не собран, Android проверен не на всех OEM, backup drill и часть security P2 не закрыты — до этого в общую LAN не выпускать.
 
 ## Ближайшие шаги
 
 1. Финальная сверка OpenAPI/AsyncAPI с реализацией.
 2. Rate limit/lockout, bootstrap TTL, audit retention, backup/restore drill.
-3. Installer'ы: Win10+, legacy Win7, AppImage; подпись; GitHub/cloud APK.
+3. Smoke установщика Win10/11 на чистой VM; сборка и smoke legacy Win7; AppImage; code signing.
 4. Реальные проверки Win7 Qt5/MSVC2019, Android 10/13/15/16 и OEM.
 5. Пилот на 10–20 сотрудниках, затем раскатка.
 

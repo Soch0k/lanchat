@@ -1,16 +1,17 @@
 # Windows 10/11 x64 artifacts
 
-Состояние на 2026-11-24. Сборка выполнялась на Linux; Windows-раннер,
-MSVC, Windows-Qt и NSIS в этом окружении недоступны.
+Состояние на 2026-11-25. Server собран cross-compile на Linux; клиентский
+установщик собран в GitHub Actions на `windows-2022` (Qt 6.8.3 MSVC2022,
+NSIS 3). Локально в Linux Windows-клиент не собирается.
 
 ## Что уже есть
 
 ### `server/lanchat-server.exe`
 
 - Тип: `PE32+ executable for MS Windows 10.00 (console), x86-64`.
-- Размер: **13 875 200** байт.
-- SHA-256: `8e6eb2c071e2c59ebde6b6880e4a46197218740676cf65114ce1b3078c1f9ee0`.
-- Go 1.27.3, `GOOS=windows GOARCH=amd64`, `CGO_ENABLED=0`,
+- Размер: **13 860 864** байт.
+- SHA-256: `17ddf7c7ae108cb488f2a7f3497807cf2a3655275657469cae531ac9a2449615`.
+- Go 1.27.0, `GOOS=windows GOARCH=amd64`, `CGO_ENABLED=0`,
   `-trimpath -ldflags="-s -w"`.
 - Собран чисто, без overlay: `DiskStats` вынесен в build-tagged
   `storage_unix.go` / `storage_windows.go`, `db.Open` корректно формирует
@@ -60,11 +61,22 @@ lanchat-server.exe
 Не публикуйте этот бинарник как готовую Windows-сборку до smoke-теста на
 чистой Windows 10/11 VM и подписи.
 
-## Что ещё не собрано
+## Клиентский установщик
 
-`client/LanChat-Setup.exe` **отсутствует**. В Linux нельзя получить
-Windows-Qt/MSVC-бинарник и NSIS-установщик; фейковый EXE не создавался.
-Путь заполнится после Windows-сборки или CI:
+`client/LanChat-Setup.exe` **собран** в GitHub Actions (run `45552437299`,
+job `windows-2022`, Qt 6.8.3 MSVC2022, NSIS). Файл приложен к релизу
+[v0.3.0](https://github.com/Soch0k/lanchat/releases/tag/v0.3.0).
+
+```
+Размер:  39 035 534 байт
+SHA-256: 719a2c7559d0d5f02d6babd3f40fe23181181209a9dd4e52240eab512b826fa3
+Тип:     NSIS 3 Unicode self-extracting installer (PE32 stub, payload x64)
+```
+
+Внутри: `lanchat.exe`, Qt 6.8.3 (Core/Gui/Widgets/Network/WebSockets/Sql/
+Concurrent/Svg), platform/SQLite/TLS-плагины, app-local VC++ runtime.
+Установка per-user в `%LOCALAPPDATA%\LanChat\App`, без UAC. Файл **не
+подписан**, smoke на чистой Windows 10/11 не выполнялся.
 
 ```
 dist/windows10/client/LanChat-Setup.exe
@@ -72,9 +84,9 @@ dist/windows10/client/SHA256SUMS.txt
 dist/windows10/client/build-info.txt
 ```
 
-Имя `LanChat-Setup.exe` — фиксированный путь сборочного kit. Для публикации
-можно переименовать файл в `LanChat-Setup-Win10+-<version>.exe`, но тогда
-нужно пересчитать и опубликовать новый SHA-256.
+`build-info.txt` фиксирует версию Qt/MSVC, SHA-256 и commit, из которого
+собрано. Локальная копия installer'а в git не коммитится — скачивайте из
+релиза или артефакта Actions.
 
 ### Требования для клиента
 

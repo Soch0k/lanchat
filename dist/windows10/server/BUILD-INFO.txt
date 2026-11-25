@@ -1,12 +1,12 @@
 product=lanchat-server
 target=windows/amd64
 artifact=lanchat-server.exe
-size_bytes=13875200
-sha256=8e6eb2c071e2c59ebde6b6880e4a46197218740676cf65114ce1b3078c1f9ee0
-go=go1.27.3-X:nodwarf5
+size_bytes=13860864
+sha256=17ddf7c7ae108cb488f2a7f3497807cf2a3655275657469cae531ac9a2449615
+go=go1.27.0
 cgo=0
-build_time_utc=2026-11-24T17:03:53Z
-source_commit=06a508fbf56765298adb488d06dbf6e5be52ba28
+build_time_utc=2026-11-25T05:16:58Z
+source_commit=b269fa0380c7889acc6712bd566a701a131ee1f7
 server_tree_dirty=no
 overlay_used=no
 plain_command=GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/windows10/server/lanchat-server.exe ./cmd/lanchat-server
@@ -15,7 +15,7 @@ minimum_windows=Windows 10 / Server 2016 (Go 1.21+ runtime requirement)
 runtime_tested_on_windows=no
 
 go version -m:
-/home/vlad/Проекты/Месенджер/dist/windows10/server/lanchat-server.exe: go1.27.3-X:nodwarf5
+/home/runner/work/lanchat/lanchat/dist/windows10/server/lanchat-server.exe: go1.27.0
 	path	lanchat/server/cmd/lanchat-server
 	mod	lanchat/server	(devel)	
 	dep	github.com/coder/websocket	v1.8.15	h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
@@ -34,10 +34,9 @@ go version -m:
 	build	-trimpath=true
 	build	CGO_ENABLED=0
 	build	GOARCH=amd64
-	build	GOEXPERIMENT=nodwarf5
 	build	GOOS=windows
 	build	GOAMD64=v1
 	build	vcs=git
-	build	vcs.revision=06a508fbf56765298adb488d06dbf6e5be52ba28
-	build	vcs.time=2026-11-24T17:03:44Z
+	build	vcs.revision=b269fa0380c7889acc6712bd566a701a131ee1f7
+	build	vcs.time=2026-11-25T05:16:33Z
 	build	vcs.modified=false

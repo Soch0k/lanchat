@@ -43,7 +43,7 @@
 - Проверка `/client/update` с баннером загрузки (без тихой установки).
 - Трей, close-to-tray, autostart, single instance, русский UI; v0.3.0.
 
-**Ограничения:** нет snapshot recovery и шифрования SQLite-кэша; NSIS/AppImage-скрипты есть, но не собраны; Windows-сборка/MSVC не проверялись; `libqrencode` runtime dependency.
+**Ограничения:** нет snapshot recovery и шифрования SQLite-кэша; NSIS-установщик собран в CI и приложен к релизу, но не подписан и не проверен на чистой Windows; AppImage не собран; `libqrencode` runtime dependency.
 
 ### Legacy Win7 (`legacy-win7/`)
 
@@ -67,7 +67,7 @@
 
 1. **Финальная сверка OpenAPI/AsyncAPI** с реализацией; добавить admin/TLS/CA/RDP/task.reopened.
 2. **Rate limit/lockout**, bootstrap TTL, WS revoke, audit retention.
-3. **Installer'ы**: NSIS Win10+, legacy Win7, AppImage; подпись; GitHub/cloud APK.
+3. **Installer'ы**: smoke NSIS Win10+ на чистой VM, legacy Win7, AppImage; code signing.
 4. **Win7 Qt5/MSVC2019 build** на реальной VM; legacy smoke.
 5. **Android release signing**, проверка на Android 10/13/15/16, OEM, FGS/Doze.
 6. **Backup/restore drill**, disk-full/power-loss, 10GB/Q+E нагрузка.
@@ -77,7 +77,7 @@
 ## 3. Windows test artifacts
 
 - `dist/windows10/server/lanchat-server.exe` — реальный Windows x64 server, Go cross-build, Wine smoke; SHA-256 в `dist/windows10/server/SHA256SUMS`.
-- `dist/windows10/client/LanChat-Setup.exe` — **не собран** в Linux; build kit/CI в `scripts/windows` + `.github/workflows/windows.yml`.
+- `dist/windows10/client/LanChat-Setup.exe` — собран GitHub Actions (Qt 6.8.3/MSVC2022/NSIS), SHA-256 `719a2c75…26fa3`, приложен к релизу; не подписан.
 - `dist/windows7/client/LanChat-Setup-Win7.exe` — **не собран**; требуется Windows + Qt 5.15.19/MSVC2019/NSIS.
 - Точные пути/требования: `docs/13-windows-builds.md`, `dist/windows10/README.md`, `dist/windows7/README.md`.
 

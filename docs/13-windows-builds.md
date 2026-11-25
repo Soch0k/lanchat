@@ -1,15 +1,16 @@
 # 13. Windows builds, artifacts and signing
 
 Документ описывает **фактическое** состояние Windows-сборок LanChat на
-2026-11-24, а не целевое. Часть артефактов собрана на Linux, часть требует
-Windows-раннера и в этом репозитории отсутствует.
+2026-11-25, а не целевое. Server собран cross-compile на Linux, modern client
+— в GitHub Actions на `windows-2022`; legacy Win7 требует отдельного
+self-hosted runner и в релизе отсутствует.
 
 ## 1. Матрица
 
 | Цель | ОС | Сборочный хост | Toolchain | Артефакт | Состояние |
 |---|---|---|---|---|---|
-| Modern client | Windows 10/11 x64 | Windows 10/11/Server x64 | VS2022/MSVC v143, Qt 6.8 LTS MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup.exe` | **не собран** здесь; kit + CI готовы |
-| Legacy client | Windows 7 SP1 x64 | Windows x64 с VS2019 | MSVC2019 v142, Qt 5.15.19-lts-lgpl MSVC2019 x64, qmake/nmake, NSIS 3 | `dist/windows7/client/LanChat-Setup-Win7.exe` | **не собран** здесь; нужен self-hosted runner |
+| Modern client | Windows 10/11 x64 | `windows-2022` GitHub Actions | VS2022/MSVC v143, Qt 6.8.3 MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup.exe` | **собран и приложен к v0.3.0**; unsigned, smoke не выполнен |
+| Legacy client | Windows 7 SP1 x64 | Windows x64 с VS2019 | MSVC2019 v142, Qt 5.15.19-lts-lgpl MSVC2019 x64, qmake/nmake, NSIS 3 | `dist/windows7/client/LanChat-Setup-Win7.exe` | **не собран**; нужен self-hosted runner |
 | Server | Windows 10/11 x64 | Linux (cross) | Go 1.27, `windows/amd64`, CGO off | `dist/windows10/server/lanchat-server.exe` | собран; Wine smoke; реальная Windows не проверена |
 | Server | Windows 7 | — | — | — | **не поддерживается**: Go 1.21+ требует Win10/Server 2016+ |
 
@@ -68,9 +69,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 
 ```
 PE32+ executable for MS Windows 10.00 (console), x86-64, 8 sections
-size: 13 875 200 bytes
-sha256: 9cac7c8aa9a1363564117165065e7e2523ac68fded86c3fdfb999a5152068768
-Go 1.27.3, CGO_ENABLED=0, -trimpath -ldflags="-s -w"
+size: 13 860 864 bytes
+sha256: 17ddf7c7ae108cb488f2a7f3497807cf2a3655275657469cae531ac9a2449615
+Go 1.27.0, CGO_ENABLED=0, -trimpath -ldflags="-s -w"
 overlay: no
 ```
 
@@ -176,6 +177,12 @@ dist/windows10/client/LanChat-Setup.exe
 dist/windows10/client/SHA256SUMS.txt
 dist/windows10/client/build-info.txt
 ```
+
+Фактический артефакт v0.3.0 (CI run `45552437299`): 39 035 534 байт,
+SHA-256 `719a2c7559d0d5f02d6babd3f40fe23181181209a9dd4e52240eab512b826fa3`,
+Qt 6.8.3, MSVC 19.44, `signed=no`. В payload входят Qt6Concurrent.dll и
+app-local VC++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`). Установщик
+приложен к релизу; локально в git бинарник не коммитится.
 
 Установщик per-user: `%LOCALAPPDATA%\LanChat\App`, без UAC; QSettings
 `HKCU\Software\LanChat\LanChatModern`; кэш/сессия
@@ -327,8 +334,9 @@ PFX во временный файл runner и удаляет его в `always(
 - `lanchat-windows10-server` — server EXE, checksums, `BUILD-INFO.txt`,
   known issues/smoke evidence (если файлы есть в `dist/`).
 
-Artifacts CI не равны релизу: нужен smoke на целевой ОС, подпись и
-проверка checksums.
+`lanchat-windows10-client` собран 2026-11-25 и приложен к релизу v0.3.0.
+Artifacts CI не равны production-релизу: нужен smoke на целевой ОС, подпись
+и проверка checksums на машине пользователя.
 
 ## 7. Подпись
 
@@ -372,8 +380,8 @@ Windows-пункты выше.
 
 ## 9. Что не сделано и почему
 
-- `dist/windows10/client/LanChat-Setup.exe` отсутствует: нет Windows/MSVC,
-  Windows-Qt 6.8 и NSIS в Linux. Путь заполнит Windows-сборка или CI.
+- `dist/windows10/client/LanChat-Setup.exe` собран в CI и приложен к релизу,
+  но не подписан и не прошёл smoke на чистой Windows 10/11 VM.
 - `dist/windows7/client/LanChat-Setup-Win7.exe` отсутствует: нет Qt 5.15.19,
   MSVC2019 и NSIS; self-hosted runner не зарегистрирован.
 - Windows 7 server отсутствует: Go 1.21+ не поддерживает Win7.

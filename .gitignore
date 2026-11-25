@@ -1,2 +1,5 @@
 # Local runtime data: database, blobs, TLS keys, logs, PID files.
 /runtime/
+
+# Windows client installer is published as a GitHub release asset, not in git.
+/dist/windows10/client/
