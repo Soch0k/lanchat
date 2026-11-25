@@ -54,7 +54,7 @@ jobs:
           version: ${{ env.QT5_VERSION }}
           arch: win64_msvc2019_64
           modules: qtwebsockets
-          aqtversion: "3.1.14"
+          aqtversion: "==3.1.14"
           cache: true
 
       - name: Ensure NSIS
