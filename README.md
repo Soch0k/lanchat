@@ -1,8 +1,8 @@
 # LAN Messenger / «Месенджер»
 
-**Релизы:** [v0.3.0](https://github.com/Soch0k/lanchat/releases/tag/v0.3.0) · **CI:** [Windows 10/11](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · [Windows 7 (manual)](https://github.com/Soch0k/lanchat/actions/workflows/windows7.yml) · **Windows build guide:** [docs/13-windows-builds.md](docs/13-windows-builds.md)
+**Релизы:** [v0.4.0](https://github.com/Soch0k/lanchat/releases/tag/v0.4.0) · **CI:** [Windows 10/11](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · [Windows 7 (manual)](https://github.com/Soch0k/lanchat/actions/workflows/windows7.yml) · **Windows build guide:** [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md)
 
-**Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server и установщик Windows 10/11 собраны в CI; для Windows 7 нужен отдельный self-hosted runner с Qt 5.15.19/MSVC2019.
+**Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server и установщик Windows 10/11 собраны в CI; для Windows 7 нужен отдельный self-hosted runner или локальная сборка с Qt 5.15.x/MSVC2019.
 
 ## Что это
 
@@ -21,29 +21,17 @@
 - Windows-клиент закрывается в трей, умеет автозапуск и уведомления;
 - Android подключается самим сотрудником по QR после входа в desktop, APK — с GitHub/облака.
 
-## Скачать (v0.3.0)
-
-| Файл | Для чего |
-|---|---|
-| [LanChat-Setup.exe](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/LanChat-Setup.exe) | Клиент Windows 10/11 x64, per-user NSIS, без UAC |
-| [lanchat-server.exe](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/lanchat-server.exe) | Сервер Windows 10/11 x64 (альтернатива Linux-серверу) |
-| [app-debug.apk](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/app-debug.apk) | Android 10+ debug APK |
-| [SHA256SUMS](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/SHA256SUMS) | Контрольные суммы Windows-файлов |
-
-Установщик Windows 7 в релиз v0.3.0 не входит: его нужно собрать на Windows с Qt 5.15.x/MSVC2019 по [docs/13-windows-builds.md](docs/13-windows-builds.md).
-
-### Имена файлов следующего релиза
-
-Начиная со следующего релиза платформа указывается прямо в имени:
+## Скачать (v0.4.0)
 
 | Файл | Платформа |
 |---|---|
-| `LanChat-Setup-Windows10-11-x64.exe` | Windows 10/11 x64 |
-| `LanChat-Setup-Windows7-x64.exe` | Windows 7 SP1 x64 |
-| `LanChat-Server-Windows-x64.exe` | Windows 10/11 x64 server |
-| `LanChat-Android-10plus-debug.apk` | Android 10+ (debug) |
+| [LanChat-Setup-Windows10-11-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Setup-Windows10-11-x64.exe) | Windows 10/11 x64, per-user NSIS, без UAC |
+| `LanChat-Setup-Windows7-x64.exe` | Windows 7 SP1 x64; **добавляется после локальной сборки** |
+| [LanChat-Server-Windows-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Server-Windows-x64.exe) | Windows 10/11 x64 server |
+| [LanChat-Android-10plus-debug.apk](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Android-10plus-debug.apk) | Android 10+ (debug) |
+| [SHA256SUMS.txt](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/SHA256SUMS.txt) | Контрольные суммы |
 
-Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
+Установщик Windows 7 собирается на Windows с Qt 5.15.x/MSVC2019 по [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md). Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
 
 ## Ключевые решения
 
@@ -51,7 +39,7 @@
 |---|---|---|
 | Топология | Центральный сервер, не P2P | Нужны общая история, квоты, управление пользователями и задачи |
 | Desktop modern | Qt 6.8 LTS Widgets, C++ | Win10/11 + Linux без ограничений Win7; лёгкий, быстрый, трей |
-| Desktop legacy | Qt 5.15.19 Widgets, C++ | Отдельный установщик Win7; feature-limited, не тянет modern вниз |
+| Desktop legacy | Qt 5.15.x Widgets, C++ | Отдельный установщик Win7; feature-limited, не тянет modern вниз |
 | Android | Kotlin + Jetpack Compose, minSdk 29 | Нативный фон, foreground service и уведомления; QR-пейринг |
 | Сервер | Go + SQLite (WAL) + файлы на ФС | Один бинарник, простой деплой, достаточно для 100–300 пользователей |
 | Транспорт | HTTPS + WSS, JSON, OpenAPI/AsyncAPI | Простота отладки, кодогенерация моделей, нормальная авторизация |
