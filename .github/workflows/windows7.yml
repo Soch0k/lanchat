@@ -1,18 +1,27 @@
 name: Windows 7 legacy client
 
-# Manual only: requires a self-hosted Windows x64 runner with Qt 5.15.x
-# MSVC2019 and NSIS preinstalled. This runner is intentionally not provisioned
-# by GitHub-hosted images.
+# GitHub-hosted windows-2022 already has the MSVC v142 (VS2019) toolset and
+# NSIS. Qt 5.15.2 MSVC2019 x64 is the last official open-source binary and is
+# installed by this workflow. This builds the Win7 SP1 x64 legacy client; it
+# is a separate product from the Qt 6 modern client.
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "legacy-win7/**"
+      - "scripts/windows/**"
+      - ".github/workflows/windows7.yml"
 
 permissions:
   contents: read
 
+env:
+  QT5_VERSION: "5.15.2"
+
 jobs:
   windows7:
-    name: Windows 7 SP1 x64 legacy client
-    runs-on: [self-hosted, Windows, X64, win7-qt515]
+    name: Windows 7 SP1 x64 legacy client (Qt 5.15.2, MSVC2019)
+    runs-on: windows-2022
     timeout-minutes: 120
     defaults:
       run:
@@ -24,23 +33,75 @@ jobs:
       WIN7_OPENSSL_DIR: ${{ vars.WIN7_OPENSSL_DIR }}
     steps:
       - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Set up MSVC v142 (VS2019 toolset)
+        uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
           toolset: "14.2"
-      - name: Check Qt 5.15.x provisioning
-        env:
-          QT5_ROOT: ${{ vars.QT5_ROOT }}
+
+      - name: Verify MSVC 2019 toolset
         run: |
-          $qt = $env:QT5_ROOT
-          if (-not $qt) { $qt = "C:\Qt\5.15.2\msvc2019_64" }
-          $qmake = Join-Path $qt "bin\qmake.exe"
-          if (-not (Test-Path -LiteralPath $qmake -PathType Leaf)) {
-            throw "Qt 5.15.x is not provisioned at '$qt'. Set QT5_ROOT or install Qt 5.15.2/5.15.19 MSVC2019 x64 on the self-hosted runner."
+          $text = (& cmd.exe /c "cl 2>&1" | Out-String)
+          if ($text -notmatch '19\.2\d\.\d+') {
+            throw "MSVC v142 (cl 19.2x) is not available on this runner: $text"
+          }
+          Write-Host ($text -split "`n" | Select-Object -First 1)
+
+      - name: Install Qt 5.15.2 (MSVC2019 x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT5_VERSION }}
+          arch: win64_msvc2019_64
+          modules: qtwebsockets
+          cache: true
+
+      - name: Ensure NSIS
+        run: |
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe"),
+            (Join-Path $env:ProgramFiles "NSIS\makensis.exe")
+          )
+          if (-not ($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) {
+            Write-Host "NSIS not found; installing with Chocolatey"
+            choco install nsis -y --no-progress
+          }
+          if (-not (Get-Command makensis.exe -ErrorAction SilentlyContinue) -and
+              -not ($candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })) {
+            throw "NSIS (makensis.exe) is not available after installation"
+          }
+
+      - name: Locate OpenSSL 1.1.1 x64
+        run: |
+          $qt = $env:QT_ROOT_DIR
+          if (-not $qt) { throw "QT_ROOT_DIR is not set by install-qt-action" }
+          $qtBin = Join-Path $qt "bin"
+          $ssl = Get-ChildItem -LiteralPath $qtBin -Filter "libssl-1_1-x64.dll" -File -ErrorAction SilentlyContinue
+          if ($ssl) {
+            Write-Host "Qt package already contains OpenSSL: $($ssl.FullName)"
+            exit 0
+          }
+          if ($env:WIN7_OPENSSL_DIR -and
+              (Test-Path -LiteralPath (Join-Path $env:WIN7_OPENSSL_DIR "libssl-1_1-x64.dll") -PathType Leaf)) {
+            Write-Host "Using WIN7_OPENSSL_DIR=$env:WIN7_OPENSSL_DIR"
+            exit 0
+          }
+
+          Write-Host "OpenSSL 1.1.1w is not in Qt bin; downloading the x64 package"
+          $installer = Join-Path $env:RUNNER_TEMP "Win64OpenSSL-1_1_1w.exe"
+          Invoke-WebRequest -Uri "https://slproweb.com/download/Win64OpenSSL-1_1_1w.exe" -OutFile $installer -UseBasicParsing
+          $dir = "C:\OpenSSL-Win64"
+          Start-Process -FilePath $installer -Wait -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$dir"
+          )
+          $dll = Join-Path $dir "bin\libssl-1_1-x64.dll"
+          if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
+            throw "OpenSSL 1.1.1w installation did not produce $dll"
           }
           $utf8 = New-Object System.Text.UTF8Encoding($false)
-          [IO.File]::AppendAllText($env:GITHUB_ENV, "QT5_ROOT=$qt`n", $utf8)
-      - name: Prepare signing certificate (optional)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "WIN7_OPENSSL_DIR=$dir\bin`n", $utf8)
+
+      - name: Prepare code-signing certificate (optional)
         if: env.SIGN_PFX_BASE64 != ''
         run: |
           $bytes = [Convert]::FromBase64String(($env:SIGN_PFX_BASE64 -replace '\s',''))
@@ -48,17 +109,52 @@ jobs:
           [IO.File]::WriteAllBytes($path, $bytes)
           $utf8 = New-Object System.Text.UTF8Encoding($false)
           [IO.File]::AppendAllText($env:GITHUB_ENV, "SIGN_PFX_PATH=$path`n", $utf8)
-      - name: Build and package
+
+      - name: Build and package Windows 7 client
         run: |
-          $params = @{ OutputDir = "dist\windows7\client"; QtDir = $env:QT5_ROOT }
-          if ($env:WIN7_OPENSSL_DIR) { $params.OpenSslDir = $env:WIN7_OPENSSL_DIR }
-          if ($env:SIGN_PFX_PATH) { $params.Sign = $true; $params.PfxPath = $env:SIGN_PFX_PATH }
+          $params = @{
+            OutputDir = "dist\windows7\client"
+            QtDir = $env:QT_ROOT_DIR
+          }
+          if ($env:WIN7_OPENSSL_DIR) {
+            $params.OpenSslDir = $env:WIN7_OPENSSL_DIR
+          }
+          if ($env:SIGN_PFX_PATH) {
+            $params.Sign = $true
+            $params.PfxPath = $env:SIGN_PFX_PATH
+          }
           .\scripts\windows\build-windows7.ps1 @params
-      - uses: actions/upload-artifact@v4
+
+      - name: Verify installer checksum
+        run: |
+          $clientDir = "dist\windows7\client"
+          $sums = Join-Path $clientDir "SHA256SUMS.txt"
+          $line = Get-Content -LiteralPath $sums | Where-Object { $_ -match '\S' } | Select-Object -First 1
+          if (-not $line) { throw "empty checksum file: $sums" }
+          $parts = $line -split '\s+', 2
+          $expected = $parts[0].ToLowerInvariant()
+          $name = $parts[1].Trim()
+          $file = Join-Path $clientDir $name
+          $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "checksum mismatch for $file`: expected $expected, got $actual"
+          }
+          Write-Host "checksum OK: $name $actual"
+
+      - name: Remove temporary signing certificate
+        if: always()
+        run: |
+          if ($env:SIGN_PFX_PATH -and (Test-Path -LiteralPath $env:SIGN_PFX_PATH -PathType Leaf)) {
+            Remove-Item -LiteralPath $env:SIGN_PFX_PATH -Force
+          }
+
+      - name: Upload Windows 7 installer
+        uses: actions/upload-artifact@v4
         with:
           name: lanchat-windows7-client
           path: |
-            dist/windows7/client/LanChat-Setup*.exe
+            dist/windows7/client/LanChat-Setup-Windows7-x64.exe
             dist/windows7/client/SHA256SUMS.txt
             dist/windows7/client/build-info.txt
           if-no-files-found: error
+          retention-days: 14
