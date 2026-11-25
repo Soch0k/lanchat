@@ -273,10 +273,28 @@ try {
         Require-Directory $MsvcRuntimeDir "MSVC runtime directory"
         $runtimeSource = (Resolve-Path -LiteralPath $MsvcRuntimeDir).Path
     }
-    elseif ($env:VCToolsRedistDir) {
-        $candidate = Join-Path $env:VCToolsRedistDir "x64\Microsoft.VC142.CRT"
-        if (Test-Path -LiteralPath $candidate -PathType Container) {
-            $runtimeSource = $candidate
+    else {
+        # VCToolsRedistDir may point at the v143 redist even when the v142
+        # toolset is selected. Search all installed redist versions for the
+        # VS2019 CRT first, so the Win7 payload does not silently depend on
+        # the target machine's VC++ Redistributable.
+        $runtimeCandidates = New-Object System.Collections.Generic.List[string]
+        if ($env:VCToolsRedistDir) {
+            $runtimeCandidates.Add((Join-Path $env:VCToolsRedistDir "x64\Microsoft.VC142.CRT"))
+            $redistRoot = Split-Path -Parent $env:VCToolsRedistDir
+            if (Test-Path -LiteralPath $redistRoot -PathType Container) {
+                Get-ChildItem -LiteralPath $redistRoot -Directory -ErrorAction SilentlyContinue |
+                    Sort-Object Name -Descending |
+                    ForEach-Object {
+                        $runtimeCandidates.Add((Join-Path $_.FullName "x64\Microsoft.VC142.CRT"))
+                    }
+            }
+        }
+        foreach ($candidate in $runtimeCandidates) {
+            if (Test-Path -LiteralPath $candidate -PathType Container) {
+                $runtimeSource = $candidate
+                break
+            }
         }
     }
 
@@ -286,6 +304,18 @@ try {
             Require-PeMachine $file.FullName 0x8664 "x64"
             Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $PayloadDir $file.Name) -Force
             $runtimeCopied.Add($file.Name)
+        }
+    }
+
+    foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+        $target = Join-Path $PayloadDir $dll
+        if (Test-Path -LiteralPath $target -PathType Leaf) {
+            continue
+        }
+        $systemCopy = Join-Path $env:SystemRoot "System32\$dll"
+        if (Test-Path -LiteralPath $systemCopy -PathType Leaf) {
+            Copy-Item -LiteralPath $systemCopy -Destination $target -Force
+            $runtimeCopied.Add($dll)
         }
     }
     if (-not (Test-Path -LiteralPath (Join-Path $PayloadDir "vcruntime140.dll") -PathType Leaf)) {

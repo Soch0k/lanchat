@@ -49,16 +49,15 @@ ManifestDPIAware true
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LanChatWin7"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define RUN_VALUE "LanChatWin7"
-!define SEC_MAIN 0
-!define SEC_DESKTOP 1
-!define SEC_AUTOSTART 2
+!define IDX_MAIN 0
+!define IDX_DESKTOP 1
+!define IDX_AUTOSTART 2
 
 Name "${APP_NAME}"
 OutFile "${OUTFILE}"
 InstallDir "${INSTALL_DIR}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-SetShellVarContext current
 BrandingText "LanChat legacy (Windows 7 SP1, ${ARCH})"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
@@ -105,6 +104,8 @@ Function CheckKBPackage
 FunctionEnd
 
 Function .onInit
+  SetShellVarContext current
+
   ${If} ${AtLeastWin8}
     MessageBox MB_ICONSTOP|MB_OK "Этот установщик предназначен только для Windows 7 SP1.$\r$\n$\r$\nДля Windows 8/10/11 используйте LanChat-Setup-Windows10-11-x64.exe."
     Abort
@@ -172,10 +173,10 @@ kb_ok:
 
   ReadRegStr $0 HKCU "${RUN_KEY}" "${RUN_VALUE}"
   ${If} $0 != ""
-    SectionSetFlags ${SEC_AUTOSTART} ${SF_SELECTED}
+    SectionSetFlags ${IDX_AUTOSTART} ${SF_SELECTED}
   ${EndIf}
   IfFileExists "$DESKTOP\LanChat Win7.lnk" 0 +2
-    SectionSetFlags ${SEC_DESKTOP} ${SF_SELECTED}
+    SectionSetFlags ${IDX_DESKTOP} ${SF_SELECTED}
 
 !ifdef HAVE_NSPROCESS
   nsProcess::_FindProcess "${APP_EXE}"
@@ -226,7 +227,7 @@ Section /o "Запускать при входе (в трее)" SEC_AUTOSTART
 SectionEnd
 
 Section "-Post"
-  SectionGetFlags ${SEC_AUTOSTART} $0
+  SectionGetFlags ${IDX_AUTOSTART} $0
   IntOp $0 $0 & ${SF_SELECTED}
   ${If} $0 == 0
     DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
@@ -251,9 +252,9 @@ ssl_ok:
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Legacy-клиент, Qt 5.15, OpenSSL, app-local CRT, ярлыки и uninstaller."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Создать ярлык LanChat на рабочем столе."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_AUTOSTART} "Запускать legacy-клиент в трее при входе в Windows."
+  !insertmacro MUI_DESCRIPTION_TEXT ${IDX_MAIN} "Legacy-клиент, Qt 5.15, OpenSSL, app-local CRT, ярлыки и uninstaller."
+  !insertmacro MUI_DESCRIPTION_TEXT ${IDX_DESKTOP} "Создать ярлык LanChat на рабочем столе."
+  !insertmacro MUI_DESCRIPTION_TEXT ${IDX_AUTOSTART} "Запускать legacy-клиент в трее при входе в Windows."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function un.onInit
