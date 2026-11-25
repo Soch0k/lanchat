@@ -199,6 +199,12 @@ try {
     if ($LASTEXITCODE -ne 0) {
         Fail "windeployqt failed with exit code $LASTEXITCODE"
     }
+    # QtConcurrent::run is template-only and windeployqt may omit the thin
+    # Qt6Concurrent.dll even though the module is linked. Ship it explicitly.
+    $concurrentDll = Join-Path $QtRoot "bin\Qt6Concurrent.dll"
+    if (Test-Path -LiteralPath $concurrentDll -PathType Leaf) {
+        Copy-Item -LiteralPath $concurrentDll -Destination $PayloadDir -Force
+    }
 
     $requiredPayload = @(
         "lanchat.exe",
