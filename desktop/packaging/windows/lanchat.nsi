@@ -47,9 +47,11 @@ ManifestDPIAware true
 !define RUN_VALUE "LanChatModern"
 
 ; Section indexes for .onInit / -Post. Do not reorder without updating them.
-!define SEC_MAIN 0
-!define SEC_DESKTOP 1
-!define SEC_AUTOSTART 2
+; The SEC_* identifiers themselves are declared by the Section commands below;
+; these IDX_* aliases are safe to reference before those declarations.
+!define IDX_MAIN 0
+!define IDX_DESKTOP 1
+!define IDX_AUTOSTART 2
 
 Name "${APP_NAME}"
 OutFile "${OUTFILE}"
@@ -99,12 +101,12 @@ Function .onInit
   ; Preserve an existing autostart choice across upgrades.
   ReadRegStr $0 HKCU "${RUN_KEY}" "${RUN_VALUE}"
   ${If} $0 != ""
-    SectionSetFlags ${SEC_AUTOSTART} ${SF_SELECTED}
+    SectionSetFlags ${IDX_AUTOSTART} ${SF_SELECTED}
   ${EndIf}
 
   ; Preserve an existing desktop shortcut choice.
   IfFileExists "$DESKTOP\LanChat.lnk" 0 +2
-    SectionSetFlags ${SEC_DESKTOP} ${SF_SELECTED}
+    SectionSetFlags ${IDX_DESKTOP} ${SF_SELECTED}
 
 !ifdef HAVE_NSPROCESS
   nsProcess::_FindProcess "${APP_EXE}"
@@ -157,7 +159,7 @@ SectionEnd
 ; Always runs after the visible sections. Removes a stale Run value if the
 ; user unchecked autostart, and warns about a missing app-local VC runtime.
 Section "-Post"
-  SectionGetFlags ${SEC_AUTOSTART} $0
+  SectionGetFlags ${IDX_AUTOSTART} $0
   IntOp $0 $0 & ${SF_SELECTED}
   ${If} $0 == 0
     DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
@@ -171,9 +173,9 @@ vc_ok:
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "Основные файлы LanChat, Qt 6, Qt TLS, ярлыки и uninstaller."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "Создать ярлык LanChat на рабочем столе."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_AUTOSTART} "Запускать LanChat в трее при входе в Windows. Можно отключить позже в приложении."
+  !insertmacro MUI_DESCRIPTION_TEXT ${IDX_MAIN} "Основные файлы LanChat, Qt 6, Qt TLS, ярлыки и uninstaller."
+  !insertmacro MUI_DESCRIPTION_TEXT ${IDX_DESKTOP} "Создать ярлык LanChat на рабочем столе."
+  !insertmacro MUI_DESCRIPTION_TEXT ${IDX_AUTOSTART} "Запускать LanChat в трее при входе в Windows. Можно отключить позже в приложении."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function un.onInit
