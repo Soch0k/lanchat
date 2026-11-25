@@ -1,19 +1,27 @@
 # Windows 7 SP1 x64 artifacts (legacy)
 
-Состояние на 2026-11-25. В этом Linux-окружении Windows 7-клиент и
-установщик собрать нельзя: нет Qt 5.15.x, MSVC2019 и NSIS. Фейковые
-EXE/установщики не создавались. GitHub-hosted `windows-2022` собирает только
-modern-клиент; для Win7 нужен self-hosted runner с Qt 5.15.x.
+Состояние на 2026-11-25. Windows 7-клиент **собран** в GitHub Actions
+`windows-2022` с Qt 5.15.2 MSVC2019 x64 (toolset v142) и приложен к релизу
+v0.4.0. Локальная сборка на Windows остаётся запасным вариантом.
 
 ## Что уже есть
 
-Пока **ничего**. Ожидаемые пути после Windows/CI-сборки:
+```
+Размер:  36 564 852 байт
+SHA-256: c48146eab0e2e0d7650fb1986d83b988798e60111dd42ef0f98646ae0bf9889a
+Qt:      5.15.2 MSVC2019 x64
+MSVC:    19.29.30159 (v142)
+```
+
+Файлы:
 
 ```
 dist/windows7/client/LanChat-Setup-Windows7-x64.exe
 dist/windows7/client/SHA256SUMS.txt
 dist/windows7/client/build-info.txt
 ```
+
+Скачать: [LanChat-Setup-Windows7-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Setup-Windows7-x64.exe).
 
 `dist/windows7/server/` намеренно отсутствует: Go 1.27 требует Windows 10 /
 Server 2016+, поэтому Windows 7 server не поддерживается и не обещается.
@@ -109,16 +117,16 @@ mkdir ..\dist\windows7\client
 
 ## CI
 
-`.github/workflows/windows7.yml` (только ручной запуск):
+`.github/workflows/windows7.yml`:
 
-- `runs-on: [self-hosted, Windows, X64, win7-qt515]`;
-- на runner должен быть установлен Qt 5.15.x MSVC2019 x64 (по умолчанию
-  `C:\Qt\5.15.2\msvc2019_64`, либо repository variable `QT5_ROOT`),
-  VS2019/v142 и NSIS; OpenSSL DLL — в Qt `bin` или в каталоге из
-  repository variable `WIN7_OPENSSL_DIR`;
-- GitHub-hosted runners не содержат Qt 5.15.x, поэтому сборка возможна
-  только на своём runner или локально на Windows;
-- artifact: `lanchat-windows7-client`.
+- `runs-on: windows-2022` (GitHub-hosted);
+- MSVC v142 через `ilammy/msvc-dev-cmd`, Qt 5.15.2 MSVC2019 x64 через
+  `install-qt-action` (Qt WebSockets входит в base-архив 5.15.2);
+- NSIS уже установлен на образе; OpenSSL 1.1.1w берётся из Qt `bin` или
+  скачивается;
+- запускается по push в `legacy-win7/**`, `scripts/windows/**` и вручную;
+- artifact: `lanchat-windows7-client` (`LanChat-Setup-Windows7-x64.exe`,
+  checksums, build-info).
 
 ## Проверка и подпись
 

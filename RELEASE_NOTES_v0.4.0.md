@@ -13,20 +13,17 @@ Windows-клиента.
 | `LanChat-Android-10plus-debug.apk` | **Android 10+** | Debug APK |
 | `SHA256SUMS.txt` | — | Контрольные суммы всех файлов |
 
-> Windows 7 installer добавляется в релиз после сборки на Windows-машине
-> с Qt 5.15.x/MSVC2019. Если файла `...-Windows7-x64.exe` нет в списке
-> assets, значит сборка ещё не приложена.
+Windows 7 installer собран в GitHub Actions на `windows-2022` с Qt 5.15.2
+MSVC2019 (toolset v142) и приложен к релизу.
 
-Текущие SHA-256:
+SHA-256:
 
 ```text
 9e1d3606abdc8e86267b8c4e7d52be5bf5b3e6ee0e2b07c5f928796aeef43b48  LanChat-Setup-Windows10-11-x64.exe
+c48146eab0e2e0d7650fb1986d83b988798e60111dd42ef0f98646ae0bf9889a  LanChat-Setup-Windows7-x64.exe
 e4090b7164acea1bf916e1a079233d5b6bff020e7a74b3e7b68acad606a8b089  LanChat-Server-Windows-x64.exe
 a5bcd5cde206cb2aa65a46ca333b444f4ccee3bfe87e151e4436ea6c77882eda  LanChat-Android-10plus-debug.apk
 ```
-
-SHA-256 для `LanChat-Setup-Windows7-x64.exe` будет добавлен в
-`SHA256SUMS.txt` после сборки.
 
 ## Что изменилось
 
@@ -38,6 +35,8 @@ SHA-256 для `LanChat-Setup-Windows7-x64.exe` будет добавлен в
   open-source binary) и **5.15.19-lts-lgpl** при наличии лицензии.
 - `Qt5Concurrent.dll` принудительно попадает в Win7 payload, даже если
   `windeployqt` её пропустил.
+- Win7-сборка автоматизирована в `.github/workflows/windows7.yml`
+  (`windows-2022`, Qt 5.15.2, MSVC v142).
 - Версия приложения и сервера — `0.4.0`.
 - Добавлена инструкция `docs/14-windows-local-build-and-release.md`.
 
@@ -51,7 +50,7 @@ SHA-256 для `LanChat-Setup-Windows7-x64.exe` будет добавлен в
 
 ## Установка Windows 7
 
-1. Скачайте `LanChat-Setup-Windows7-x64.exe`, когда он появится в релизе.
+1. Скачайте `LanChat-Setup-Windows7-x64.exe`.
 2. Нужна Windows 7 **SP1 x64** с KB4474419, KB4490628, KB2999226,
    KB3140245.
 3. Установка per-user в `%LOCALAPPDATA%\LanChatWin7`, без UAC.
@@ -94,7 +93,7 @@ Get-Content .\SHA256SUMS.txt
 
 - Windows-файлы **не подписаны**; SmartScreen может предупреждать.
 - Windows 10/11 installer требует smoke на чистой VM.
-- Windows 7 installer требует smoke на чистой Win7 SP1 x64 VM.
+- Windows 7 installer собран, но требует smoke на чистой Win7 SP1 x64 VM.
 - Android APK — debug, без release signing.
 - Нет E2EE, mDNS autodiscovery и автоматической установки обновлений.
 - Это тестовый MVP, не production-релиз.

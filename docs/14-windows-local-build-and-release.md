@@ -4,6 +4,11 @@
 modern-клиент и legacy-клиент для Windows 7 и как выложить релиз с
 однозначными именами файлов.
 
+Оба Windows-клиента уже собираются в GitHub Actions: modern —
+`.github/workflows/windows.yml`, Win7 — `.github/workflows/windows7.yml`
+(`windows-2022`, Qt 5.15.2, MSVC v142). Локальная сборка нужна только для
+отладки, кастомной Qt или если CI недоступен.
+
 ## 1. Что понадобится
 
 ### Общее
@@ -83,7 +88,9 @@ dist\windows10\client\build-info.txt
 Установщик per-user, без UAC, ставит приложение в
 `%LOCALAPPDATA%\LanChat\App`.
 
-## 4. Сборка Windows 7
+## 4. Сборка Windows 7 (локально, опционально)
+
+В CI этот шаг выполняется автоматически. Для локальной сборки:
 
 ```bat
 powershell -NoProfile -ExecutionPolicy Bypass ^

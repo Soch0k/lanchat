@@ -19,6 +19,13 @@
 - Добавлена инструкция `docs/14-windows-local-build-and-release.md`.
 - Версия desktop/legacy/server/Android — `0.4.0`.
 
+### Артефакты
+
+- `LanChat-Setup-Windows10-11-x64.exe` — Qt 6.8.3, MSVC2022, NSIS; собран в CI.
+- `LanChat-Setup-Windows7-x64.exe` — Qt 5.15.2, MSVC2019 v142, NSIS; собран в CI.
+- `LanChat-Server-Windows-x64.exe` — Go cross-compile.
+- `LanChat-Android-10plus-debug.apk` — debug APK, versionName 0.4.0.
+
 ## v0.3.0 — 2026-11-25
 
 Первый публичный тестовый срез LAN-мессенджера.

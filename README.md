@@ -1,8 +1,8 @@
 # LAN Messenger / «Месенджер»
 
-**Релизы:** [v0.4.0](https://github.com/Soch0k/lanchat/releases/tag/v0.4.0) · **CI:** [Windows 10/11](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · [Windows 7 (manual)](https://github.com/Soch0k/lanchat/actions/workflows/windows7.yml) · **Windows build guide:** [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md)
+**Релизы:** [v0.4.0](https://github.com/Soch0k/lanchat/releases/tag/v0.4.0) · **CI:** [Windows 10/11](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · [Windows 7](https://github.com/Soch0k/lanchat/actions/workflows/windows7.yml) · **Windows build guide:** [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md)
 
-**Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server и установщик Windows 10/11 собраны в CI; для Windows 7 нужен отдельный self-hosted runner или локальная сборка с Qt 5.15.x/MSVC2019.
+**Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server и оба клиентских установщика (Windows 10/11 и Windows 7) собраны в GitHub Actions.
 
 ## Что это
 
@@ -26,12 +26,12 @@
 | Файл | Платформа |
 |---|---|
 | [LanChat-Setup-Windows10-11-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Setup-Windows10-11-x64.exe) | Windows 10/11 x64, per-user NSIS, без UAC |
-| `LanChat-Setup-Windows7-x64.exe` | Windows 7 SP1 x64; **добавляется после локальной сборки** |
+| [LanChat-Setup-Windows7-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Setup-Windows7-x64.exe) | Windows 7 SP1 x64, legacy Qt 5.15 |
 | [LanChat-Server-Windows-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Server-Windows-x64.exe) | Windows 10/11 x64 server |
 | [LanChat-Android-10plus-debug.apk](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/LanChat-Android-10plus-debug.apk) | Android 10+ (debug) |
 | [SHA256SUMS.txt](https://github.com/Soch0k/lanchat/releases/download/v0.4.0/SHA256SUMS.txt) | Контрольные суммы |
 
-Установщик Windows 7 собирается на Windows с Qt 5.15.x/MSVC2019 по [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md). Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
+Оба Windows-установщика собраны в GitHub Actions. Локальная сборка Win7 (если понадобится) описана в [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md). Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
 
 ## Ключевые решения
 
