@@ -4,4 +4,5 @@
 # Windows client installer and collected release assets are published to
 # GitHub Releases, not committed to git.
 /dist/windows10/client/
+/dist/windows7/client/
 /dist/release/
