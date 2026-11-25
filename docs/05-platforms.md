@@ -4,7 +4,7 @@
 
 | Платформа | Версия | Клиент | Приоритет |
 |---|---|---|---|
-| Windows | 7 SP1 x64; x86 — только при наличии машин | Qt 5.15.19 Widgets, отдельный legacy-клиент | Обязательно, legacy |
+| Windows | 7 SP1 x64; x86 — только при наличии машин | Qt 5.15.x Widgets, отдельный legacy-клиент | Обязательно, legacy |
 | Windows | 10/11 x64 | Qt 6.8 LTS Widgets, modern | Обязательно |
 | Linux desktop | glibc 2.31+ (Debian 11/Ubuntu 20.04+) | Qt 6.8 LTS AppImage, modern | Обязательно |
 | Linux server | x86_64, systemd | Go-бинарник | Обязательно |
@@ -25,7 +25,7 @@ Windows 7 — EOL с 14.01.2020, ESU закончились в январе 2023
 - **TLS 1.2** в WinHTTP/Schannel может быть выключен по умолчанию — нужны KB3140245 и правки реестра. Мы используем OpenSSL внутри Qt, но обновления всё равно нужны.
 - **SHA-2 подпись** кода/установщика требует KB4474419 + SSU KB4490628. Без этого установщик может не проверяться.
 - **Universal CRT** для MSVC2019-сборки требует KB2999226 (или app-local CRT). Без него клиент может не стартовать на «голой» SP1.
-- **OpenSSL 1.1.1 EOL** (с 2023). Нужен поддерживаемый вариант, совместимый с Qt 5.15, или вендоренные патчи; это отдельный риск, а не «просто DLL». Конкретная версия выбирается в спайке; непропатченный 1.1.1 не считается финальным решением. Проверить лицензию/поддержку Qt 5.15.19 до фиксации.
+- **OpenSSL 1.1.1 EOL** (с 2023). Нужен поддерживаемый вариант, совместимый с Qt 5.15, или вендоренные патчи; это отдельный риск, а не «просто DLL». Конкретная версия выбирается в спайке; непропатченный 1.1.1 не считается финальным решением. Проверить лицензию/поддержку Qt 5.15.x до фиксации.
 - **Нет WinRT toast**; `QSystemTrayIcon::showMessage` использует balloon tips. На Win10/11 он может попадать в Action Center, но rich toast — отдельная нативная работа.
 - **Нет mDNS API**; нужен свой резолвер (QMdnsEngine/минимальный DNS-SD) либо ручной ввод адреса. Ручной путь обязателен.
 - **Старые GPU/драйверы**; Qt Widgets не требует OpenGL, поэтому выбран Widgets, а не QML.
@@ -39,7 +39,7 @@ Windows 7 — EOL с 14.01.2020, ESU закончились в январе 2023
 - CMake, `windeployqt`, совместимый OpenSSL, app-local CRT (предпочтительно) или VC++ redist как prerequisite с elevation.
 - Динамическая линковка Qt (LGPL), не статическая.
 - Установщик NSIS **per-user** в `%LOCALAPPDATA%`; если нужен системный VC++ redist — отдельный шаг с правами админа, иначе установка не будет полностью per-user. Ярлык, автозапуск по желанию, uninstaller.
-- Проверить, что Qt 5.15.19-lts-lgpl действительно доступен под LGPL; если это коммерческий LTS-срез — лицензионный план меняется.
+- Проверить, что Qt 5.15.x-lts-lgpl действительно доступен под LGPL; если это коммерческий LTS-срез — лицензионный план меняется.
 - Подпись SHA-256 + timestamp; на Win7 — предупредить про KB4474419. Без подписи SmartScreen будет ругаться.
 
 ### 2.3 Поведение legacy
@@ -67,7 +67,7 @@ Windows 7 — EOL с 14.01.2020, ESU закончились в январе 2023
 ## 3. Windows 10/11 (modern)
 
 - **Qt 6.8 LTS Widgets**, C++17/20, MSVC2022. Win7-ограничения не применяются.
-- Установщик `LanChat-Setup-Win10+.exe`; legacy Win7 — отдельный.
+- Установщик `LanChat-Setup-Windows10-11-x64.exe`; legacy Win7 — отдельный.
 - Уведомления: `QSystemTrayIcon` + badge; при необходимости — нативный toast через WinRT с AppUserModelID.
 - Taskbar: overlay icon с числом непрочитанных; progress bar при загрузке.
 - Автозапуск, трей, single instance; modern-фичи (закрепление, RDP-запуск, новые превью) в legacy не обязательны.
@@ -173,8 +173,8 @@ Windows 7 — EOL с 14.01.2020, ESU закончились в январе 2023
 
 ### 8.1 Desktop
 
-- Modern Windows: MSVC2022, Qt 6.8 LTS, x64, `windeployqt`, NSIS, подпись; installer `LanChat-Setup-Win10+.exe`.
-- Legacy Windows: MSVC2019 v142, Qt 5.15.19, x64 (x86 — если есть машины), отдельный установщик `LanChat-Setup-Win7.exe`.
+- Modern Windows: MSVC2022, Qt 6.8 LTS, x64, `windeployqt`, NSIS, подпись; installer `LanChat-Setup-Windows10-11-x64.exe`.
+- Legacy Windows: MSVC2019 v142, Qt 5.15.x, x64 (x86 — если есть машины), отдельный установщик `LanChat-Setup-Windows7-x64.exe`.
 - Linux: Debian 11/12 container, Qt 6.8 LTS, AppImage; тест на Debian 11/12, Ubuntu 20.04/22.04.
 - GitHub Actions: Windows modern + Linux; legacy — self-hosted Win7 VM/ручной smoke.
 - Артефакты: два installer.exe, portable zip, AppImage, checksums, SBOM.
