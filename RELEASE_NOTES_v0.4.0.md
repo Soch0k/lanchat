@@ -17,6 +17,17 @@ Windows-клиента.
 > с Qt 5.15.x/MSVC2019. Если файла `...-Windows7-x64.exe` нет в списке
 > assets, значит сборка ещё не приложена.
 
+Текущие SHA-256:
+
+```text
+0d0b98095accfa8da4500a305a528a8cd9aa707240fcb664fa923ac86d7d1de5  LanChat-Setup-Windows10-11-x64.exe
+0a641a0e1adf0b719c34a2b7e269d6db38026ceecc90521ef4c19966a69fae03  LanChat-Server-Windows-x64.exe
+a5bcd5cde206cb2aa65a46ca333b444f4ccee3bfe87e151e4436ea6c77882eda  LanChat-Android-10plus-debug.apk
+```
+
+SHA-256 для `LanChat-Setup-Windows7-x64.exe` будет добавлен в
+`SHA256SUMS.txt` после сборки.
+
 ## Что изменилось
 
 - Исправлен экран входа modern-клиента: подписи расположены над полями,

@@ -9,7 +9,7 @@ self-hosted runner и в релизе отсутствует.
 
 | Цель | ОС | Сборочный хост | Toolchain | Артефакт | Состояние |
 |---|---|---|---|---|---|
-| Modern client | Windows 10/11 x64 | `windows-2022` GitHub Actions | VS2022/MSVC v143, Qt 6.8.3 MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe` | **собран и приложен к v0.3.0**; unsigned, smoke не выполнен |
+| Modern client | Windows 10/11 x64 | `windows-2022` GitHub Actions | VS2022/MSVC v143, Qt 6.8.3 MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe` | **собран и приложен к v0.4.0**; unsigned, smoke не выполнен |
 | Legacy client | Windows 7 SP1 x64 | Windows x64 с VS2019 | MSVC2019 v142, Qt 5.15.x MSVC2019 x64 (5.15.2 или 5.15.19), qmake/nmake, NSIS 3 | `dist/windows7/client/LanChat-Setup-Windows7-x64.exe` | **не собран**; нужен self-hosted runner |
 | Server | Windows 10/11 x64 | Linux (cross) | Go 1.27, `windows/amd64`, CGO off | `dist/windows10/server/lanchat-server.exe` | собран; Wine smoke; реальная Windows не проверена |
 | Server | Windows 7 | — | — | — | **не поддерживается**: Go 1.21+ требует Win10/Server 2016+ |
@@ -70,7 +70,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 ```
 PE32+ executable for MS Windows 10.00 (console), x86-64, 8 sections
 size: 13 860 864 bytes
-sha256: 17ddf7c7ae108cb488f2a7f3497807cf2a3655275657469cae531ac9a2449615
+sha256: 0a641a0e1adf0b719c34a2b7e269d6db38026ceecc90521ef4c19966a69fae03
 Go 1.27.0, CGO_ENABLED=0, -trimpath -ldflags="-s -w"
 overlay: no
 ```
@@ -178,8 +178,8 @@ dist/windows10/client/SHA256SUMS.txt
 dist/windows10/client/build-info.txt
 ```
 
-Фактический артефакт v0.3.0 (CI run `45552437299`): 39 035 534 байт,
-SHA-256 `719a2c7559d0d5f02d6babd3f40fe23181181209a9dd4e52240eab512b826fa3`,
+Фактический артефакт v0.4.0 (CI run `45556772353`): 39 037 179 байт,
+SHA-256 `0d0b98095accfa8da4500a305a528a8cd9aa707240fcb664fa923ac86d7d1de5`,
 Qt 6.8.3, MSVC 19.44, `signed=no`. В payload входят Qt6Concurrent.dll и
 app-local VC++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`). Установщик
 приложен к релизу; локально в git бинарник не коммитится.
@@ -335,7 +335,7 @@ PFX во временный файл runner и удаляет его в `always(
 - `lanchat-windows10-server` — server EXE, checksums, `BUILD-INFO.txt`,
   known issues/smoke evidence (если файлы есть в `dist/`).
 
-`lanchat-windows10-client` собран 2026-11-25 и приложен к релизу v0.3.0.
+`lanchat-windows10-client` собран 2026-11-25 и приложен к релизу v0.4.0.
 Artifacts CI не равны production-релизу: нужен smoke на целевой ОС, подпись
 и проверка checksums на машине пользователя.
 

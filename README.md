@@ -93,6 +93,8 @@
 | [docs/10-open-questions.md](docs/10-open-questions.md) | Вопросы, на которые нужны ответы до старта кода |
 | [docs/11-v2-changes.md](docs/11-v2-changes.md) | Ревизия v2: RDP, Win7 legacy, QR, квоты, закрепление |
 | [docs/12-implementation-status.md](docs/12-implementation-status.md) | Что уже реализовано и что дальше |
+| [docs/13-windows-builds.md](docs/13-windows-builds.md) | Windows-сборки, артефакты, подпись |
+| [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md) | Пошаговая сборка Win10/11 и Win7 на Windows, упаковка релиза |
 | [docs/decisions.md](docs/decisions.md) | Журнал принятых решений |
 | [deploy/README.md](deploy/README.md) | Установка сервера, backup/restore, обновление |
 | [desktop/packaging/README.md](desktop/packaging/README.md) | NSIS/AppImage упаковка |
@@ -124,7 +126,7 @@ qmake6 lanchat.pro && make -j2
 
 Для телефона `LANCHAT_PUBLIC_HOST` должен быть LAN-IP сервера, а не `127.0.0.1`. Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
 
-**Windows artifacts:** `dist/windows10/client/LanChat-Setup.exe` собран GitHub Actions (`windows-2022`, Qt 6.8.3 MSVC2022, NSIS) и приложен к релизу; `dist/windows10/server/lanchat-server.exe` — серверный x64 exe. Установщик Windows 7 (`dist/windows7/client/LanChat-Setup-Win7.exe`) требует self-hosted runner с Qt 5.15.19/MSVC2019. Инструкции: `docs/13-windows-builds.md`.
+**Windows artifacts:** modern-установщик собирается в GitHub Actions (`windows-2022`, Qt 6.8.3 MSVC2022, NSIS) в `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe`; сервер — `dist/windows10/server/lanchat-server.exe`. Установщик Windows 7 (`LanChat-Setup-Windows7-x64.exe`) собирается на Windows с Qt 5.15.x/MSVC2019. Инструкции: `docs/14-windows-local-build-and-release.md`.
 
 **Важно:** это функциональный MVP. Rate limit/lockout, bootstrap TTL, TLS-only API, audit retention, WS revoke и deploy/backup есть. Но Windows installer не подписан и не прошёл smoke на чистой Win10/11, Win7-клиент не собран, Android проверен не на всех OEM, backup drill и часть security P2 не закрыты — до этого в общую LAN не выпускать.
 
