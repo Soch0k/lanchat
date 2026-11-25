@@ -56,7 +56,6 @@ OutFile "${OUTFILE}"
 InstallDir "${INSTALL_DIR}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-SetShellVarContext current
 BrandingText "LanChat modern desktop (Windows 10/11 x64)"
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
@@ -83,6 +82,8 @@ VIAddVersionKey "LegalCopyright" "LanChat"
 !insertmacro MUI_LANGUAGE "Russian"
 
 Function .onInit
+  SetShellVarContext current
+
   ${IfNot} ${AtLeastWin10}
     MessageBox MB_ICONSTOP|MB_OK "Этот установщик предназначен только для Windows 10/11 x64.$\r$\n$\r$\nДля Windows 7 используйте LanChat-Setup-Win7.exe."
     Abort

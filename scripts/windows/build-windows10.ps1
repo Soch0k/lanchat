@@ -230,12 +230,56 @@ try {
         Fail "windeployqt did not deploy a TLS backend under payload\tls"
     }
 
+    # windeployqt --compiler-runtime can silently skip the VC++ runtime when it
+    # cannot locate the Visual Studio redist directory. Copy the x64 CRT from
+    # the VC redist tree (or, as a last resort, from the build machine's
+    # System32) so the installer works on a clean Windows installation.
     $vcRuntime = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
     $missingRuntime = @()
     foreach ($dll in $vcRuntime) {
         if (-not (Test-Path -LiteralPath (Join-Path $PayloadDir $dll) -PathType Leaf)) {
             $missingRuntime += $dll
         }
+    }
+    if ($missingRuntime.Count -gt 0) {
+        $redistRoots = @()
+        if ($env:VCToolsRedistDir) {
+            $redistRoots += $env:VCToolsRedistDir
+        }
+        if ($env:VCINSTALLDIR) {
+            $redistRoots += (Join-Path $env:VCINSTALLDIR "Redist\MSVC")
+        }
+        $crtDir = $null
+        foreach ($root in $redistRoots) {
+            if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+                continue
+            }
+            $crtDir = Get-ChildItem -LiteralPath $root -Directory -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like "Microsoft.VC*.CRT" -and $_.FullName -match '\\x64\\' } |
+                Sort-Object FullName -Descending |
+                Select-Object -First 1
+            if ($crtDir) {
+                break
+            }
+        }
+        if ($crtDir) {
+            Write-Step "VC++ runtime: $($crtDir.FullName)"
+            Get-ChildItem -LiteralPath $crtDir.FullName -Filter "*.dll" -File |
+                Copy-Item -Destination $PayloadDir -Force
+        }
+        foreach ($dll in $vcRuntime) {
+            $target = Join-Path $PayloadDir $dll
+            if (Test-Path -LiteralPath $target -PathType Leaf) {
+                continue
+            }
+            $systemCopy = Join-Path $env:SystemRoot "System32\$dll"
+            if (Test-Path -LiteralPath $systemCopy -PathType Leaf) {
+                Copy-Item -LiteralPath $systemCopy -Destination $target -Force
+            }
+        }
+        $missingRuntime = @($vcRuntime | Where-Object {
+            -not (Test-Path -LiteralPath (Join-Path $PayloadDir $_) -PathType Leaf)
+        })
     }
     if ($missingRuntime.Count -gt 0) {
         Write-Warning ("app-local VC++ runtime missing: {0}. Install the Microsoft Visual C++ 2015-2022 Redistributable (x64) on target machines or rebuild windeployqt output." -f ($missingRuntime -join ", "))
