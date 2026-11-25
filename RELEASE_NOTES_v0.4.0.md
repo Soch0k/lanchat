@@ -20,8 +20,8 @@ Windows-клиента.
 Текущие SHA-256:
 
 ```text
-0d0b98095accfa8da4500a305a528a8cd9aa707240fcb664fa923ac86d7d1de5  LanChat-Setup-Windows10-11-x64.exe
-0a641a0e1adf0b719c34a2b7e269d6db38026ceecc90521ef4c19966a69fae03  LanChat-Server-Windows-x64.exe
+9e1d3606abdc8e86267b8c4e7d52be5bf5b3e6ee0e2b07c5f928796aeef43b48  LanChat-Setup-Windows10-11-x64.exe
+e4090b7164acea1bf916e1a079233d5b6bff020e7a74b3e7b68acad606a8b089  LanChat-Server-Windows-x64.exe
 a5bcd5cde206cb2aa65a46ca333b444f4ccee3bfe87e151e4436ea6c77882eda  LanChat-Android-10plus-debug.apk
 ```
 

@@ -70,7 +70,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 ```
 PE32+ executable for MS Windows 10.00 (console), x86-64, 8 sections
 size: 13 860 864 bytes
-sha256: 0a641a0e1adf0b719c34a2b7e269d6db38026ceecc90521ef4c19966a69fae03
+sha256: e4090b7164acea1bf916e1a079233d5b6bff020e7a74b3e7b68acad606a8b089
 Go 1.27.0, CGO_ENABLED=0, -trimpath -ldflags="-s -w"
 overlay: no
 ```
@@ -178,8 +178,8 @@ dist/windows10/client/SHA256SUMS.txt
 dist/windows10/client/build-info.txt
 ```
 
-Фактический артефакт v0.4.0 (CI run `45556772353`): 39 037 179 байт,
-SHA-256 `0d0b98095accfa8da4500a305a528a8cd9aa707240fcb664fa923ac86d7d1de5`,
+Фактический артефакт v0.4.0 (CI run `45558839110`): 39 032 603 байт,
+SHA-256 `9e1d3606abdc8e86267b8c4e7d52be5bf5b3e6ee0e2b07c5f928796aeef43b48`,
 Qt 6.8.3, MSVC 19.44, `signed=no`. В payload входят Qt6Concurrent.dll и
 app-local VC++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`). Установщик
 приложен к релизу; локально в git бинарник не коммитится.

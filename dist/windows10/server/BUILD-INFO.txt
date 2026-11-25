@@ -2,11 +2,11 @@ product=lanchat-server
 target=windows/amd64
 artifact=lanchat-server.exe
 size_bytes=13860864
-sha256=0a641a0e1adf0b719c34a2b7e269d6db38026ceecc90521ef4c19966a69fae03
+sha256=e4090b7164acea1bf916e1a079233d5b6bff020e7a74b3e7b68acad606a8b089
 go=go1.27.0
 cgo=0
-build_time_utc=2026-11-25T05:54:38Z
-source_commit=bd4c56c2cb1b9d9e32eab1ccd4c2489150f9e534
+build_time_utc=2026-11-25T06:12:19Z
+source_commit=3e4f0480af1b22ffe92a5815e477705e531bdea8
 server_tree_dirty=no
 overlay_used=no
 plain_command=GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../dist/windows10/server/lanchat-server.exe ./cmd/lanchat-server
@@ -37,6 +37,6 @@ go version -m:
 	build	GOOS=windows
 	build	GOAMD64=v1
 	build	vcs=git
-	build	vcs.revision=bd4c56c2cb1b9d9e32eab1ccd4c2489150f9e534
-	build	vcs.time=2026-11-25T05:54:14Z
+	build	vcs.revision=3e4f0480af1b22ffe92a5815e477705e531bdea8
+	build	vcs.time=2026-11-25T06:11:58Z
 	build	vcs.modified=false
