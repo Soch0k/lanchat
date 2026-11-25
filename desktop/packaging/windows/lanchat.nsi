@@ -25,16 +25,16 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.3.0"
+  !define VERSION "0.4.0"
 !endif
 !ifndef VERSION_QUAD
-  !define VERSION_QUAD "0.3.0.0"
+  !define VERSION_QUAD "0.4.0.0"
 !endif
 !ifndef PAYLOAD_DIR
   !define PAYLOAD_DIR "..\..\dist"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "LanChat-Setup-Win10+-${VERSION}.exe"
+  !define OUTFILE "LanChat-Setup-Windows10-11-x64.exe"
 !endif
 
 !define APP_NAME "LanChat"
@@ -72,7 +72,7 @@ VIAddVersionKey "LegalCopyright" "LanChat"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Установка LanChat"
-!define MUI_WELCOMEPAGE_TEXT "LanChat — корпоративный мессенджер для локальной сети.$\r$\n$\r$\nУстановка только для текущего пользователя, без прав администратора.$\r$\n$\r$\nWindows 10/11 x64. Для Windows 7 используйте отдельный установщик LanChat-Setup-Win7.exe."
+!define MUI_WELCOMEPAGE_TEXT "LanChat — корпоративный мессенджер для локальной сети.$\r$\n$\r$\nУстановка только для текущего пользователя, без прав администратора.$\r$\n$\r$\nWindows 10/11 x64. Для Windows 7 используйте отдельный установщик LanChat-Setup-Windows7-x64.exe."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES

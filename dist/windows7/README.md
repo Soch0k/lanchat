@@ -1,16 +1,16 @@
 # Windows 7 SP1 x64 artifacts (legacy)
 
 Состояние на 2026-11-25. В этом Linux-окружении Windows 7-клиент и
-установщик собрать нельзя: нет Qt 5.15.19, MSVC2019 и NSIS. Фейковые
+установщик собрать нельзя: нет Qt 5.15.x, MSVC2019 и NSIS. Фейковые
 EXE/установщики не создавались. GitHub-hosted `windows-2022` собирает только
-modern-клиент; для Win7 нужен self-hosted runner с Qt 5.15.19.
+modern-клиент; для Win7 нужен self-hosted runner с Qt 5.15.x.
 
 ## Что уже есть
 
 Пока **ничего**. Ожидаемые пути после Windows/CI-сборки:
 
 ```
-dist/windows7/client/LanChat-Setup-Win7.exe
+dist/windows7/client/LanChat-Setup-Windows7-x64.exe
 dist/windows7/client/SHA256SUMS.txt
 dist/windows7/client/build-info.txt
 ```
@@ -24,13 +24,14 @@ Server 2016+, поэтому Windows 7 server не поддерживается 
 - Windows 7 **SP1 x64** — целевая ОС; сборка выполняется на Windows x64
   build-машине (Windows 10/11/Server 2019) с MSVC2019. Запуск и smoke —
   обязательно на целевой Win7 SP1.
-- Qt **5.15.19-lts-lgpl**, MSVC2019 x64: Widgets, Network, WebSockets, Sql,
-  Concurrent. Официальные открытые binary-пакеты Qt 5.15 фактически
-  заканчиваются на 5.15.2; 5.15.19 нужно собрать/иметь внутри организации и
-  проверить LGPL-условия. Workflow не скачивает и не выдумывает эту версию.
+- Qt **5.15.x**, MSVC2019 x64: Widgets, Network, WebSockets, Sql,
+  Concurrent. Проще всего использовать официальный **Qt 5.15.2**
+  MSVC2019 x64 — последний открытый binary. **5.15.19-lts-lgpl** нужен,
+  если организация собрала его сама или имеет соответствующую лицензию;
+  скрипт принимает оба варианта.
 - MSVC 2019, toolset **v142**, `cl.exe` 19.2x, `nmake.exe`; в `.pro` уже
   заданы `_WIN32_WINNT=0x0601`, `WINVER=0x0601`.
-- OpenSSL DLL, **точно совместимые** с конкретной сборкой Qt 5.15.19
+- OpenSSL DLL, **точно совместимые** с конкретной сборкой Qt 5.15.x
   (`libssl*.dll`, `libcrypto*.dll`, x64), app-local.
 - NSIS 3.x (`makensis.exe`).
 - app-local CRT: `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`
@@ -46,11 +47,11 @@ Server 2016+, поэтому Windows 7 server не поддерживается 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
   -File .\scripts\windows\build-windows7.ps1 `
-  -QtDir C:\Qt\5.15.19\msvc2019_64 `
-  -OpenSslDir C:\OpenSSL\1.1.1\x64
+  -QtDir C:\Qt\5.15.2\msvc2019_64 `
+  -OpenSslDir C:\OpenSSL\1.1.1w\x64
 ```
 
-Скрипт проверяет ровно Qt 5.15.19, MSVC 2019 (19.2x), x64 PE у Qt/OpenSSL,
+Скрипт проверяет Qt 5.15.x, MSVC 2019 (19.2x), x64 PE у Qt/OpenSSL,
 модули Qt5, OpenSSL, app-local CRT/UCRT, NSIS; собирает release, выполняет
 `windeployqt`, проверяет payload и вызывает `makensis` с `/DARCH=x64`.
 Параметры `-MsvcRuntimeDir` и `-UcrtDir` позволяют указать каталоги CRT
@@ -61,8 +62,8 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 ```powershell
 $env:LANCHAT_SIGN_PFX_PASSWORD = "<password>"
 .\scripts\windows\build-windows7.ps1 `
-  -QtDir C:\Qt\5.15.19\msvc2019_64 `
-  -OpenSslDir C:\OpenSSL\1.1.1\x64 `
+  -QtDir C:\Qt\5.15.2\msvc2019_64 `
+  -OpenSslDir C:\OpenSSL\1.1.1w\x64 `
   -Sign -PfxPath C:\certs\lanchat.pfx `
   -TimestampUrl http://timestamp.example.local
 ```
@@ -71,26 +72,26 @@ $env:LANCHAT_SIGN_PFX_PASSWORD = "<password>"
 
 ```bat
 cd /d <repo>\legacy-win7
-C:\Qt\5.15.19\msvc2019_64\bin\qmake.exe lanchat-win7.pro -spec win32-msvc "CONFIG+=release"
+C:\Qt\5.15.2\msvc2019_64\bin\qmake.exe lanchat-win7.pro -spec win32-msvc "CONFIG+=release"
 nmake /NOLOGO release
 
 mkdir dist-win7
 copy bin\LanChatWin7.exe dist-win7\
-C:\Qt\5.15.19\msvc2019_64\bin\windeployqt.exe --release --compiler-runtime ^
+C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe --release --compiler-runtime ^
   --no-translations --no-opengl-sw dist-win7\LanChatWin7.exe
 
 rem скопировать libssl*.dll/libcrypto*.dll, vcruntime140*.dll, msvcp140.dll,
 rem ucrtbase.dll и api-ms-win-crt-*.dll в dist-win7\
 
 mkdir ..\dist\windows7\client
-"C:\Program Files (x86)\NSIS\makensis.exe" /DVERSION=0.2.0 ^
-  /DVERSION_QUAD=0.2.0.0 /DARCH=x64 /DPAYLOAD_DIR=dist-win7 ^
-  /DOUTFILE=..\dist\windows7\client\LanChat-Setup-Win7.exe ^
+"C:\Program Files (x86)\NSIS\makensis.exe" /DVERSION=0.4.0 ^
+  /DVERSION_QUAD=0.4.0.0 /DARCH=x64 /DPAYLOAD_DIR=dist-win7 ^
+  /DOUTFILE=..\dist\windows7\client\LanChat-Setup-Windows7-x64.exe ^
   packaging\windows\lanchat-win7.nsi
 ```
 
 Установщик per-user: `%LOCALAPPDATA%\LanChatWin7`, без UAC; на Windows 8+
-отказывает и отправляет к `LanChat-Setup-Win10+.exe`. x86 не собирается без
+отказывает и отправляет к `LanChat-Setup-Windows10-11-x64.exe`. x86 не собирается без
 подтверждённого парка 32-битных машин.
 
 ## Обязательные обновления Windows 7
@@ -108,31 +109,29 @@ mkdir ..\dist\windows7\client
 
 ## CI
 
-`.github/workflows/windows.yml`, job `clients`, matrix `windows7`:
+`.github/workflows/windows7.yml` (только ручной запуск):
 
 - `runs-on: [self-hosted, Windows, X64, win7-qt515]`;
-- на runner должен быть установлен Qt 5.15.19 MSVC2019 x64 (по умолчанию
-  `C:\Qt\5.15.19\msvc2019_64`, либо repository variable `QT5_ROOT`),
+- на runner должен быть установлен Qt 5.15.x MSVC2019 x64 (по умолчанию
+  `C:\Qt\5.15.2\msvc2019_64`, либо repository variable `QT5_ROOT`),
   VS2019/v142 и NSIS; OpenSSL DLL — в Qt `bin` или в каталоге из
   repository variable `WIN7_OPENSSL_DIR`;
-- GitHub-hosted `windows-2019` **не** содержит Qt 5.15.19, поэтому сборка
-  туда не перекладывается и доступность не выдумывается;
-- пока self-hosted runner не зарегистрирован, job остаётся в очереди;
-  windows10/server jobs от него не зависят (`fail-fast: false`);
+- GitHub-hosted runners не содержат Qt 5.15.x, поэтому сборка возможна
+  только на своём runner или локально на Windows;
 - artifact: `lanchat-windows7-client`.
 
 ## Проверка и подпись
 
 ```powershell
-Get-FileHash .\dist\windows7\client\LanChat-Setup-Win7.exe -Algorithm SHA256
+Get-FileHash .\dist\windows7\client\LanChat-Setup-Windows7-x64.exe -Algorithm SHA256
 Get-Content .\dist\windows7\client\SHA256SUMS.txt
 ```
 
 ```bat
 signtool sign /fd SHA256 /td SHA256 /tr <RFC3161-url> /f cert.pfx /p <password> LanChatWin7.exe
-signtool sign /fd SHA256 /td SHA256 /tr <RFC3161-url> /f cert.pfx /p <password> LanChat-Setup-Win7.exe
-signtool verify /pa /all /v LanChat-Setup-Win7.exe
-certutil -hashfile LanChat-Setup-Win7.exe SHA256
+signtool sign /fd SHA256 /td SHA256 /tr <RFC3161-url> /f cert.pfx /p <password> LanChat-Setup-Windows7-x64.exe
+signtool verify /pa /all /v LanChat-Setup-Windows7-x64.exe
+certutil -hashfile LanChat-Setup-Windows7-x64.exe SHA256
 ```
 
 Без KB4474419 + KB4490628 подпись SHA-256 на чистой Win7 может не

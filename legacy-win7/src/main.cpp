@@ -4,7 +4,7 @@
 #include <QtGlobal>
 
 #if QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
-#  error "LanChat for Windows 7 requires Qt 5.15.19"
+#  error "LanChat for Windows 7 requires Qt 5.15.x"
 #endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0) && !defined(LANCHAT_QT6_SYNTAX_CHECK)
 #  error "The legacy Windows 7 client must be built with Qt 5.15, not Qt 6"
@@ -70,7 +70,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("LanChat"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("lanchat.local"));
     QCoreApplication::setApplicationName(QStringLiteral("LanChat Win7"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.2.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.0"));
 
     // The UI is Russian-only. QTextCodec is intentionally not used: Qt 6
     // removed it, source files are UTF-8 and all protocol strings are UTF-8.

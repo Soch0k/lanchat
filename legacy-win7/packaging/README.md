@@ -1,7 +1,7 @@
 # Упаковка LanChat для Windows 7
 
-Установщик: **`LanChat-Setup-Win7.exe`**. Только Windows 7 SP1.
-Отдельный артефакт от `LanChat-Setup-Win10+.exe`; не смешивать файлы,
+Установщик: **`LanChat-Setup-Windows7-x64.exe`**. Только Windows 7 SP1.
+Отдельный артефакт от `LanChat-Setup-Windows10-11-x64.exe`; не смешивать файлы,
 зависимости и ветки поддержки.
 
 ## 1. Формат поставки
@@ -13,7 +13,7 @@
 - Основной артефакт — x64. x86 собирается **только** при подтверждённом
   наличии таких машин; это отдельная сборка/упаковка, а не «универсальный»
   exe. Имя x86-артефакта должно явно содержать `x86`
-  (например, `LanChat-Setup-Win7-x86.exe`), чтобы его не поставили на x64 по
+  (например, `LanChat-Setup-Windows7-x86.exe`), чтобы его не поставили на x64 по
   ошибке.
 - Portable zip может публиковаться для диагностики, но штатный путь —
   установщик с uninstaller'ом и подписью.
@@ -23,7 +23,7 @@
 До копирования файлов:
 
 1. Проверить Windows 7 SP1 x64 (или x86 для x86-сборки). На Windows 8+ —
-   остановить установку и показать: «Используйте LanChat-Setup-Win10+.exe».
+   остановить установку и показать: «Используйте LanChat-Setup-Windows10-11-x64.exe».
 2. Проверить разрядность: x64-пакет не ставится в 32-битную ОС и наоборот.
 3. Проверить/предупредить об обновлениях:
    - KB2999226 — UCRT (если не поставлен app-local UCRT);
@@ -65,7 +65,7 @@ ucrtbase.dll                           # app-local UCRT (альтернатив�
 api-ms-win-crt-*.dll                   # полный набор UCRT из Windows SDK
 ```
 
-Сборка Qt 5.15.19 должна включать модули Qt WebSockets и Qt Concurrent
+Сборка Qt 5.15.x должна включать модули Qt WebSockets и Qt Concurrent
 (`-skip` их не отключать). Если Qt собирается из исходников, проверить наличие
 `Qt5WebSockets.dll`/`Qt5Concurrent.dll` до упаковки.
 
@@ -87,7 +87,7 @@ Qt-библиотек, offer исходников Qt. Статически ли�
 
 ## 4. OpenSSL
 
-- OpenSSL DLL должны **точно соответствовать** сборке Qt 5.15.19: тот же
+- OpenSSL DLL должны **точно соответствовать** сборке Qt 5.15.x: тот же
   major/ABI, та же архитектура, тот же набор патчей. Смешивание OpenSSL 1.1.1
   и 3.x недопустимо.
 - Класть `libssl`/`libcrypto` рядом с exe (app-local), не полагаться на
@@ -144,36 +144,36 @@ app-local, он должен быть полным; если prerequisite — п
 ## 7. Подпись SHA-256
 
 Подписывать оба исполняемых артефакта: `LanChatWin7.exe` и
-`LanChat-Setup-Win7.exe` (желательно также сгенерированный uninstaller).
+`LanChat-Setup-Windows7-x64.exe` (желательно также сгенерированный uninstaller).
 Использовать сертификат Code Signing с EKU и SHA-256.
 
 ```bat
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
     /f cert.pfx /p <password> LanChatWin7.exe
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
-    /f cert.pfx /p <password> LanChat-Setup-Win7.exe
+    /f cert.pfx /p <password> LanChat-Setup-Windows7-x64.exe
 ```
 
 - `/tr` — RFC3161 timestamp-сервер компании; пример условный.
 - SHA-1 fallback **не делать**. На Win7 без KB4474419+KB4490628 подпись
   SHA-256 может не проверяться — это требование к ОС, а не повод ослаблять
   подпись.
-- Проверка: `signtool verify /pa /all /v LanChat-Setup-Win7.exe`; дополнительно
+- Проверка: `signtool verify /pa /all /v LanChat-Setup-Windows7-x64.exe`; дополнительно
   `Get-AuthenticodeSignature` в PowerShell на Win7 VM.
 - Хранить сертификат/пароль в защищённом CI-хранилище, не в репозитории.
 
 Публиковать SHA-256 установщика отдельным файлом/в release notes:
 
 ```bat
-certutil -hashfile LanChat-Setup-Win7.exe SHA256
+certutil -hashfile LanChat-Setup-Windows7-x64.exe SHA256
 ```
 
-На Linux для проверки артефакта: `sha256sum LanChat-Setup-Win7.exe`.
+На Linux для проверки артефакта: `sha256sum LanChat-Setup-Windows7-x64.exe`.
 Пользователь должен сверять хэш/подпись до запуска.
 
 ## 8. Версионирование и feature-freeze
 
-- Версия установщика и приложения совпадают (`0.2.0` в текущем legacy-клиенте).
+- Версия установщика и приложения совпадают (`0.4.0` в текущем legacy-клиенте).
 - Legacy-клиент заморожен по функциям: релизы только для совместимости с
   протоколом и критических security-исправлений.
 - Не публиковать legacy-сборку как «новый основной клиент» и не добавлять
@@ -186,17 +186,17 @@ certutil -hashfile LanChat-Setup-Win7.exe SHA256
 Скрипт: `packaging/windows/lanchat-win7.nsi`. Он **не компилировался** в этом
 окружении (нет `makensis`); проверены структура, секции и переменные.
 
-Сборка payload (Windows, Qt 5.15.19 + MSVC2019 x64):
+Сборка payload (Windows, Qt 5.15.x + MSVC2019 x64):
 
 ```bat
 cd <repo>\legacy-win7
-C:\Qt\5.15.19\msvc2019_64\bin\qmake.exe lanchat.pro
+C:\Qt\5.15.2\msvc2019_64\bin\qmake.exe lanchat.pro
 nmake /NOLOGO release
 
 rmdir /S /Q dist-win7
 mkdir dist-win7
 copy bin\LanChatWin7.exe dist-win7\
-C:\Qt\5.15.19\msvc2019_64\bin\windeployqt.exe ^
+C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe ^
   --release --no-translations --no-opengl-sw dist-win7\LanChatWin7.exe
 ```
 
@@ -213,30 +213,30 @@ C:\Qt\5.15.19\msvc2019_64\bin\windeployqt.exe ^
 ```bat
 cd <repo>\legacy-win7
 "C:\Program Files (x86)\NSIS\makensis.exe" ^
-  /DVERSION=0.2.0 ^
-  /DVERSION_QUAD=0.2.0.0 ^
+  /DVERSION=0.4.0 ^
+  /DVERSION_QUAD=0.4.0.0 ^
   /DARCH=x64 ^
   /DPAYLOAD_DIR=dist-win7 ^
   packaging\windows\lanchat-win7.nsi
 
 rem x86 — только при наличии реальных 32-битных машин:
 "C:\Program Files (x86)\NSIS\makensis.exe" ^
-  /DVERSION=0.2.0 /DVERSION_QUAD=0.2.0.0 ^
+  /DVERSION=0.4.0 /DVERSION_QUAD=0.4.0.0 ^
   /DARCH=x86 ^
-  /DOUTFILE=LanChat-Setup-Win7-x86.exe ^
+  /DOUTFILE=LanChat-Setup-Windows7-x86.exe ^
   /DPAYLOAD_DIR=dist-win7-x86 ^
   packaging\windows\lanchat-win7.nsi
 ```
 
-Результат: `LanChat-Setup-Win7.exe` (x64) или
-`LanChat-Setup-Win7-x86.exe`. Установка — `%LOCALAPPDATA%\LanChatWin7`, без
+Результат: `LanChat-Setup-Windows7-x64.exe` (x64) или
+`LanChat-Setup-Windows7-x86.exe`. Установка — `%LOCALAPPDATA%\LanChatWin7`, без
 UAC; настройки — `HKCU\Software\LanChat\LanChat Win7`, автозапуск —
 `HKCU\...\Run\LanChatWin7`, uninstall-запись — `...\Uninstall\LanChatWin7`.
 Каталог `%LOCALAPPDATA%\LanChat` modern-клиента не затрагивается.
 
 Preflight установщика:
 
-- отказ на Windows 8+ («используйте LanChat-Setup-Win10+.exe»);
+- отказ на Windows 8+ («используйте LanChat-Setup-Windows10-11-x64.exe»);
 - требует build 7601 (Win7 SP1) и точную разрядность артефакта;
 - проверяет наличие пакетов KB2999226 (UCRT), KB4474419 (SHA-2),
   KB4490628 (servicing stack), KB3140245 (TLS 1.2) по ключам
@@ -256,9 +256,9 @@ Preflight установщика:
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
   /f cert.pfx /p <password> LanChatWin7.exe
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
-  /f cert.pfx /p <password> LanChat-Setup-Win7.exe
-signtool verify /pa /all /v LanChat-Setup-Win7.exe
-certutil -hashfile LanChat-Setup-Win7.exe SHA256
+  /f cert.pfx /p <password> LanChat-Setup-Windows7-x64.exe
+signtool verify /pa /all /v LanChat-Setup-Windows7-x64.exe
+certutil -hashfile LanChat-Setup-Windows7-x64.exe SHA256
 ```
 
 Feature-freeze: этот установщик — только для совместимости с протоколом и

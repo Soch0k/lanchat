@@ -1,6 +1,6 @@
 name: Windows 7 legacy client
 
-# Manual only: requires a self-hosted Windows x64 runner with Qt 5.15.19
+# Manual only: requires a self-hosted Windows x64 runner with Qt 5.15.x
 # MSVC2019 and NSIS preinstalled. This runner is intentionally not provisioned
 # by GitHub-hosted images.
 on:
@@ -28,15 +28,15 @@ jobs:
         with:
           arch: x64
           toolset: "14.2"
-      - name: Check Qt 5.15.19 provisioning
+      - name: Check Qt 5.15.x provisioning
         env:
           QT5_ROOT: ${{ vars.QT5_ROOT }}
         run: |
           $qt = $env:QT5_ROOT
-          if (-not $qt) { $qt = "C:\Qt\5.15.19\msvc2019_64" }
+          if (-not $qt) { $qt = "C:\Qt\5.15.2\msvc2019_64" }
           $qmake = Join-Path $qt "bin\qmake.exe"
           if (-not (Test-Path -LiteralPath $qmake -PathType Leaf)) {
-            throw "Qt 5.15.19-lts-lgpl is not provisioned at '$qt'. Set QT5_ROOT or install it on the self-hosted runner."
+            throw "Qt 5.15.x is not provisioned at '$qt'. Set QT5_ROOT or install Qt 5.15.2/5.15.19 MSVC2019 x64 on the self-hosted runner."
           }
           $utf8 = New-Object System.Text.UTF8Encoding($false)
           [IO.File]::AppendAllText($env:GITHUB_ENV, "QT5_ROOT=$qt`n", $utf8)

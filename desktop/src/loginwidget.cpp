@@ -1,6 +1,5 @@
 #include "loginwidget.h"
 
-#include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -9,6 +8,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -75,22 +75,34 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username,
     subtitle->setObjectName(QStringLiteral("loginSubtitle"));
     subtitle->setWordWrap(true);
 
-    auto *form = new QFormLayout;
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    form->setHorizontalSpacing(12);
-    form->setVerticalSpacing(10);
+    // Подписи над полями, а не в отдельной колонке QFormLayout: на Windows
+    // при 125/150% масштабировании колонка полей получала разную ширину.
+    auto *form = new QVBoxLayout;
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setSpacing(6);
+
+    auto addField = [card, form](const QString &labelText, QLineEdit *edit) {
+        auto *label = new QLabel(labelText, card);
+        label->setObjectName(QStringLiteral("loginFieldLabel"));
+        label->setBuddy(edit);
+        edit->setMinimumHeight(32);
+        edit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        form->addWidget(label);
+        form->addWidget(edit);
+    };
 
     m_usernameEdit = new QLineEdit(username, card);
     m_usernameEdit->setObjectName(QStringLiteral("loginUsername"));
     m_usernameEdit->setPlaceholderText(QStringLiteral("Имя пользователя"));
     m_usernameEdit->setClearButtonEnabled(true);
-    form->addRow(QStringLiteral("Имя пользователя:"), m_usernameEdit);
+    addField(QStringLiteral("Имя пользователя"), m_usernameEdit);
+    form->addSpacing(8);
 
     m_passwordEdit = new QLineEdit(card);
     m_passwordEdit->setObjectName(QStringLiteral("loginPassword"));
     m_passwordEdit->setPlaceholderText(QStringLiteral("Пароль"));
     m_passwordEdit->setEchoMode(QLineEdit::Password);
-    form->addRow(QStringLiteral("Пароль:"), m_passwordEdit);
+    addField(QStringLiteral("Пароль"), m_passwordEdit);
 
     auto *hint = new QLabel(
         QStringLiteral("Пароль не сохраняется. Refresh-токен хранится в "
@@ -114,7 +126,8 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username,
     m_loginButton = new QPushButton(QStringLiteral("Войти"), card);
     m_loginButton->setObjectName(QStringLiteral("loginSubmitButton"));
     m_loginButton->setDefault(true);
-    m_loginButton->setMinimumWidth(110);
+    m_loginButton->setMinimumWidth(140);
+    m_loginButton->setMinimumHeight(34);
     buttonsLayout->addWidget(m_loginButton);
 
     m_settingsButton = new QToolButton(card);
@@ -143,6 +156,7 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username,
         "QFrame#loginCard { border: 1px solid palette(mid); border-radius: 12px; }"
         "QLabel#loginTitle { font-size: 26px; font-weight: 600; }"
         "QLabel#loginSubtitle { color: palette(dark); }"
+        "QLabel#loginFieldLabel { font-weight: 600; }"
         "QLabel#loginHint { color: palette(dark); font-size: 11px; }"));
 
     setTabOrder(m_usernameEdit, m_passwordEdit);

@@ -9,20 +9,20 @@ self-hosted runner и в релизе отсутствует.
 
 | Цель | ОС | Сборочный хост | Toolchain | Артефакт | Состояние |
 |---|---|---|---|---|---|
-| Modern client | Windows 10/11 x64 | `windows-2022` GitHub Actions | VS2022/MSVC v143, Qt 6.8.3 MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup.exe` | **собран и приложен к v0.3.0**; unsigned, smoke не выполнен |
-| Legacy client | Windows 7 SP1 x64 | Windows x64 с VS2019 | MSVC2019 v142, Qt 5.15.19-lts-lgpl MSVC2019 x64, qmake/nmake, NSIS 3 | `dist/windows7/client/LanChat-Setup-Win7.exe` | **не собран**; нужен self-hosted runner |
+| Modern client | Windows 10/11 x64 | `windows-2022` GitHub Actions | VS2022/MSVC v143, Qt 6.8.3 MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe` | **собран и приложен к v0.3.0**; unsigned, smoke не выполнен |
+| Legacy client | Windows 7 SP1 x64 | Windows x64 с VS2019 | MSVC2019 v142, Qt 5.15.x MSVC2019 x64 (5.15.2 или 5.15.19), qmake/nmake, NSIS 3 | `dist/windows7/client/LanChat-Setup-Windows7-x64.exe` | **не собран**; нужен self-hosted runner |
 | Server | Windows 10/11 x64 | Linux (cross) | Go 1.27, `windows/amd64`, CGO off | `dist/windows10/server/lanchat-server.exe` | собран; Wine smoke; реальная Windows не проверена |
 | Server | Windows 7 | — | — | — | **не поддерживается**: Go 1.21+ требует Win10/Server 2016+ |
 
-Клиенты — два разных продукта. Нельзя ставить `LanChat-Setup-Win7.exe` на
+Клиенты — два разных продукта. Нельзя ставить `LanChat-Setup-Windows7-x64.exe` на
 Windows 10/11 или выдавать modern-сборку за legacy. Modern-установщик
 отказывает на Windows 7, legacy-установщик отказывает на Windows 8+.
 
 ## 2. Файлы сборки
 
 ```
-scripts/windows/build-windows10.ps1   modern client + LanChat-Setup.exe
-scripts/windows/build-windows7.ps1    legacy client + LanChat-Setup-Win7.exe
+scripts/windows/build-windows10.ps1   modern client + LanChat-Setup-Windows10-11-x64.exe
+scripts/windows/build-windows7.ps1    legacy client + LanChat-Setup-Windows7-x64.exe
 scripts/windows/build-common.ps1      общие проверки, PE, NSIS, подпись
 scripts/windows/build-server-windows.sh  Windows server cross-compile
 scripts/windows/go/disk_unix.go       legacy overlay fallback (не используется)
@@ -173,7 +173,7 @@ powershell -NoProfile -ExecutionPolicy Bypass `
 Выход:
 
 ```
-dist/windows10/client/LanChat-Setup.exe
+dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe
 dist/windows10/client/SHA256SUMS.txt
 dist/windows10/client/build-info.txt
 ```
@@ -203,7 +203,7 @@ C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe --release --compiler-runtime ^
 mkdir ..\dist\windows10\client
 "C:\Program Files (x86)\NSIS\makensis.exe" /DVERSION=0.3.0 ^
   /DVERSION_QUAD=0.3.0.0 /DPAYLOAD_DIR=dist ^
-  /DOUTFILE=..\dist\windows10\client\LanChat-Setup.exe ^
+  /DOUTFILE=..\dist\windows10\client\LanChat-Setup-Windows10-11-x64.exe ^
   packaging\windows\lanchat.nsi
 ```
 
@@ -214,20 +214,20 @@ mkdir ..\dist\windows10\client
 
 ## 5. Legacy client (Windows 7 SP1 x64)
 
-### 5.1 Qt 5.15.19-lts-lgpl
+### 5.1 Qt 5.15.x
 
-Официальные открытые binary-пакеты Qt 5.15 фактически заканчиваются на
-5.15.2. **5.15.19-lts-lgpl не скачивается этим workflow**: организация
-должна собрать/предоставить Qt 5.15.19 MSVC2019 x64 и проверить лицензионные
-условия LGPL для конкретного LTS-среза. Скрипт требует ровно `5.15.19` и
-падает на другой версии. Если LTS-срез коммерческий, лицензионный план
-меняется — это решение не принимается CI.
+Официальные открытые binary-пакеты Qt 5.15 заканчиваются на **5.15.2**.
+Это практичный вариант для локальной сборки Win7. **5.15.19-lts-lgpl**
+не скачивается workflow: организация должна собрать/предоставить его сама и
+проверить лицензионные условия. Скрипт принимает любой Qt 5.15.x (>= 5.15.2)
+и предупреждает, если версия не 5.15.19. Если LTS-срез коммерческий,
+лицензионный план меняется — это решение не принимается CI.
 
 ### 5.2 Toolchain
 
 - MSVC 2019, toolset v142, `cl.exe` 19.2x, x64.
 - `_WIN32_WINNT=0x0601`, `WINVER=0x0601` уже в `lanchat-win7.pro`.
-- OpenSSL DLL, точно совместимые с Qt 5.15.19 (major/ABI/архитектура/патчи);
+- OpenSSL DLL, точно совместимые с Qt 5.15.x (major/ABI/архитектура/патчи);
   OpenSSL 1.1.1 EOL — нужен поддерживаемый/пропатченный вариант и отдельное
   решение по лицензии/поддержке. Не смешивать 1.1.1 и 3.x.
 - App-local CRT предпочтителен: `vcruntime140.dll`, `vcruntime140_1.dll`,
@@ -240,18 +240,18 @@ mkdir ..\dist\windows10\client
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass `
   -File .\scripts\windows\build-windows7.ps1 `
-  -QtDir C:\Qt\5.15.19\msvc2019_64 `
-  -OpenSslDir C:\OpenSSL\1.1.1\x64
+  -QtDir C:\Qt\5.15.2\msvc2019_64 `
+  -OpenSslDir C:\OpenSSL\1.1.1w\x64
 ```
 
-Проверки: Qt 5.15.19, `win32-msvc`, PE x64 у `Qt5Core.dll`, MSVC 19.2x,
+Проверки: Qt 5.15.x, `win32-msvc`, PE x64 у `Qt5Core.dll`, MSVC 19.2x,
 обязательные Qt5-модули, `platforms\qwindows.dll`, OpenSSL x64, app-local
 CRT/UCRT (если найдены), NSIS. Затем qmake/nmake, `windeployqt --release
 --compiler-runtime --no-translations --no-opengl-sw`, проверка payload,
 `makensis /DARCH=x64`. Выход:
 
 ```
-dist/windows7/client/LanChat-Setup-Win7.exe
+dist/windows7/client/LanChat-Setup-Windows7-x64.exe
 dist/windows7/client/SHA256SUMS.txt
 dist/windows7/client/build-info.txt
 ```
@@ -281,7 +281,7 @@ smoke.
 - WSS pin проверяется после handshake; для строгой модели используйте
   CA-pin и сетевую изоляцию.
 - Qt 5.15 и Win7 EOL; нужен план вывода и security-патчи.
-- Реальная сборка/линковка Qt 5.15.19/MSVC2019 в этом окружении не
+- Реальная сборка/линковка Qt 5.15.x/MSVC2019 в этом окружении не
   выполнялась.
 
 ## 6. CI
@@ -291,24 +291,25 @@ smoke.
 | Job | Runner | Что делает |
 |---|---|---|
 | `clients` / `windows10` | `windows-2022` | Qt 6.8.3 MSVC2022 + `qtwebsockets`, MSVC 2022, NSIS, installer + checksums |
-| `clients` / `windows7` | `[self-hosted, Windows, X64, win7-qt515]` | проверяет Qt 5.15.19/VS2019, собирает legacy installer |
+| `windows7` (workflow `windows7.yml`, manual) | `[self-hosted, Windows, X64, win7-qt515]` | проверяет Qt 5.15.x/VS2019, собирает legacy installer |
 | `server-windows` | `ubuntu-latest` | Go cross-compile Windows server, `SHA256SUMS`, artifact |
 
 ### 6.1 Windows 7 runner
 
-GitHub-hosted `windows-2019` не содержит Qt 5.15.19, поэтому job не
+GitHub-hosted `windows-2019` не содержит Qt 5.15.x, поэтому job не
 притворяется, что она есть. Нужен self-hosted Windows x64 runner с:
 
-- Qt 5.15.19 MSVC2019 x64 в `C:\Qt\5.15.19\msvc2019_64` или в
+- Qt 5.15.x MSVC2019 x64 в `C:\Qt\5.15.2\msvc2019_64` или в
   repository variable `QT5_ROOT`;
 - Visual Studio 2019 / v142 и Windows SDK;
 - NSIS 3.x;
 - OpenSSL DLL, совместимые с Qt, в Qt `bin` или в каталоге из repository
   variable `WIN7_OPENSSL_DIR` (workflow передаёт его как `-OpenSslDir`).
 
-Пока runner не зарегистрирован, job остаётся в очереди. `fail-fast: false`
-не блокирует windows10/server. Не заменяйте 5.15.19 на 5.15.2 ради зелёного
-CI: это другой LTS-срез и другой артефакт.
+Workflow `windows7.yml` запускается вручную и не влияет на windows10/server.
+GitHub-hosted runners не содержат Qt 5.15.x, поэтому job возможен только на
+своём runner или локально на Windows. Qt 5.15.2 и 5.15.19 — разные срезы:
+версия Qt фиксируется в `build-info.txt`.
 
 ### 6.2 Signing в CI
 
@@ -328,9 +329,9 @@ PFX во временный файл runner и удаляет его в `always(
 
 ### 6.3 Artifacts
 
-- `lanchat-windows10-client` — `LanChat-Setup.exe`, `SHA256SUMS.txt`,
+- `lanchat-windows10-client` — `LanChat-Setup-Windows10-11-x64.exe`, `SHA256SUMS.txt`,
   `build-info.txt`.
-- `lanchat-windows7-client` — `LanChat-Setup-Win7.exe`, checksums, info.
+- `lanchat-windows7-client` — `LanChat-Setup-Windows7-x64.exe`, checksums, info.
 - `lanchat-windows10-server` — server EXE, checksums, `BUILD-INFO.txt`,
   known issues/smoke evidence (если файлы есть в `dist/`).
 
@@ -346,14 +347,14 @@ Windows Code Signing, SHA-256 + RFC3161 timestamp. Подписывать оба
 
 ```bat
 signtool sign /fd SHA256 /td SHA256 /tr <RFC3161-url> ^
-  /f cert.pfx /p <password> LanChat-Setup.exe
-signtool verify /pa /all /v LanChat-Setup.exe
-certutil -hashfile LanChat-Setup.exe SHA256
+  /f cert.pfx /p <password> LanChat-Setup-Windows10-11-x64.exe
+signtool verify /pa /all /v LanChat-Setup-Windows10-11-x64.exe
+certutil -hashfile LanChat-Setup-Windows10-11-x64.exe SHA256
 ```
 
 ```powershell
-Get-AuthenticodeSignature .\LanChat-Setup.exe
-Get-FileHash .\LanChat-Setup.exe -Algorithm SHA256
+Get-AuthenticodeSignature .\LanChat-Setup-Windows10-11-x64.exe
+Get-FileHash .\LanChat-Setup-Windows10-11-x64.exe -Algorithm SHA256
 ```
 
 - SHA-1 fallback не делать. На Win7 без KB4474419 + KB4490628 SHA-256
@@ -380,9 +381,9 @@ Windows-пункты выше.
 
 ## 9. Что не сделано и почему
 
-- `dist/windows10/client/LanChat-Setup.exe` собран в CI и приложен к релизу,
+- `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe` собран в CI и приложен к релизу,
   но не подписан и не прошёл smoke на чистой Windows 10/11 VM.
-- `dist/windows7/client/LanChat-Setup-Win7.exe` отсутствует: нет Qt 5.15.19,
+- `dist/windows7/client/LanChat-Setup-Windows7-x64.exe` отсутствует: нет Qt 5.15.x,
   MSVC2019 и NSIS; self-hosted runner не зарегистрирован.
 - Windows 7 server отсутствует: Go 1.21+ не поддерживает Win7.
 - Server EXE собран чисто, без overlay, и запускается с обычным локальным

@@ -10,7 +10,7 @@
 #       -QtDir C:\Qt\6.8.3\msvc2022_64
 #
 # Output:
-#   dist\windows10\client\LanChat-Setup.exe
+#   dist\windows10\client\LanChat-Setup-Windows10-11-x64.exe
 #   dist\windows10\client\SHA256SUMS.txt
 #   dist\windows10\client\build-info.txt
 #
@@ -71,7 +71,7 @@ if (-not [IO.Path]::IsPathRooted($OutputDir)) {
 }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$InstallerPath = Join-Path $OutputDir "LanChat-Setup.exe"
+$InstallerPath = Join-Path $OutputDir "LanChat-Setup-Windows10-11-x64.exe"
 
 $QtRoot = Resolve-QtRoot $QtDir
 $QMake = Join-Path $QtRoot "bin\qmake.exe"
@@ -331,7 +331,7 @@ try {
         "product=lanchat-modern-desktop",
         "version=$Version",
         "target=windows10/11-x64",
-        "installer=LanChat-Setup.exe",
+        "installer=LanChat-Setup-Windows10-11-x64.exe",
         "installer_size_bytes=$((Get-Item -LiteralPath $InstallerPath).Length)",
         "installer_sha256=$installerHash",
         "payload_exe_sha256=$payloadHash",

@@ -2,18 +2,18 @@
 #
 # Required host: Windows x64 build machine with:
 #   * Visual Studio 2019 / MSVC v142 x64 (cl.exe 19.2x and nmake.exe in PATH)
-#   * Qt 5.15.19-lts-lgpl MSVC2019 x64, Widgets/Network/WebSockets/Sql/Concurrent
-#     (official open-source binary packages stop at 5.15.2; 5.15.19 must be
-#      built or provisioned by the organisation, see docs/13-windows-builds.md)
+#   * Qt 5.15.x MSVC2019 x64, Widgets/Network/WebSockets/Sql/Concurrent
+#     (5.15.2 is the last official open-source binary; 5.15.19-lts-lgpl is
+#      optional/recommended when the organisation has a matching licence)
 #   * OpenSSL DLLs that exactly match the Qt build (libssl/libcrypto)
 #   * NSIS 3.x (makensis.exe)
 #
 # Usage (from the repository root):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\build-windows7.ps1 `
-#       -QtDir C:\Qt\5.15.19\msvc2019_64 -OpenSslDir C:\OpenSSL\1.1.1\x64
+#       -QtDir C:\Qt\5.15.2\msvc2019_64 -OpenSslDir C:\OpenSSL\1.1.1w\x64
 #
 # Output:
-#   dist\windows7\client\LanChat-Setup-Win7.exe
+#   dist\windows7\client\LanChat-Setup-Windows7-x64.exe
 #   dist\windows7\client\SHA256SUMS.txt
 #   dist\windows7\client\build-info.txt
 #
@@ -77,7 +77,7 @@ if (-not [IO.Path]::IsPathRooted($OutputDir)) {
 }
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$InstallerPath = Join-Path $OutputDir "LanChat-Setup-Win7.exe"
+$InstallerPath = Join-Path $OutputDir "LanChat-Setup-Windows7-x64.exe"
 
 $QtRoot = Resolve-QtRoot $QtDir
 $QMake = Join-Path $QtRoot "bin\qmake.exe"
@@ -86,8 +86,12 @@ Require-File $QMake "qmake"
 Require-File $WinDeployQt "windeployqt"
 
 $QtVersion = Get-QtVersion $QMake
+$QtVersionValue = [version]$QtVersion
+if ($QtVersionValue -lt [version]"5.15.2" -or $QtVersionValue -ge [version]"5.16.0") {
+    Fail "Qt 5.15.x is required for the Windows 7 client; found $QtVersion. Use Qt 5.15.2 MSVC2019 x64 (official open-source build) or 5.15.19-lts-lgpl if licensed."
+}
 if ($QtVersion -ne "5.15.19") {
-    Fail "Qt 5.15.19-lts-lgpl is required; found $QtVersion. Official open-source binaries stop at 5.15.2. Build/provision 5.15.19, then pass -QtDir C:\Qt\5.15.19\msvc2019_64."
+    Write-Warning "Qt $QtVersion is supported for the Win7 client; 5.15.19-lts-lgpl is recommended if your licence provides it."
 }
 $XSpec = Get-QtXSpec $QMake
 if ($XSpec -notlike "win32-msvc*") {
@@ -186,10 +190,16 @@ try {
     $payloadExe = Join-Path $PayloadDir "LanChatWin7.exe"
     Copy-Item -LiteralPath $exe.FullName -Destination $payloadExe -Force
 
-    Write-Step "windeployqt (Qt 5.15.19)"
+    Write-Step "windeployqt (Qt $QtVersion)"
     & $WinDeployQt --release --compiler-runtime --no-translations --no-opengl-sw $payloadExe
     if ($LASTEXITCODE -ne 0) {
         Fail "windeployqt failed with exit code $LASTEXITCODE"
+    }
+    # QtConcurrent::run is template-only; windeployqt может не положить
+    # Qt5Concurrent.dll, хотя модуль слинкован. Копируем явно.
+    $concurrentDll = Join-Path $QtRoot "bin\Qt5Concurrent.dll"
+    if (Test-Path -LiteralPath $concurrentDll -PathType Leaf) {
+        Copy-Item -LiteralPath $concurrentDll -Destination $PayloadDir -Force
     }
 
     $requiredPayload = @(
@@ -246,7 +256,7 @@ try {
         }
     }
     if (-not $sslFile -or -not $cryptoFile) {
-        Fail "libssl*.dll and libcrypto*.dll not found. Pass -OpenSslDir with OpenSSL build compatible with Qt 5.15.19."
+        Fail "libssl*.dll and libcrypto*.dll not found. Pass -OpenSslDir with OpenSSL 1.1.1 x64 DLLs compatible with your Qt 5.15.x build."
     }
     Require-PeMachine $sslFile.FullName 0x8664 "x64"
     Require-PeMachine $cryptoFile.FullName 0x8664 "x64"
@@ -358,7 +368,7 @@ try {
         "product=lanchat-legacy-win7",
         "version=$Version",
         "target=windows7-sp1-x64",
-        "installer=LanChat-Setup-Win7.exe",
+        "installer=LanChat-Setup-Windows7-x64.exe",
         "installer_size_bytes=$((Get-Item -LiteralPath $InstallerPath).Length)",
         "installer_sha256=$installerHash",
         "payload_exe_sha256=$payloadHash",

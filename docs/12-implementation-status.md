@@ -50,7 +50,7 @@
 - Qt 5.15 `.pro`, C++17, отдельный installer-план; syntax-check против Qt 6.12.
 - Реальные чаты/WS, файлы upload/download, saved, tasks, pins, RDP-меню, refresh, TLS CA/pin.
 - Real-server smoke на Qt6: login/refresh/chat/files/tasks/WS/saved/RDP — PASS.
-- **Не проверено:** реальная Qt 5.15.19 + MSVC2019 + Win7 сборка/линковка, installer, balloon/autostart/DPI/AV.
+- **Не проверено:** реальная Qt 5.15.x + MSVC2019 + Win7 сборка/линковка, installer, balloon/autostart/DPI/AV.
 
 ### Android (`android/`)
 
@@ -77,8 +77,8 @@
 ## 3. Windows test artifacts
 
 - `dist/windows10/server/lanchat-server.exe` — реальный Windows x64 server, Go cross-build, Wine smoke; SHA-256 в `dist/windows10/server/SHA256SUMS`.
-- `dist/windows10/client/LanChat-Setup.exe` — собран GitHub Actions (Qt 6.8.3/MSVC2022/NSIS), SHA-256 `719a2c75…26fa3`, приложен к релизу; не подписан.
-- `dist/windows7/client/LanChat-Setup-Win7.exe` — **не собран**; требуется Windows + Qt 5.15.19/MSVC2019/NSIS.
+- `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe` — собран GitHub Actions (Qt 6.8.3/MSVC2022/NSIS), SHA-256 `719a2c75…26fa3`, приложен к релизу; не подписан.
+- `dist/windows7/client/LanChat-Setup-Windows7-x64.exe` — **не собран**; требуется Windows + Qt 5.15.x/MSVC2019/NSIS.
 - Точные пути/требования: `docs/13-windows-builds.md`, `dist/windows10/README.md`, `dist/windows7/README.md`.
 
 ## 4. Как проверить

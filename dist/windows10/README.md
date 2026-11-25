@@ -63,7 +63,7 @@ lanchat-server.exe
 
 ## Клиентский установщик
 
-`client/LanChat-Setup.exe` **собран** в GitHub Actions (run `45552437299`,
+`client/LanChat-Setup-Windows10-11-x64.exe` **собран** в GitHub Actions (run `45552437299`,
 job `windows-2022`, Qt 6.8.3 MSVC2022, NSIS). Файл приложен к релизу
 [v0.3.0](https://github.com/Soch0k/lanchat/releases/tag/v0.3.0).
 
@@ -79,7 +79,7 @@ Concurrent/Svg), platform/SQLite/TLS-плагины, app-local VC++ runtime.
 подписан**, smoke на чистой Windows 10/11 не выполнялся.
 
 ```
-dist/windows10/client/LanChat-Setup.exe
+dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe
 dist/windows10/client/SHA256SUMS.txt
 dist/windows10/client/build-info.txt
 ```
@@ -135,7 +135,7 @@ C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe --release --compiler-runtime ^
 mkdir ..\dist\windows10\client
 "C:\Program Files (x86)\NSIS\makensis.exe" /DVERSION=0.3.0 ^
   /DVERSION_QUAD=0.3.0.0 /DPAYLOAD_DIR=dist ^
-  /DOUTFILE=..\dist\windows10\client\LanChat-Setup.exe ^
+  /DOUTFILE=..\dist\windows10\client\LanChat-Setup-Windows10-11-x64.exe ^
   packaging\windows\lanchat.nsi
 ```
 
@@ -152,9 +152,9 @@ checksums и artifact `lanchat-windows10-client`. Подпись включае�
 ## Подпись и публикация
 
 ```bat
-signtool sign /fd SHA256 /td SHA256 /tr <RFC3161-url> /f cert.pfx /p <password> LanChat-Setup.exe
-signtool verify /pa /all /v LanChat-Setup.exe
-certutil -hashfile LanChat-Setup.exe SHA256
+signtool sign /fd SHA256 /td SHA256 /tr <RFC3161-url> /f cert.pfx /p <password> LanChat-Setup-Windows10-11-x64.exe
+signtool verify /pa /all /v LanChat-Setup-Windows10-11-x64.exe
+certutil -hashfile LanChat-Setup-Windows10-11-x64.exe SHA256
 ```
 
 Подписывать нужно и `lanchat.exe` внутри payload, и установщик; SHA-1

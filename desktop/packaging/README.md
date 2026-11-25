@@ -2,10 +2,10 @@
 
 Область действия: **только** modern-клиент из `desktop/` (Qt 6.8+, C++17).
 
-- Windows **10/11 x64** → `LanChat-Setup-Win10+-<version>.exe` (NSIS, per-user).
+- Windows **10/11 x64** → `LanChat-Setup-Windows10-11-x64.exe` (NSIS, per-user).
 - Linux **x86_64** → `LanChat-<version>-x86_64.AppImage`.
 - **Windows 7 сюда не входит.** Для Win7 — отдельный legacy-клиент
-  (`legacy-win7/`), Qt 5.15 и `LanChat-Setup-Win7.exe`.
+  (`legacy-win7/`), Qt 5.15 и `LanChat-Setup-Windows7-x64.exe`.
 
 Готовые заготовки: `windows/lanchat.nsi`, `linux/build-appimage.sh`,
 `linux/lanchat.desktop`, `linux/lanchat.svg`. Иконки `.ico` для Windows пока
@@ -72,13 +72,13 @@ C:\Qt\6.8.0\msvc2022_64\bin\windeployqt.exe ^
 ```bat
 cd /d <repo>\desktop
 "C:\Program Files (x86)\NSIS\makensis.exe" ^
-  /DVERSION=0.3.0 ^
-  /DVERSION_QUAD=0.3.0.0 ^
+  /DVERSION=0.4.0 ^
+  /DVERSION_QUAD=0.4.0.0 ^
   /DPAYLOAD_DIR=dist ^
   packaging\windows\lanchat.nsi
 ```
 
-Результат по умолчанию: `desktop\LanChat-Setup-Win10+-0.3.0.exe`
+Результат по умолчанию: `desktop\LanChat-Setup-Windows10-11-x64.exe`
 (переопределяется `/DOUTFILE=...`). `PAYLOAD_DIR` можно задать абсолютным
 путём; в скрипте нет путей вида `C:\Users\...`.
 
@@ -116,9 +116,9 @@ LanChat вручную перед обновлением/удалением.
 
 ```bat
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
-  /f cert.pfx /p <password> LanChat-Setup-Win10+-0.3.0.exe
-signtool verify /pa /all /v LanChat-Setup-Win10+-0.3.0.exe
-certutil -hashfile LanChat-Setup-Win10+-0.3.0.exe SHA256
+  /f cert.pfx /p <password> LanChat-Setup-Windows10-11-x64.exe
+signtool verify /pa /all /v LanChat-Setup-Windows10-11-x64.exe
+certutil -hashfile LanChat-Setup-Windows10-11-x64.exe SHA256
 ```
 
 - Подписывать и установщик, и `lanchat.exe` (и по возможности uninstaller).
@@ -230,7 +230,7 @@ chmod +x LanChat-0.3.0-x86_64.AppImage
 
 ## 3. Общие требования к релизу
 
-- Артефакты: `LanChat-Setup-Win10+-<version>.exe`, AppImage, SHA-256,
+- Артефакты: `LanChat-Setup-Windows10-11-x64.exe`, AppImage, SHA-256,
   release notes, SBOM; portable zip — опционально.
 - Один номер версии в `lanchat.pro` (`VERSION`) и артефактах.
 - Подпись Windows: SHA-256 + timestamp; Linux: checksum + подпись релиза,

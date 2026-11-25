@@ -2,20 +2,20 @@
 
 Script: `lanchat-win7.nsi`. Full packaging context: `../README.md`.
 
-Separate artifact from `LanChat-Setup-Win10+.exe`. Do not mix Qt 5/Qt 6 DLLs,
+Separate artifact from `LanChat-Setup-Windows10-11-x64.exe`. Do not mix Qt 5/Qt 6 DLLs,
 payload directories, signing identities, or support branches.
 
-## Build payload (Windows, Qt 5.15.19 + MSVC2019)
+## Build payload (Windows, Qt 5.15.x + MSVC2019)
 
 ```bat
 cd <repo>\legacy-win7
-C:\Qt\5.15.19\msvc2019_64\bin\qmake.exe lanchat.pro
+C:\Qt\5.15.2\msvc2019_64\bin\qmake.exe lanchat.pro
 nmake /NOLOGO release
 
 rmdir /S /Q dist-win7
 mkdir dist-win7
 copy bin\LanChatWin7.exe dist-win7\
-C:\Qt\5.15.19\msvc2019_64\bin\windeployqt.exe ^
+C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe ^
   --release --no-translations --no-opengl-sw dist-win7\LanChatWin7.exe
 ```
 
@@ -30,30 +30,30 @@ are present, and that `libssl`/`libcrypto` exactly match the Qt build. Remove
 ```bat
 cd <repo>\legacy-win7
 "C:\Program Files (x86)\NSIS\makensis.exe" ^
-  /DVERSION=0.2.0 ^
-  /DVERSION_QUAD=0.2.0.0 ^
+  /DVERSION=0.4.0 ^
+  /DVERSION_QUAD=0.4.0.0 ^
   /DARCH=x64 ^
   /DPAYLOAD_DIR=dist-win7 ^
   packaging\windows\lanchat-win7.nsi
 
 rem x86: only when real 32-bit machines exist; separate artifact name
 "C:\Program Files (x86)\NSIS\makensis.exe" ^
-  /DVERSION=0.2.0 /DVERSION_QUAD=0.2.0.0 ^
+  /DVERSION=0.4.0 /DVERSION_QUAD=0.4.0.0 ^
   /DARCH=x86 ^
-  /DOUTFILE=LanChat-Setup-Win7-x86.exe ^
+  /DOUTFILE=LanChat-Setup-Windows7-x86.exe ^
   /DPAYLOAD_DIR=dist-win7-x86 ^
   packaging\windows\lanchat-win7.nsi
 ```
 
-Output: `LanChat-Setup-Win7.exe` (x64) or
-`LanChat-Setup-Win7-x86.exe`. Install dir:
+Output: `LanChat-Setup-Windows7-x64.exe` (x64) or
+`LanChat-Setup-Windows7-x86.exe`. Install dir:
 `%LOCALAPPDATA%\LanChatWin7`; settings:
 `HKCU\Software\LanChat\LanChat Win7`; autostart:
 `HKCU\...\Run\LanChatWin7`; uninstall key: `...\Uninstall\LanChatWin7`.
 
 Preflight checks:
 
-- Windows 7 only; Windows 8+ is sent to `LanChat-Setup-Win10+.exe`;
+- Windows 7 only; Windows 8+ is sent to `LanChat-Setup-Windows10-11-x64.exe`;
 - build 7601 / SP1 required;
 - exact architecture of the artifact;
 - advisory KB check for KB2999226 (UCRT), KB4474419 (SHA-2), KB4490628
@@ -71,9 +71,9 @@ Sign `LanChatWin7.exe` and the installer with SHA-256 + RFC3161 timestamp:
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
   /f cert.pfx /p <password> LanChatWin7.exe
 signtool sign /fd SHA256 /td SHA256 /tr http://timestamp.example.local ^
-  /f cert.pfx /p <password> LanChat-Setup-Win7.exe
-signtool verify /pa /all /v LanChat-Setup-Win7.exe
-certutil -hashfile LanChat-Setup-Win7.exe SHA256
+  /f cert.pfx /p <password> LanChat-Setup-Windows7-x64.exe
+signtool verify /pa /all /v LanChat-Setup-Windows7-x64.exe
+certutil -hashfile LanChat-Setup-Windows7-x64.exe SHA256
 ```
 
 Without KB4474419 + KB4490628 a clean Win7 may not validate a SHA-256

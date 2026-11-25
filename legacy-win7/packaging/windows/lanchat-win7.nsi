@@ -1,7 +1,7 @@
 ﻿; LanChat legacy client — per-user Windows 7 SP1 installer.
 ;
-; This is a SEPARATE product from LanChat-Setup-Win10+.exe:
-;   * binary: LanChatWin7.exe (Qt 5.15.19, MSVC 2019, x64 by default)
+; This is a SEPARATE product from LanChat-Setup-Windows10-11-x64.exe:
+;   * binary: LanChatWin7.exe (Qt 5.15.x, MSVC 2019, x64 by default)
 ;   * Qt 5, OpenSSL 1.1.1-compatible app-local DLLs, app-local CRT
 ;   * feature-frozen: protocol compatibility and critical security fixes only
 ;
@@ -9,8 +9,8 @@
 ; packaging/README.md and packaging/windows/README.md.
 ;
 ; Compile:
-;   makensis /DVERSION=0.2.0 /DARCH=x64 /DPAYLOAD_DIR=dist-win7 packaging/windows/lanchat-win7.nsi
-;   makensis /DVERSION=0.2.0 /DARCH=x86 /DOUTFILE=LanChat-Setup-Win7-x86.exe ...
+;   makensis /DVERSION=0.4.0 /DARCH=x64 /DPAYLOAD_DIR=dist-win7 packaging/windows/lanchat-win7.nsi
+;   makensis /DVERSION=0.4.0 /DARCH=x86 /DOUTFILE=LanChat-Setup-Windows7-x86.exe ...
 ;
 ; Never put a code-signing certificate or password in this script.
 
@@ -25,10 +25,10 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.2.0"
+  !define VERSION "0.4.0"
 !endif
 !ifndef VERSION_QUAD
-  !define VERSION_QUAD "0.2.0.0"
+  !define VERSION_QUAD "0.4.0.0"
 !endif
 !ifndef ARCH
   !define ARCH "x64"
@@ -37,7 +37,7 @@ ManifestDPIAware true
   !define PAYLOAD_DIR "..\..\dist-win7"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "LanChat-Setup-Win7.exe"
+  !define OUTFILE "LanChat-Setup-Windows7-x64.exe"
 !endif
 
 !define APP_NAME "LanChat для Windows 7"
@@ -73,7 +73,7 @@ VIAddVersionKey "LegalCopyright" "LanChat"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Установка LanChat для Windows 7"
-!define MUI_WELCOMEPAGE_TEXT "Отдельный legacy-клиент для Windows 7 SP1 x64.$\r$\n$\r$\nФункции заморожены: только совместимость с протоколом и критические исправления безопасности. Это не основной клиент; для Windows 10/11 используйте LanChat-Setup-Win10+.exe.$\r$\n$\r$\nУстановка только для текущего пользователя, без прав администратора."
+!define MUI_WELCOMEPAGE_TEXT "Отдельный legacy-клиент для Windows 7 SP1 x64.$\r$\n$\r$\nФункции заморожены: только совместимость с протоколом и критические исправления безопасности. Это не основной клиент; для Windows 10/11 используйте LanChat-Setup-Windows10-11-x64.exe.$\r$\n$\r$\nУстановка только для текущего пользователя, без прав администратора."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
@@ -106,7 +106,7 @@ FunctionEnd
 
 Function .onInit
   ${If} ${AtLeastWin8}
-    MessageBox MB_ICONSTOP|MB_OK "Этот установщик предназначен только для Windows 7 SP1.$\r$\n$\r$\nДля Windows 8/10/11 используйте LanChat-Setup-Win10+.exe."
+    MessageBox MB_ICONSTOP|MB_OK "Этот установщик предназначен только для Windows 7 SP1.$\r$\n$\r$\nДля Windows 8/10/11 используйте LanChat-Setup-Windows10-11-x64.exe."
     Abort
   ${EndIf}
 
@@ -120,11 +120,11 @@ Function .onInit
   ; an x86 package on x64 (or vice versa).
   ${If} ${RunningX64}
     StrCmp "${ARCH}" "x64" arch_ok
-    MessageBox MB_ICONSTOP|MB_OK "Это x86-установщик. На 64-разрядной Windows 7 используйте LanChat-Setup-Win7.exe (x64)."
+    MessageBox MB_ICONSTOP|MB_OK "Это x86-установщик. На 64-разрядной Windows 7 используйте LanChat-Setup-Windows7-x64.exe (x64)."
     Abort
   ${Else}
     StrCmp "${ARCH}" "x86" arch_ok
-    MessageBox MB_ICONSTOP|MB_OK "Это x64-установщик. На 32-разрядной Windows 7 используйте LanChat-Setup-Win7-x86.exe."
+    MessageBox MB_ICONSTOP|MB_OK "Это x64-установщик. На 32-разрядной Windows 7 используйте LanChat-Setup-Windows7-x86.exe."
     Abort
   ${EndIf}
 arch_ok:

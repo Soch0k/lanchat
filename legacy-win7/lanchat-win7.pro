@@ -1,9 +1,10 @@
 # LanChat legacy client for Windows 7 SP1.
-# Build: Qt 5.15.19-lts-lgpl, MSVC 2019 (v142), C++17, x64 by default.
+# Build: Qt 5.15.x MSVC 2019 (v142), C++17, x64 by default.
+# 5.15.2 is the last official open-source binary; 5.15.19 if licensed.
 # This project intentionally uses Qt Widgets only: Win7 has no reliable
 # OpenGL/QML stack and the client must stay feature-frozen and small.
 #
-# Qt 5.15 is the only supported release toolchain. The optional
+# Qt 5.15.x is the only supported release toolchain. The optional
 # CONFIG+=qt6_syntax_check switch exists solely to compile-check the sources
 # against a newer Qt on CI/Linux; it must never be used for a Win7 artifact.
 
@@ -11,7 +12,7 @@ QT += widgets network websockets sql concurrent
 
 TEMPLATE = app
 TARGET = LanChatWin7
-VERSION = 0.2.0
+VERSION = 0.4.0
 
 CONFIG += c++17 warn_on
 CONFIG -= app_bundle

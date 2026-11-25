@@ -1,19 +1,15 @@
 name: Windows builds
 
 # Windows 10/11 client: GitHub-hosted windows-2022 + Qt 6.8 LTS (MSVC2022).
-# Windows 7 client: self-hosted Windows x64 runner with Qt 5.15.19-lts-lgpl
-# MSVC2019 preinstalled. Qt 5.15.19 is not available as an official
-# open-source binary and is not installed by this workflow. See
-# docs/13-windows-builds.md. The windows7 matrix entry stays queued until a
-# runner with the labels below is registered; fail-fast is disabled so the
-# windows10 and server jobs still run.
+# Windows 7 client: manual workflow in windows7.yml, self-hosted Windows x64
+# runner with Qt 5.15.x (5.15.2 or 5.15.19) and MSVC2019 preinstalled.
 #
 # Signing is optional. Configure repository secrets/variables:
 #   secret   WINDOWS_SIGN_PFX_BASE64     base64 of a PFX (Code Signing, SHA-256)
 #   secret   WINDOWS_SIGN_PFX_PASSWORD   PFX password
 #   variable WINDOWS_SIGN_TIMESTAMP_URL  RFC3161 timestamp URL
-#   variable QT5_ROOT                    Qt 5.15.19 prefix (optional; defaults
-#                                        to C:\Qt\5.15.19\msvc2019_64)
+#   variable QT5_ROOT                    Qt 5.15.x prefix (optional; defaults
+#                                        to C:\Qt\5.15.2\msvc2019_64)
 #   variable WIN7_OPENSSL_DIR            OpenSSL x64 DLL directory (optional;
 #                                        otherwise Qt's bin directory is used)
 # Without signing secrets the installers are produced unsigned; they must not

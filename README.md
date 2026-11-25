@@ -30,7 +30,20 @@
 | [app-debug.apk](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/app-debug.apk) | Android 10+ debug APK |
 | [SHA256SUMS](https://github.com/Soch0k/lanchat/releases/download/v0.3.0/SHA256SUMS) | Контрольные суммы Windows-файлов |
 
-Установщик Windows 7 (`LanChat-Setup-Win7.exe`) в релиз не входит: его нужно собрать на Windows с Qt 5.15.19/MSVC2019 по [docs/13-windows-builds.md](docs/13-windows-builds.md). Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
+Установщик Windows 7 в релиз v0.3.0 не входит: его нужно собрать на Windows с Qt 5.15.x/MSVC2019 по [docs/13-windows-builds.md](docs/13-windows-builds.md).
+
+### Имена файлов следующего релиза
+
+Начиная со следующего релиза платформа указывается прямо в имени:
+
+| Файл | Платформа |
+|---|---|
+| `LanChat-Setup-Windows10-11-x64.exe` | Windows 10/11 x64 |
+| `LanChat-Setup-Windows7-x64.exe` | Windows 7 SP1 x64 |
+| `LanChat-Server-Windows-x64.exe` | Windows 10/11 x64 server |
+| `LanChat-Android-10plus-debug.apk` | Android 10+ (debug) |
+
+Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
 
 ## Ключевые решения
 

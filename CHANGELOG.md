@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.4.0 — 2026-11-25
+
+### Исправлено
+
+- Экран входа modern-клиента: подписи над полями, одинаковая ширина логина и
+  пароля, корректное поведение при 125/150% DPI на Windows.
+
+### Сборка и релизы
+
+- Платформенные имена артефактов: `LanChat-Setup-Windows10-11-x64.exe`,
+  `LanChat-Setup-Windows7-x64.exe`, `LanChat-Server-Windows-x64.exe`,
+  `LanChat-Android-10plus-debug.apk`.
+- Windows 7: поддержка Qt 5.15.2 (open-source binary) и 5.15.19-lts-lgpl;
+  принудительное копирование `Qt5Concurrent.dll` в payload.
+- Добавлен `scripts/windows/collect-release.ps1` для сборки комплекта релиза
+  с явными именами и `SHA256SUMS.txt`.
+- Добавлена инструкция `docs/14-windows-local-build-and-release.md`.
+- Версия desktop/legacy/server/Android — `0.4.0`.
+
 ## v0.3.0 — 2026-11-25
 
 Первый публичный тестовый срез LAN-мессенджера.
