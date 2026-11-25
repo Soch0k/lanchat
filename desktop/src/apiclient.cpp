@@ -3282,7 +3282,7 @@ QString ApiClient::serverErrorMessage(int httpStatus, const QByteArray &body,
                 messages.append(fieldMessage);
             }
         }
-        for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
             const QString fieldMessage = it.value().toString().trimmed();
             if (!fieldMessage.isEmpty() && !messages.contains(fieldMessage)) {
                 messages.append(fieldMessage);
