@@ -181,6 +181,38 @@ gh release create v0.4.0 --repo Soch0k/lanchat ^
 - какой APK для Android;
 - что файлы не подписаны и являются тестовыми.
 
+### 8.1 Если релиз уже опубликован, а Win7 собрали позже
+
+Например, v0.4.0 уже опубликован с Win10/Android/server, а Win7 installer
+появился после сборки. Добавить только его:
+
+```bat
+gh release upload v0.4.0 ^
+  dist\windows7\client\LanChat-Setup-Windows7-x64.exe ^
+  --repo Soch0k/lanchat
+```
+
+Затем обновить `SHA256SUMS.txt` в релизе:
+
+```bat
+certutil -hashfile dist\windows7\client\LanChat-Setup-Windows7-x64.exe SHA256
+```
+
+Скачайте `SHA256SUMS.txt` из релиза, добавьте строку
+
+```text
+<sha256>  LanChat-Setup-Windows7-x64.exe
+```
+
+и загрузите файл обратно через GitHub UI или:
+
+```bat
+gh release upload v0.4.0 SHA256SUMS.txt --repo Soch0k/lanchat --clobber
+```
+
+В release notes замените фразу «Windows 7 installer добавляется после
+сборки» на фактическое имя файла и SHA-256.
+
 ## 9. Что ещё нужно для production
 
 - Code signing сертификат SHA-256 + RFC3161 timestamp.
