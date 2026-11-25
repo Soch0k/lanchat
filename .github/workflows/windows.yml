@@ -49,6 +49,9 @@ env:
 jobs:
   clients:
     name: ${{ matrix.name }}
+    # Win7 needs a self-hosted Qt 5.15 runner; do not leave a queued job on
+    # every push. Trigger it manually once the runner is registered.
+    if: matrix.id == 'windows10' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:

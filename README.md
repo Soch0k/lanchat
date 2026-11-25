@@ -1,5 +1,7 @@
 # LAN Messenger / «Месенджер»
 
+**Релизы:** [v0.3.0](https://github.com/Soch0k/lanchat/releases/tag/v0.3.0) · **CI:** [Windows builds](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · **Windows build guide:** [docs/13-windows-builds.md](docs/13-windows-builds.md)
+
 **Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server собран, Windows-клиенты требуют Windows-сборки.
 
 ## Что это
