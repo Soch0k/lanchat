@@ -51,7 +51,6 @@ jobs:
     name: ${{ matrix.name }}
     # Win7 needs a self-hosted Qt 5.15 runner; do not leave a queued job on
     # every push. Trigger it manually once the runner is registered.
-    if: ${{ matrix.id == 'windows10' || github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -62,10 +61,6 @@ jobs:
             name: Windows 10/11 x64 client (Qt 6.8 LTS, MSVC2022)
             runner: windows-2022
             artifact: lanchat-windows10-client
-          - id: windows7
-            name: Windows 7 SP1 x64 legacy client (Qt 5.15.19, MSVC2019)
-            runner: [self-hosted, Windows, X64, win7-qt515]
-            artifact: lanchat-windows7-client
     env:
       SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
       LANCHAT_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}

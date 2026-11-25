@@ -1,0 +1,64 @@
+name: Windows 7 legacy client
+
+# Manual only: requires a self-hosted Windows x64 runner with Qt 5.15.19
+# MSVC2019 and NSIS preinstalled. This runner is intentionally not provisioned
+# by GitHub-hosted images.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows7:
+    name: Windows 7 SP1 x64 legacy client
+    runs-on: [self-hosted, Windows, X64, win7-qt515]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    env:
+      SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+      LANCHAT_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+      LANCHAT_SIGN_TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
+      WIN7_OPENSSL_DIR: ${{ vars.WIN7_OPENSSL_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.2"
+      - name: Check Qt 5.15.19 provisioning
+        env:
+          QT5_ROOT: ${{ vars.QT5_ROOT }}
+        run: |
+          $qt = $env:QT5_ROOT
+          if (-not $qt) { $qt = "C:\Qt\5.15.19\msvc2019_64" }
+          $qmake = Join-Path $qt "bin\qmake.exe"
+          if (-not (Test-Path -LiteralPath $qmake -PathType Leaf)) {
+            throw "Qt 5.15.19-lts-lgpl is not provisioned at '$qt'. Set QT5_ROOT or install it on the self-hosted runner."
+          }
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "QT5_ROOT=$qt`n", $utf8)
+      - name: Prepare signing certificate (optional)
+        if: env.SIGN_PFX_BASE64 != ''
+        run: |
+          $bytes = [Convert]::FromBase64String(($env:SIGN_PFX_BASE64 -replace '\s',''))
+          $path = Join-Path $env:RUNNER_TEMP "lanchat-sign.pfx"
+          [IO.File]::WriteAllBytes($path, $bytes)
+          $utf8 = New-Object System.Text.UTF8Encoding($false)
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "SIGN_PFX_PATH=$path`n", $utf8)
+      - name: Build and package
+        run: |
+          $params = @{ OutputDir = "dist\windows7\client"; QtDir = $env:QT5_ROOT }
+          if ($env:WIN7_OPENSSL_DIR) { $params.OpenSslDir = $env:WIN7_OPENSSL_DIR }
+          if ($env:SIGN_PFX_PATH) { $params.Sign = $true; $params.PfxPath = $env:SIGN_PFX_PATH }
+          .\scripts\windows\build-windows7.ps1 @params
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lanchat-windows7-client
+          path: |
+            dist/windows7/client/LanChat-Setup*.exe
+            dist/windows7/client/SHA256SUMS.txt
+            dist/windows7/client/build-info.txt
+          if-no-files-found: error
