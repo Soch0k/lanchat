@@ -161,7 +161,7 @@ dist\windows7\client\build-info.txt
 ```bat
 powershell -NoProfile -ExecutionPolicy Bypass ^
   -File scripts\windows\collect-release.ps1 ^
-  -Version 0.4.0
+  -Version 0.4.1
 ```
 
 Скрипт скопирует файлы в `dist\release` под именами из таблицы и создаст
@@ -174,9 +174,9 @@ powershell -NoProfile -ExecutionPolicy Bypass ^
 Через GitHub CLI:
 
 ```bat
-gh release create v0.4.0 --repo Soch0k/lanchat ^
-  --title "LanChat v0.4.0" ^
-  --notes-file RELEASE_NOTES_v0.4.0.md ^
+gh release create v0.4.1 --repo Soch0k/lanchat ^
+  --title "LanChat v0.4.1" ^
+  --notes-file RELEASE_NOTES_v0.4.1.md ^
   dist\release\*
 ```
 
@@ -190,11 +190,11 @@ gh release create v0.4.0 --repo Soch0k/lanchat ^
 
 ### 8.1 Если релиз уже опубликован, а Win7 собрали позже
 
-Например, v0.4.0 уже опубликован с Win10/Android/server, а Win7 installer
+Например, v0.4.1 уже опубликован с Win10/Android/server, а Win7 installer
 появился после сборки. Добавить только его:
 
 ```bat
-gh release upload v0.4.0 ^
+gh release upload v0.4.1 ^
   dist\windows7\client\LanChat-Setup-Windows7-x64.exe ^
   --repo Soch0k/lanchat
 ```
@@ -214,7 +214,7 @@ certutil -hashfile dist\windows7\client\LanChat-Setup-Windows7-x64.exe SHA256
 и загрузите файл обратно через GitHub UI или:
 
 ```bat
-gh release upload v0.4.0 SHA256SUMS.txt --repo Soch0k/lanchat --clobber
+gh release upload v0.4.1 SHA256SUMS.txt --repo Soch0k/lanchat --clobber
 ```
 
 В release notes замените фразу «Windows 7 installer добавляется после
