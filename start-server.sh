@@ -41,9 +41,12 @@ TLS_HOSTS="${LANCHAT_TLS_HOSTS:-$PUBLIC_HOST,localhost,127.0.0.1}"
 if [[ -f "$PID_FILE" ]]; then
     old_pid="$(tr -d '[:space:]' < "$PID_FILE" 2>/dev/null || true)"
     if [[ "$old_pid" =~ ^[0-9]+$ ]] && kill -0 "$old_pid" 2>/dev/null; then
-        say "Сервер уже запущен (PID $old_pid)."
-        say "Лог: $LOG"
-        exit 0
+        old_cmdline="$(tr '\0' ' ' < "/proc/$old_pid/cmdline" 2>/dev/null || true)"
+        if [[ "$old_cmdline" == *"lanchat-server"* ]]; then
+            say "Сервер уже запущен (PID $old_pid)."
+            say "Лог: $LOG"
+            exit 0
+        fi
     fi
     rm -f "$PID_FILE"
 fi
