@@ -2,13 +2,13 @@
 
 Состояние на 2026-11-25. Windows 7-клиент **собран** в GitHub Actions
 `windows-2022` с Qt 5.15.2 MSVC2019 x64 (toolset v142) и приложен к релизу
-v0.4.2. Локальная сборка на Windows остаётся запасным вариантом.
+v0.5.0. Локальная сборка на Windows остаётся запасным вариантом.
 
 ## Что уже есть
 
 ```
-Размер:  36 562 956 байт
-SHA-256: 00420185db70dd54f1e90d70847ee305ce67bf1b2d5b40e5d4325cdc83e5eb02
+Размер:  36 563 686 байт
+SHA-256: e4609015d4717a4819e51a1af65f3e11dcdd5c7db456434bc779035211ca10e4
 Qt:      5.15.2 MSVC2019 x64
 MSVC:    19.29.30159 (v142)
 ```
@@ -21,7 +21,7 @@ dist/windows7/client/SHA256SUMS.txt
 dist/windows7/client/build-info.txt
 ```
 
-Скачать: [LanChat-Setup-Windows7-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.4.2/LanChat-Setup-Windows7-x64.exe).
+Скачать: [LanChat-Setup-Windows7-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.5.0/LanChat-Setup-Windows7-x64.exe).
 
 `dist/windows7/server/` намеренно отсутствует: Go 1.27 требует Windows 10 /
 Server 2016+, поэтому Windows 7 server не поддерживается и не обещается.

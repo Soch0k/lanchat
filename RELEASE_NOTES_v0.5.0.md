@@ -13,6 +13,15 @@
 | `LanChat-Android-10plus-debug.apk` | **Android 10+** |
 | `SHA256SUMS.txt` | Контрольные суммы |
 
+SHA-256:
+
+```text
+ef48b0657c175cb0e41b6e97ea6be0b85d1bb7d34844b7db68ec38aa53a706f6  LanChat-Setup-Windows10-11-x64.exe
+e4609015d4717a4819e51a1af65f3e11dcdd5c7db456434bc779035211ca10e4  LanChat-Setup-Windows7-x64.exe
+1377a3c326c27ab804c61bf8751307e0541a9662df00cca74de084b5ba335350  LanChat-Server-Windows-x64.exe
+0084f662703e0a80545d318563f4b3df1460deb556e14f508ace2e6ffda58371  LanChat-Android-10plus-debug.apk
+```
+
 ## Удаление пользователей
 
 В desktop-админке появилась кнопка **«Удалить…»**.
