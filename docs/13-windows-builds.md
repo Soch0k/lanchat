@@ -326,7 +326,7 @@ PFX во временный файл runner и удаляет его в `always(
 - `lanchat-windows10-server` — server EXE, checksums, `BUILD-INFO.txt`,
   known issues/smoke evidence (если файлы есть в `dist/`).
 
-`lanchat-windows10-client` и `lanchat-windows7-client` собраны 2026-11-25 и приложены к релизу v0.4.1.
+`lanchat-windows10-client` и `lanchat-windows7-client` собраны 2026-11-26 и приложены к релизу v0.4.1.
 Artifacts CI не равны production-релизу: нужен smoke на целевой ОС, подпись
 и проверка checksums на машине пользователя.
 
