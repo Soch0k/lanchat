@@ -12,6 +12,25 @@ import java.time.Instant
 class ProtocolJsonTest {
 
     @Test
+    fun parsesServerUserListContract() {
+        val page = ProtocolJson.parseUserPage(
+            JSONObject(
+                """
+                {
+                  "users": [
+                    {"id": "u1", "username": "ivanov", "full_name": "Иван", "role": "employee"},
+                    {"id": "u2", "username": "petrov", "full_name": "Пётр", "role": "manager"}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(2, page.items.size)
+        assertEquals("ivanov", page.items[0].username)
+        assertEquals("Пётр", page.items[1].fullName)
+    }
+
+    @Test
     fun parsesChatFixture() {
         val chat = ProtocolJson.parseChat(
             JSONObject(

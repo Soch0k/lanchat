@@ -65,7 +65,7 @@ QLabel *mutedLabel(const QString &text, QWidget *parent)
 {
     auto *label = new QLabel(text, parent);
     label->setWordWrap(true);
-    label->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    label->setStyleSheet(QStringLiteral("color: palette(text);"));
     return label;
 }
 
@@ -284,7 +284,7 @@ public:
         m_error = new QLabel(this);
         m_error->setObjectName(QStringLiteral("adminUserDialogError"));
         m_error->setWordWrap(true);
-        m_error->setStyleSheet(QStringLiteral("color: #B3261E;"));
+        m_error->setStyleSheet(QStringLiteral("color: #EF5350;"));
         m_error->hide();
         layout->addWidget(m_error);
         layout->addStretch(1);
@@ -551,11 +551,11 @@ public:
         layout->addWidget(m_table, 1);
 
         m_status = new QLabel(QStringLiteral("Загрузка сессий…"), this);
-        m_status->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        m_status->setStyleSheet(QStringLiteral("color: palette(text);"));
         layout->addWidget(m_status);
         m_error = new QLabel(this);
         m_error->setWordWrap(true);
-        m_error->setStyleSheet(QStringLiteral("color: #B3261E;"));
+        m_error->setStyleSheet(QStringLiteral("color: #EF5350;"));
         m_error->hide();
         layout->addWidget(m_error);
 
@@ -850,7 +850,7 @@ AdminPage::AdminPage(ApiClient *api, QWidget *parent)
                 m_storageRun->setStyleSheet(
                     run.error.isEmpty()
                         ? QStringLiteral("color: palette(text);")
-                        : QStringLiteral("color: #B3261E;"));
+                        : QStringLiteral("color: #EF5350;"));
                 if (run.status == QStringLiteral("running")) {
                     QTimer::singleShot(2000, this, [this]() {
                         if (m_admin) {
@@ -951,14 +951,14 @@ void AdminPage::setupUi()
     header->addStretch(1);
     auto *onlyAdmin = new QLabel(
         QStringLiteral("Только для роли admin"), this);
-    onlyAdmin->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    onlyAdmin->setStyleSheet(QStringLiteral("color: palette(text);"));
     header->addWidget(onlyAdmin);
     root->addLayout(header);
 
     m_accessLabel = new QLabel(
         QStringLiteral("Раздел доступен только администратору."), this);
     m_accessLabel->setWordWrap(true);
-    m_accessLabel->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_accessLabel->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_accessLabel->hide();
     root->addWidget(m_accessLabel);
 
@@ -1092,12 +1092,12 @@ QWidget *AdminPage::createUsersTab()
     layout->addLayout(actions);
 
     m_usersStatus = new QLabel(tab);
-    m_usersStatus->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    m_usersStatus->setStyleSheet(QStringLiteral("color: palette(text);"));
     layout->addWidget(m_usersStatus);
 
     m_usersError = new QLabel(tab);
     m_usersError->setWordWrap(true);
-    m_usersError->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_usersError->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_usersError->hide();
     layout->addWidget(m_usersError);
 
@@ -1175,7 +1175,7 @@ QWidget *AdminPage::createStorageTab()
         editor->setSingleStep(0.5);
         quotaGrid->addWidget(editor, row, 1);
         auto *bytesLabel = new QLabel(QStringLiteral("0 Б"), quotaBox);
-        bytesLabel->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        bytesLabel->setStyleSheet(QStringLiteral("color: palette(text);"));
         quotaGrid->addWidget(bytesLabel, row, 2);
         *spin = editor;
         *bytes = bytesLabel;
@@ -1260,7 +1260,7 @@ QWidget *AdminPage::createStorageTab()
 
     m_storageError = new QLabel(content);
     m_storageError->setWordWrap(true);
-    m_storageError->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_storageError->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_storageError->hide();
     layout->addWidget(m_storageError);
     layout->addStretch(1);
@@ -1382,11 +1382,11 @@ QWidget *AdminPage::createAuditTab()
     auditLayout->addWidget(m_auditTable, 1);
 
     m_auditStatus = new QLabel(audit);
-    m_auditStatus->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    m_auditStatus->setStyleSheet(QStringLiteral("color: palette(text);"));
     auditLayout->addWidget(m_auditStatus);
     m_auditError = new QLabel(audit);
     m_auditError->setWordWrap(true);
-    m_auditError->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_auditError->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_auditError->hide();
     auditLayout->addWidget(m_auditError);
     m_auditMoreButton =
@@ -1442,7 +1442,7 @@ QWidget *AdminPage::createStatusPanel()
     auto addRow = [&](int row, const QString &label, QLabel **value,
                       const QString &objectName) {
         auto *name = new QLabel(label, card);
-        name->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        name->setStyleSheet(QStringLiteral("color: palette(text);"));
         grid->addWidget(name, row, 0, Qt::AlignRight | Qt::AlignTop);
         auto *labelValue = new QLabel(QStringLiteral("—"), card);
         labelValue->setObjectName(objectName);
@@ -1482,7 +1482,7 @@ QWidget *AdminPage::createStatusPanel()
     m_statusError = new QLabel(panel);
     m_statusError->setObjectName(QStringLiteral("adminStatusError"));
     m_statusError->setWordWrap(true);
-    m_statusError->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_statusError->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_statusError->hide();
     layout->addWidget(m_statusError);
     layout->addWidget(mutedLabel(
@@ -2070,8 +2070,8 @@ void AdminPage::updateStorageSummary()
         AdminRules::quotaVolumeWarningText(quota, extra, volume));
     m_storageWarning->setStyleSheet(
         AdminRules::quotaVolumeWarning(quota, extra, volume)
-            ? QStringLiteral("color: #B26A00;")
-            : QStringLiteral("color: palette(mid);"));
+            ? QStringLiteral("color: #FFB74D;")
+            : QStringLiteral("color: palette(text);"));
 
     QString blocked;
     if (m_usage.uploadsBlocked || m_storage.uploadsBlocked) {
@@ -2094,7 +2094,7 @@ void AdminPage::updateStorageSummary()
     }
     m_storageBlocked->setText(blocked);
     m_storageBlocked->setVisible(!blocked.isEmpty());
-    m_storageBlocked->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_storageBlocked->setStyleSheet(QStringLiteral("color: #EF5350;"));
 
     if (m_storageLoaded) {
         m_storageUsageLabel->setText(
@@ -2220,7 +2220,7 @@ void AdminPage::runCleanup()
     }
     m_storageError->hide();
     m_storageRun->setText(QStringLiteral("Очистка запускается…"));
-    m_storageRun->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    m_storageRun->setStyleSheet(QStringLiteral("color: palette(text);"));
     setBusy(true);
     m_api->adminCleanup(QStringLiteral("Ручной запуск из desktop"));
 }
@@ -2336,7 +2336,7 @@ void AdminPage::requestStatus()
     m_statusRequested = true;
     m_statusError->hide();
     m_statusState->setText(QStringLiteral("Загрузка…"));
-    m_statusState->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    m_statusState->setStyleSheet(QStringLiteral("color: palette(text);"));
     m_api->adminFetchStatus();
 }
 
@@ -2377,19 +2377,19 @@ void AdminPage::applyServerStatus(const AdminServerStatus &status)
                    : QStringLiteral("—")));
     m_statusState->setStyleSheet(
         status.status == QStringLiteral("ok")
-            ? QStringLiteral("color: #1E7A34; font-weight: 600;")
+            ? QStringLiteral("color: #66BB6A; font-weight: 600;")
             : (status.status == QStringLiteral("degraded")
-                   ? QStringLiteral("color: #B26A00; font-weight: 600;")
-                   : QStringLiteral("color: palette(mid);")));
+                   ? QStringLiteral("color: #FFB74D; font-weight: 600;")
+                   : QStringLiteral("color: palette(text);")));
     const QString dbColor = status.db == QStringLiteral("ok")
-        ? QStringLiteral("color: #1E7A34;")
-        : QStringLiteral("color: #B3261E;");
+        ? QStringLiteral("color: #66BB6A;")
+        : QStringLiteral("color: #EF5350;");
     m_statusDb->setStyleSheet(dbColor);
     const QString storageColor = status.storage == QStringLiteral("ok")
-        ? QStringLiteral("color: #1E7A34;")
+        ? QStringLiteral("color: #66BB6A;")
         : (status.storage == QStringLiteral("warning")
-               ? QStringLiteral("color: #B26A00;")
-               : QStringLiteral("color: #B3261E;"));
+               ? QStringLiteral("color: #FFB74D;")
+               : QStringLiteral("color: #EF5350;"));
     m_statusStorage->setStyleSheet(storageColor);
 }
 
@@ -2478,7 +2478,7 @@ void AdminPage::handleRequestFailed(const QString &operation,
         if (operation == QStringLiteral("adminCleanup")) {
             m_storageRun->setText(
                 QStringLiteral("Очистка не запущена: %1").arg(message));
-            m_storageRun->setStyleSheet(QStringLiteral("color: #B3261E;"));
+            m_storageRun->setStyleSheet(QStringLiteral("color: #EF5350;"));
         }
         return;
     }
@@ -2609,7 +2609,7 @@ void AdminPage::clearAllData()
         m_statusWs->setText(QStringLiteral("—"));
         m_statusTime->setText(QStringLiteral("—"));
         m_statusState->setText(QStringLiteral("—"));
-        m_statusState->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        m_statusState->setStyleSheet(QStringLiteral("color: palette(text);"));
         m_statusDb->setStyleSheet(QString());
         m_statusStorage->setStyleSheet(QString());
         m_statusError->hide();

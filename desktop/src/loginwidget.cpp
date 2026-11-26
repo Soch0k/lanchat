@@ -155,9 +155,9 @@ LoginWidget::LoginWidget(const QString &serverUrl, const QString &username,
     setStyleSheet(QStringLiteral(
         "QFrame#loginCard { border: 1px solid palette(mid); border-radius: 12px; }"
         "QLabel#loginTitle { font-size: 26px; font-weight: 600; }"
-        "QLabel#loginSubtitle { color: palette(dark); }"
+        "QLabel#loginSubtitle { color: palette(text); }"
         "QLabel#loginFieldLabel { font-weight: 600; }"
-        "QLabel#loginHint { color: palette(dark); font-size: 11px; }"));
+        "QLabel#loginHint { color: palette(text); font-size: 11px; }"));
 
     setTabOrder(m_usernameEdit, m_passwordEdit);
     setTabOrder(m_passwordEdit, m_loginButton);
@@ -189,7 +189,7 @@ void LoginWidget::setBusy(bool busy)
 
 void LoginWidget::showError(const QString &message)
 {
-    m_statusLabel->setStyleSheet(QStringLiteral("color: #C62828;"));
+    m_statusLabel->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_statusLabel->setText(QStringLiteral("Ошибка: ") + message);
 }
 

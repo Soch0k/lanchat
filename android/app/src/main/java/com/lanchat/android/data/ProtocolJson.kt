@@ -28,7 +28,10 @@ object ProtocolJson {
     )
 
     fun parseUserPage(json: JSONObject): UserPageDto = UserPageDto(
-        items = json.optJSONArray("items").objectList().map(::parseUser),
+        // Сервер /users отдаёт "users", другие списки — "items".
+        items = (json.optJSONArray("items") ?: json.optJSONArray("users"))
+            .objectList()
+            .map(::parseUser),
         hasMore = json.optBoolean("has_more", false),
         nextCursor = json.nullableString("next_cursor"),
     )

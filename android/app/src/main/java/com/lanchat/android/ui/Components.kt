@@ -71,7 +71,7 @@ fun NetworkStatusRow(available: Boolean) {
             modifier = Modifier
                 .size(8.dp)
                 .background(
-                    color = if (available) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error,
+                    color = if (available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     shape = CircleShape,
                 ),
         )

@@ -68,13 +68,13 @@ ForcePasswordDialog::ForcePasswordDialog(ApiClient *api,
                        "в журналы, настройки или локальный кэш."),
         this);
     m_hintLabel->setWordWrap(true);
-    m_hintLabel->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 11px;"));
+    m_hintLabel->setStyleSheet(QStringLiteral("color: palette(text); font-size: 11px;"));
     layout->addWidget(m_hintLabel);
 
     m_errorLabel = new QLabel(this);
     m_errorLabel->setObjectName(QStringLiteral("forcePasswordError"));
     m_errorLabel->setWordWrap(true);
-    m_errorLabel->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_errorLabel->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_errorLabel->hide();
     layout->addWidget(m_errorLabel);
 

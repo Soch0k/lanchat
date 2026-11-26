@@ -25,10 +25,10 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.4.1"
+  !define VERSION "0.4.2"
 !endif
 !ifndef VERSION_QUAD
-  !define VERSION_QUAD "0.4.1.0"
+  !define VERSION_QUAD "0.4.2.0"
 !endif
 !ifndef PAYLOAD_DIR
   !define PAYLOAD_DIR "..\..\dist"

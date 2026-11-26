@@ -47,7 +47,6 @@ class MainActivity : ComponentActivity() {
                     onChangePassword = viewModel::changeTemporaryPassword,
                     onLogout = viewModel::logout,
                     onCameraDenied = viewModel::onCameraDenied,
-                    onRefreshChats = viewModel::refreshChats,
                     onOpenChat = viewModel::openChat,
                     onCloseChat = viewModel::closeChat,
                     onSendMessage = viewModel::sendMessage,

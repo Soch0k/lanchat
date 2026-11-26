@@ -129,7 +129,7 @@ void RdpSettingsDialog::setupUi()
     m_detectResultLabel->setObjectName(QStringLiteral("rdpDetectResultLabel"));
     m_detectResultLabel->setWordWrap(true);
     m_detectResultLabel->setStyleSheet(
-        QStringLiteral("color: #555555;"));
+        QStringLiteral("color: palette(text);"));
     form->addRow(m_detectResultLabel);
 
     outer->addWidget(formBox);
@@ -154,7 +154,7 @@ void RdpSettingsDialog::setupUi()
     m_errorLabel = new QLabel(this);
     m_errorLabel->setObjectName(QStringLiteral("rdpErrorLabel"));
     m_errorLabel->setWordWrap(true);
-    m_errorLabel->setStyleSheet(QStringLiteral("color: #C62828;"));
+    m_errorLabel->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_errorLabel->hide();
     outer->addWidget(m_errorLabel);
 

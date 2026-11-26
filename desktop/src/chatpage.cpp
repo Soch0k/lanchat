@@ -327,7 +327,7 @@ public:
                            "списка слева."),
             this);
         hint->setWordWrap(true);
-        hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        hint->setStyleSheet(QStringLiteral("color: palette(text);"));
         layout->addWidget(hint);
 
         m_search = new QLineEdit(this);
@@ -476,9 +476,6 @@ ChatPage::ChatPage(ApiClient *api, Cache *cache, WsClient *ws, QWidget *parent)
     newChatShortcut->setContext(Qt::WidgetWithChildrenShortcut);
     connect(newChatShortcut, &QShortcut::activated, this,
             &ChatPage::createNewChat);
-    auto *refreshShortcut = new QShortcut(QKeySequence::Refresh, this);
-    refreshShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(refreshShortcut, &QShortcut::activated, this, &ChatPage::refresh);
 
     m_retryTimer = new QTimer(this);
     m_retryTimer->setInterval(2000);
@@ -627,7 +624,7 @@ void ChatPage::setupUi()
 
     setStyleSheet(QStringLiteral(
         "QLabel#chatTitle { font-size: 18px; font-weight: 600; }"
-        "QLabel#chatSubtitle { color: palette(mid); font-size: 11px; }"
+        "QLabel#chatSubtitle { color: palette(text); font-size: 11px; }"
         "QLabel#connectionLabel { font-size: 11px; }"
         "QFrame#chatHeader { border-bottom: 1px solid palette(mid); }"
         "QFrame#composerFrame { border-top: 1px solid palette(mid); }"
@@ -668,24 +665,6 @@ QWidget *ChatPage::createSidebar()
     header->addWidget(heading);
     header->addStretch(1);
 
-    m_searchButton = new QPushButton(sidebar);
-    m_searchButton->setObjectName(QStringLiteral("chatSearchButton"));
-    m_searchButton->setIcon(style()->standardIcon(QStyle::SP_FileDialogContentsView));
-    m_searchButton->setToolTip(QStringLiteral("Поиск по чатам"));
-    m_searchButton->setAccessibleName(QStringLiteral("Поиск по чатам"));
-    m_searchButton->setFlat(true);
-    m_searchButton->setMaximumWidth(32);
-    header->addWidget(m_searchButton);
-
-    m_refreshButton = new QPushButton(sidebar);
-    m_refreshButton->setObjectName(QStringLiteral("chatRefreshButton"));
-    m_refreshButton->setIcon(style()->standardIcon(QStyle::SP_BrowserReload));
-    m_refreshButton->setToolTip(QStringLiteral("Обновить чаты и сообщения"));
-    m_refreshButton->setAccessibleName(QStringLiteral("Обновить чаты"));
-    m_refreshButton->setFlat(true);
-    m_refreshButton->setMaximumWidth(32);
-    header->addWidget(m_refreshButton);
-
     m_savedButton = new QPushButton(QStringLiteral("Избранное"), sidebar);
     m_savedButton->setToolTip(
         QStringLiteral("Открыть личный чат «Избранное» (пересылка, не архив)"));
@@ -723,26 +702,15 @@ QWidget *ChatPage::createSidebar()
     m_emptyChatsLabel->setAlignment(Qt::AlignCenter);
     m_emptyChatsLabel->setWordWrap(true);
     m_emptyChatsLabel->setStyleSheet(
-        QStringLiteral("color: palette(mid); padding: 16px;"));
+        QStringLiteral("color: palette(text); padding: 16px;"));
     m_emptyChatsLabel->hide();
     layout->addWidget(m_emptyChatsLabel, 1);
-
-    auto *hint = new QLabel(
-        QStringLiteral("Закреплённые чаты всегда сверху. Правый клик — "
-                       "закрепить или отметить прочитанным."),
-        sidebar);
-    hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 10px;"));
-    layout->addWidget(hint);
 
     connect(m_newChatButton, &QPushButton::clicked, this,
             &ChatPage::createNewChat);
     connect(m_savedButton, &QPushButton::clicked, this,
             &ChatPage::openSavedChat);
     connect(heading, &QPushButton::clicked, this, &ChatPage::toggleChatSearch);
-    connect(m_searchButton, &QPushButton::clicked, this,
-            &ChatPage::toggleChatSearch);
-    connect(m_refreshButton, &QPushButton::clicked, this, &ChatPage::refresh);
     connect(m_chatSearchEdit, &QLineEdit::textChanged, this, [this]() {
         updateChatList();
     });
@@ -1019,7 +987,7 @@ QWidget *ChatPage::createEmptyArea()
         page);
     text->setAlignment(Qt::AlignCenter);
     text->setWordWrap(true);
-    text->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    text->setStyleSheet(QStringLiteral("color: palette(text);"));
     layout->addWidget(text);
 
     auto *button = new QPushButton(QStringLiteral("Новый чат"), page);
@@ -1820,7 +1788,7 @@ void ChatPage::renderMessages(bool scrollToBottom, bool preserveScroll)
         loadOlder->setFlat(true);
         loadOlder->setCursor(Qt::PointingHandCursor);
         loadOlder->setStyleSheet(
-            QStringLiteral("color: palette(mid); padding: 4px;"));
+            QStringLiteral("color: palette(text); padding: 4px;"));
         connect(loadOlder, &QPushButton::clicked, this,
                 &ChatPage::loadOlderMessages);
         m_messagesLayout->addWidget(loadOlder, 0, Qt::AlignHCenter);
@@ -1864,7 +1832,7 @@ void ChatPage::renderMessages(bool scrollToBottom, bool preserveScroll)
             empty->setAlignment(Qt::AlignCenter);
             empty->setWordWrap(true);
             empty->setStyleSheet(
-                QStringLiteral("color: palette(mid); padding: 24px;"));
+                QStringLiteral("color: palette(text); padding: 24px;"));
             m_messagesLayout->addWidget(empty);
         }
     }
@@ -1933,7 +1901,7 @@ QWidget *ChatPage::createMessageBubble(const Message &message, bool pending,
         systemLabel->setAlignment(Qt::AlignCenter);
         systemLabel->setWordWrap(true);
         systemLabel->setStyleSheet(
-            QStringLiteral("color: palette(mid); font-size: 11px; "
+            QStringLiteral("color: palette(text); font-size: 11px; "
                            "padding: 2px 12px;"));
         return systemLabel;
     }
@@ -2220,7 +2188,7 @@ QWidget *ChatPage::createAttachmentWidget(const Attachment &attachment,
     }
     auto *detailLabel = new QLabel(detail, card);
     detailLabel->setTextFormat(Qt::PlainText);
-    detailLabel->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 10px;"));
+    detailLabel->setStyleSheet(QStringLiteral("color: palette(text); font-size: 10px;"));
     textLayout->addWidget(detailLabel);
 
     if (attachment.isDeleted()) {
@@ -2244,7 +2212,7 @@ QWidget *ChatPage::createAttachmentWidget(const Attachment &attachment,
             QStringLiteral("Файл удалён: %1").arg(reason), card);
         deletedLabel->setWordWrap(true);
         deletedLabel->setTextFormat(Qt::PlainText);
-        deletedLabel->setStyleSheet(QStringLiteral("color: #B3261E; font-size: 10px;"));
+        deletedLabel->setStyleSheet(QStringLiteral("color: #EF5350; font-size: 10px;"));
         textLayout->addWidget(deletedLabel);
     }
     row->addLayout(textLayout, 1);
@@ -2616,7 +2584,7 @@ QWidget *ChatPage::createTaskCard(const Message &message, bool)
     topRow->setSpacing(6);
     auto *kindLabel = new QLabel(QStringLiteral("ЗАДАНИЕ"), content);
     kindLabel->setStyleSheet(
-        QStringLiteral("color: palette(mid); font-size: 10px; "
+        QStringLiteral("color: palette(text); font-size: 10px; "
                        "font-weight: 600; letter-spacing: 1px;"));
     topRow->addWidget(kindLabel);
     auto *priorityLabel = new QLabel(
@@ -2662,7 +2630,7 @@ QWidget *ChatPage::createTaskCard(const Message &message, bool)
         content);
     assigneeLabel->setTextFormat(Qt::PlainText);
     assigneeLabel->setStyleSheet(
-        QStringLiteral("color: palette(mid); font-size: 11px;"));
+        QStringLiteral("color: palette(text); font-size: 11px;"));
     layout->addWidget(assigneeLabel);
 
     auto *metaRow = new QHBoxLayout;
@@ -2685,7 +2653,7 @@ QWidget *ChatPage::createTaskCard(const Message &message, bool)
         content);
     statusLabel->setTextFormat(Qt::PlainText);
     statusLabel->setStyleSheet(
-        QStringLiteral("color: palette(mid); font-size: 11px;"));
+        QStringLiteral("color: palette(text); font-size: 11px;"));
     metaRow->addWidget(statusLabel);
     metaRow->addStretch(1);
 
@@ -3675,8 +3643,8 @@ void ChatPage::updateAttachmentBar()
         auto *statusLabel = new QLabel(status, row);
         statusLabel->setTextFormat(Qt::PlainText);
         statusLabel->setStyleSheet(
-            task.failed ? QStringLiteral("color: #B3261E; font-size: 10px;")
-                        : QStringLiteral("color: palette(mid); font-size: 10px;"));
+            task.failed ? QStringLiteral("color: #EF5350; font-size: 10px;")
+                        : QStringLiteral("color: palette(text); font-size: 10px;"));
         statusLabel->setWordWrap(true);
         textLayout->addWidget(statusLabel);
 

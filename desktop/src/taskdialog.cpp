@@ -170,7 +170,7 @@ void TaskDialog::setupUi()
                        "уведомление; сервер проверит право и контекст."),
         this);
     hint->setWordWrap(true);
-    hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    hint->setStyleSheet(QStringLiteral("color: palette(text);"));
     layout->addWidget(hint);
 
     auto *assigneeRow = new QHBoxLayout;
@@ -229,17 +229,17 @@ void TaskDialog::setupUi()
     priorityGroup->addButton(m_urgentRadio);
     m_normalRadio->setChecked(true);
     priorityBox->setStyleSheet(QStringLiteral(
-        "QRadioButton#taskPriorityNormal { color: #5F6368; font-weight: 500; }"
+        "QRadioButton#taskPriorityNormal { color: palette(text); font-weight: 500; }"
         "QRadioButton#taskPriorityNormal::indicator { width: 15px; height: 15px;"
         " border: 2px solid #7A7A7A; border-radius: 8px; background: white; }"
         "QRadioButton#taskPriorityNormal::indicator:checked {"
-        " background: #7A7A7A; border-color: #5F6368; }"
-        "QRadioButton#taskPriorityDeadline { color: #9A6A00; font-weight: 600; }"
+        " background: #7A7A7A; border-color: palette(text); }"
+        "QRadioButton#taskPriorityDeadline { color: #FFB74D; font-weight: 600; }"
         "QRadioButton#taskPriorityDeadline::indicator { width: 15px; height: 15px;"
         " border: 2px solid #D4A017; border-radius: 8px; background: white; }"
         "QRadioButton#taskPriorityDeadline::indicator:checked {"
-        " background: #D4A017; border-color: #9A6A00; }"
-        "QRadioButton#taskPriorityUrgent { color: #B3261E; font-weight: 600; }"
+        " background: #D4A017; border-color: #FFB74D; }"
+        "QRadioButton#taskPriorityUrgent { color: #EF5350; font-weight: 600; }"
         "QRadioButton#taskPriorityUrgent::indicator { width: 15px; height: 15px;"
         " border: 2px solid #C62828; border-radius: 8px; background: white; }"
         "QRadioButton#taskPriorityUrgent::indicator:checked {"
@@ -264,7 +264,7 @@ void TaskDialog::setupUi()
     m_dueHint = new QLabel(
         QStringLiteral("только для «К сроку», не в прошлом"), this);
     m_dueHint->setStyleSheet(
-        QStringLiteral("color: palette(mid); font-size: 10px;"));
+        QStringLiteral("color: palette(text); font-size: 10px;"));
     dueRow->addWidget(m_dueHint, 1);
     layout->addLayout(dueRow);
 
@@ -297,13 +297,13 @@ void TaskDialog::setupUi()
     m_attachmentsHint->setObjectName(QStringLiteral("taskAttachmentsHint"));
     m_attachmentsHint->setWordWrap(true);
     m_attachmentsHint->setStyleSheet(
-        QStringLiteral("color: palette(mid); font-size: 10px;"));
+        QStringLiteral("color: palette(text); font-size: 10px;"));
     layout->addWidget(m_attachmentsHint);
 
     m_errorLabel = new QLabel(this);
     m_errorLabel->setObjectName(QStringLiteral("taskFormError"));
     m_errorLabel->setWordWrap(true);
-    m_errorLabel->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_errorLabel->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_errorLabel->hide();
     layout->addWidget(m_errorLabel);
 
@@ -314,7 +314,7 @@ void TaskDialog::setupUi()
         QStringLiteral("Срок включительно, до конца дня по часовому поясу компании."),
         this);
     security->setWordWrap(true);
-    security->setStyleSheet(QStringLiteral("color: palette(mid); font-size: 10px;"));
+    security->setStyleSheet(QStringLiteral("color: palette(text); font-size: 10px;"));
     buttons->addWidget(security, 1);
     m_cancelButton = new QPushButton(QStringLiteral("Отмена"), this);
     m_issueButton = new QPushButton(QStringLiteral("Выдать"), this);

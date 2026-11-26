@@ -22,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Card
@@ -68,7 +67,6 @@ import java.time.format.DateTimeFormatter
 fun ChatListScreen(
     state: AppUiState,
     onLogout: () -> Unit,
-    onRefresh: () -> Unit,
     onOpenChat: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     onShowNewChat: () -> Unit,
@@ -135,9 +133,6 @@ fun ChatListScreen(
                                 .size(20.dp),
                             strokeWidth = 2.dp,
                         )
-                    }
-                    IconButton(onClick = onRefresh, enabled = !state.syncing) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.chats_refresh))
                     }
                     IconButton(onClick = onShowNewChat) {
                         Icon(Icons.Default.Add, contentDescription = stringResource(R.string.chats_new_direct))

@@ -15,6 +15,7 @@ find_app_pids() {
     for proc in /proc/[0-9]*; do
         [[ -e "$proc/exe" ]] || continue
         exe="$(readlink -f "$proc/exe" 2>/dev/null || true)"
+        exe="${exe% (deleted)}"
         if [[ "$exe" == "$APP" ]]; then
             pid="${proc##*/}"
             printf '%s\n' "$pid"

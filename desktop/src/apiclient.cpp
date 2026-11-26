@@ -78,7 +78,12 @@ QVector<Message> parseMessages(const QJsonObject &object)
 QVector<UserSummary> parseUsers(const QJsonObject &object)
 {
     QVector<UserSummary> users;
-    const QJsonArray items = object.value(QStringLiteral("items")).toArray();
+    QJsonArray items = object.value(QStringLiteral("items")).toArray();
+    if (items.isEmpty() && object.value(QStringLiteral("users")).isArray()) {
+        // Текущий сервер отдаёт {"users":[...]}; старые/другие эндпоинты —
+        // {"items":[...]}. Без fallback «Новый чат» всегда пустой.
+        items = object.value(QStringLiteral("users")).toArray();
+    }
     users.reserve(items.size());
     for (const QJsonValue &value : items) {
         if (value.isObject()) {

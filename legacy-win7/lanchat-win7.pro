@@ -12,7 +12,7 @@ QT += widgets network websockets sql concurrent
 
 TEMPLATE = app
 TARGET = LanChatWin7
-VERSION = 0.4.1
+VERSION = 0.4.2
 
 CONFIG += c++17 warn_on
 CONFIG -= app_bundle

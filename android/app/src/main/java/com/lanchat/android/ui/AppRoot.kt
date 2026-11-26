@@ -35,7 +35,6 @@ fun AppRoot(
     onChangePassword: (String, String, String) -> Unit,
     onLogout: () -> Unit,
     onCameraDenied: () -> Unit,
-    onRefreshChats: () -> Unit,
     onOpenChat: (String) -> Unit,
     onCloseChat: () -> Unit,
     onSendMessage: (String) -> Unit,
@@ -129,7 +128,6 @@ fun AppRoot(
                     MainTab.Chats -> ChatListScreen(
                         state = state,
                         onLogout = onLogout,
-                        onRefresh = onRefreshChats,
                         onOpenChat = onOpenChat,
                         onTogglePin = onTogglePin,
                         onShowNewChat = onShowNewChat,

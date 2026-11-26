@@ -150,7 +150,7 @@ public:
                                "проверьте реализацию /auth/pairing/start на сервере."),
                 this);
             empty->setWordWrap(true);
-            empty->setStyleSheet(QStringLiteral("color: #C62828;"));
+            empty->setStyleSheet(QStringLiteral("color: #EF5350;"));
             layout->addWidget(empty);
         } else {
             const QImage qrImage = renderQrImage(payload);
@@ -203,7 +203,7 @@ public:
                     .arg(pinnedFingerprint),
                 this);
             pinnedLabel->setWordWrap(true);
-            pinnedLabel->setStyleSheet(QStringLiteral("color: #555555;"));
+            pinnedLabel->setStyleSheet(QStringLiteral("color: palette(text);"));
             layout->addWidget(pinnedLabel);
         }
 
@@ -294,7 +294,7 @@ public:
                            "fingerprint — дополнительный pin."),
             this);
         hint->setWordWrap(true);
-        hint->setStyleSheet(QStringLiteral("color: palette(mid);"));
+        hint->setStyleSheet(QStringLiteral("color: palette(text);"));
         layout->addWidget(hint);
 
         auto *form = new QFormLayout;

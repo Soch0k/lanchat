@@ -217,7 +217,7 @@ void TasksPage::setupUi()
     auto *filters = new QHBoxLayout;
     filters->setSpacing(8);
     auto *filterLabel = new QLabel(QStringLiteral("Фильтры:"), this);
-    filterLabel->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    filterLabel->setStyleSheet(QStringLiteral("color: palette(text);"));
     filters->addWidget(filterLabel);
 
     m_statusFilter = new QComboBox(this);
@@ -249,12 +249,12 @@ void TasksPage::setupUi()
     auto *statusRow = new QHBoxLayout;
     m_statusLabel = new QLabel(this);
     m_statusLabel->setStyleSheet(
-        QStringLiteral("color: palette(mid); font-size: 10px;"));
+        QStringLiteral("color: palette(text); font-size: 10px;"));
     statusRow->addWidget(m_statusLabel);
     statusRow->addStretch(1);
     m_errorLabel = new QLabel(this);
     m_errorLabel->setWordWrap(true);
-    m_errorLabel->setStyleSheet(QStringLiteral("color: #B3261E;"));
+    m_errorLabel->setStyleSheet(QStringLiteral("color: #EF5350;"));
     m_errorLabel->hide();
     statusRow->addWidget(m_errorLabel, 1);
     root->addLayout(statusRow);
@@ -395,7 +395,7 @@ QWidget *TasksPage::createDetailPanel()
     m_detailHint = new QLabel(content);
     m_detailHint->setWordWrap(true);
     m_detailHint->setStyleSheet(
-        QStringLiteral("color: palette(mid); font-size: 10px;"));
+        QStringLiteral("color: palette(text); font-size: 10px;"));
     layout->addWidget(m_detailHint);
 
     auto *historyTitle = new QLabel(QStringLiteral("История"), content);

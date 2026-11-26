@@ -25,6 +25,7 @@ find_app_pids() {
     for proc in /proc/[0-9]*; do
         [[ -e "$proc/exe" ]] || continue
         exe="$(readlink -f "$proc/exe" 2>/dev/null || true)"
+        exe="${exe% (deleted)}"
         if [[ "$exe" == "$APP" ]]; then
             pid="${proc##*/}"
             printf '%s\n' "$pid"
@@ -32,10 +33,23 @@ find_app_pids() {
     done
 }
 
-if [[ -n "$(find_app_pids || true)" ]]; then
-    say "LanChat desktop уже запущен; показываю существующее окно."
-    "$APP" >/dev/null 2>&1 || true
-    exit 0
+existing_app_pids="$(find_app_pids || true)"
+if [[ -n "$existing_app_pids" ]]; then
+    stale_app=0
+    for proc_pid in $existing_app_pids; do
+        link="$(readlink "/proc/$proc_pid/exe" 2>/dev/null || true)"
+        if [[ "$link" == *"(deleted)"* ]]; then
+            stale_app=1
+        fi
+    done
+    if [[ "$stale_app" -eq 1 ]]; then
+        say "Найден старый экземпляр клиента после обновления; перезапускаю."
+        "$ROOT/stop-app.sh" || true
+    else
+        say "LanChat desktop уже запущен; показываю существующее окно."
+        "$APP" >/dev/null 2>&1 || true
+        exit 0
+    fi
 fi
 
 HTTP_ADDR="${LANCHAT_HTTP_ADDR:-127.0.0.1:8080}"

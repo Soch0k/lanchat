@@ -370,8 +370,6 @@ private:
     QListWidget *m_chatList = nullptr;
     QLabel *m_emptyChatsLabel = nullptr;
     QLineEdit *m_chatSearchEdit = nullptr;
-    QPushButton *m_searchButton = nullptr;
-    QPushButton *m_refreshButton = nullptr;
     QPushButton *m_newChatButton = nullptr;
     QPushButton *m_savedButton = nullptr;
     QStackedWidget *m_contentStack = nullptr;

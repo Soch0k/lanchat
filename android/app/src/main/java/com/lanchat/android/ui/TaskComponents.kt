@@ -534,7 +534,7 @@ fun TaskDetailDialog(
                             TaskDates.formatDueDate(it),
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (overdue) Color(0xFFB71C1C) else MaterialTheme.colorScheme.onSurface,
+                        color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 task.sourceMessageId?.let {
