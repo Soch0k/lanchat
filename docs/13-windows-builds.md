@@ -8,8 +8,8 @@
 
 | Цель | ОС | Сборочный хост | Toolchain | Артефакт | Состояние |
 |---|---|---|---|---|---|
-| Modern client | Windows 10/11 x64 | `windows-2022` GitHub Actions | VS2022/MSVC v143, Qt 6.8.3 MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe` | **собран и приложен к v0.4.1**; unsigned, smoke не выполнен |
-| Legacy client | Windows 7 SP1 x64 | `windows-2022` GitHub Actions | MSVC2019 v142, Qt 5.15.2 MSVC2019 x64, qmake/nmake, NSIS 3 | `dist/windows7/client/LanChat-Setup-Windows7-x64.exe` | **собран и приложен к v0.4.1**; unsigned, smoke не выполнен |
+| Modern client | Windows 10/11 x64 | `windows-2022` GitHub Actions | VS2022/MSVC v143, Qt 6.8.3 MSVC2022 x64, qmake/nmake, NSIS 3 | `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe` | **собран и приложен к v0.4.2**; unsigned, smoke не выполнен |
+| Legacy client | Windows 7 SP1 x64 | `windows-2022` GitHub Actions | MSVC2019 v142, Qt 5.15.2 MSVC2019 x64, qmake/nmake, NSIS 3 | `dist/windows7/client/LanChat-Setup-Windows7-x64.exe` | **собран и приложен к v0.4.2**; unsigned, smoke не выполнен |
 | Server | Windows 10/11 x64 | Linux (cross) | Go 1.27, `windows/amd64`, CGO off | `dist/windows10/server/lanchat-server.exe` | собран; Wine smoke; реальная Windows не проверена |
 | Server | Windows 7 | — | — | — | **не поддерживается**: Go 1.21+ требует Win10/Server 2016+ |
 
@@ -69,7 +69,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 ```
 PE32+ executable for MS Windows 10.00 (console), x86-64, 8 sections
 size: 13 862 400 bytes
-sha256: 16be2c3d868c9e65f336af599bc7f30daddc9acaed5f2c81dfe7c603e0e6a58f
+sha256: bdd64694e925809f0b981654d58f20a3bee1c78ed45398dc6e0b00e40e080ef2
 Go 1.27.0, CGO_ENABLED=0, -trimpath -ldflags="-s -w"
 overlay: no
 ```
@@ -177,8 +177,8 @@ dist/windows10/client/SHA256SUMS.txt
 dist/windows10/client/build-info.txt
 ```
 
-Фактический артефакт v0.4.1 (CI run `45774524313`): 39 037 952 байт,
-SHA-256 `79cf5b5daa383d72c860e362f38e889c57fab877fbade71cccf17a1f4f21ed10`,
+Фактический артефакт v0.4.2 (CI run `45786234104`): 39 038 624 байт,
+SHA-256 `e42b86a54ad848a734b2b4298211e6ae4df0d32f89ee9b4352029df6fc0b80d8`,
 Qt 6.8.3, MSVC 19.44, `signed=no`. В payload входят Qt6Concurrent.dll и
 app-local VC++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`). Установщик
 приложен к релизу; локально в git бинарник не коммитится.
@@ -326,7 +326,7 @@ PFX во временный файл runner и удаляет его в `always(
 - `lanchat-windows10-server` — server EXE, checksums, `BUILD-INFO.txt`,
   known issues/smoke evidence (если файлы есть в `dist/`).
 
-`lanchat-windows10-client` и `lanchat-windows7-client` собраны 2026-11-26 и приложены к релизу v0.4.1.
+`lanchat-windows10-client` и `lanchat-windows7-client` собраны 2026-11-26 и приложены к релизу v0.4.2.
 Artifacts CI не равны production-релизу: нужен smoke на целевой ОС, подпись
 и проверка checksums на машине пользователя.
 

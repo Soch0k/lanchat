@@ -12,6 +12,15 @@
 | `LanChat-Android-10plus-debug.apk` | **Android 10+** |
 | `SHA256SUMS.txt` | Контрольные суммы |
 
+SHA-256:
+
+```text
+e42b86a54ad848a734b2b4298211e6ae4df0d32f89ee9b4352029df6fc0b80d8  LanChat-Setup-Windows10-11-x64.exe
+00420185db70dd54f1e90d70847ee305ce67bf1b2d5b40e5d4325cdc83e5eb02  LanChat-Setup-Windows7-x64.exe
+bdd64694e925809f0b981654d58f20a3bee1c78ed45398dc6e0b00e40e080ef2  LanChat-Server-Windows-x64.exe
+b9cb23e102b210c001c5f273e19fba461b915c41c9f371593c2290a0a17d4215  LanChat-Android-10plus-debug.apk
+```
+
 ## Что исправлено
 
 ### Список чатов
