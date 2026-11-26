@@ -117,6 +117,8 @@ QString auditActionLabel(const QString &action)
          QStringLiteral("Пользователь включён")},
         {QStringLiteral("admin.user_enabled"),
          QStringLiteral("Пользователь включён")},
+        {QStringLiteral("admin.user_deleted"),
+         QStringLiteral("Пользователь удалён")},
         {QStringLiteral("user.reset_password"),
          QStringLiteral("Сброшен пароль")},
         {QStringLiteral("admin.password_reset"),

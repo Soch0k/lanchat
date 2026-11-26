@@ -334,8 +334,8 @@ public:
         personalLayout->setContentsMargins(8, 10, 8, 8);
         personalLayout->setSpacing(8);
         auto *personalHint = new QLabel(
-            QStringLiteral("Выберите сотрудника для личного чата. "
-                           "Если чат уже есть, он откроется."),
+            QStringLiteral("Выберите сотрудника для нового личного чата. "
+                           "Существующий чат открывается в списке слева."),
             personalPage);
         personalHint->setWordWrap(true);
         personalHint->setStyleSheet(QStringLiteral("color: palette(text);"));
