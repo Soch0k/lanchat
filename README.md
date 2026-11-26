@@ -91,7 +91,43 @@
 
 ## Быстрый старт (dev)
 
-Сервер (HTTP dev + HTTPS):
+Готовые скрипты для текущей Linux-машины. Сервер запускается в фоне, поэтому
+закрытие консоли его **не** останавливает:
+
+```bash
+./start-server.sh      # сборка при необходимости + запуск в фоне + health-check
+./start-app.sh         # desktop-клиент; сервер запустит сам, если нужно
+./stop-app.sh          # закрыть клиент, включая копию в трее
+./stop-server.sh       # корректно остановить сервер (SIGTERM, затем SIGKILL)
+```
+
+Или одной командой:
+
+```bash
+./start-lanchat.sh     # сервер в фоне + клиент
+./stop-lanchat.sh      # клиент + сервер
+```
+
+Сервер использует `runtime/server` (БД, файлы, TLS), пишет PID в
+`runtime/server/server.pid`, лог в `runtime/server/server.log`. Скрипт сам
+собирает сервер и desktop-клиент, если бинарник отсутствует или исходники
+новее. Настройки можно переопределить переменными:
+
+```bash
+LANCHAT_DATA_DIR=/path/to/data \
+LANCHAT_HTTP_ADDR=127.0.0.1:8080 \
+LANCHAT_HTTPS_ADDR=0.0.0.0:8443 \
+LANCHAT_PUBLIC_HOST=192.168.10.6 \
+LANCHAT_TLS=on \
+./start-server.sh
+```
+
+`start-server.sh` печатает HTTPS-адрес, путь к CA и fingerprint. Для телефона
+`LANCHAT_PUBLIC_HOST` должен быть LAN-IP сервера, а не `127.0.0.1`. Android:
+`android/README.md`; legacy Win7: `legacy-win7/README.md`. Протокол:
+`protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
+
+Ручной запуск для разработки:
 
 ```bash
 cd server
@@ -100,29 +136,25 @@ LANCHAT_HTTP_ADDR=127.0.0.1:8080 \
 LANCHAT_HTTPS_ADDR=127.0.0.1:8443 \
 LANCHAT_PUBLIC_HOST=127.0.0.1 \
 go run ./cmd/lanchat-server
-# bootstrap token в stdout; CA: /tmp/lanchat-dev/tls/ca.crt
-```
 
-Modern desktop (Qt 6.8+):
-
-```bash
-cd desktop
+cd ../desktop
 qmake6 lanchat.pro && make -j2
 ./build/lanchat
-# https://127.0.0.1:8443, CA: /tmp/lanchat-dev/tls/ca.crt, логин/пароль admin
 ```
 
-Для телефона `LANCHAT_PUBLIC_HOST` должен быть LAN-IP сервера, а не `127.0.0.1`. Android: `android/README.md`; legacy Win7: `legacy-win7/README.md` (сборка на Windows/MSVC2019, здесь не проверялась). Протокол: `protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
+**Windows artifacts:** оба установщика собираются в GitHub Actions:
+`LanChat-Setup-Windows10-11-x64.exe` (Qt 6.8.3/MSVC2022) и
+`LanChat-Setup-Windows7-x64.exe` (Qt 5.15.2/MSVC2019 v142). Сервер —
+`dist/windows10/server/lanchat-server.exe`. Инструкции:
+`docs/14-windows-local-build-and-release.md`.
 
-**Windows artifacts:** modern-установщик собирается в GitHub Actions (`windows-2022`, Qt 6.8.3 MSVC2022, NSIS) в `dist/windows10/client/LanChat-Setup-Windows10-11-x64.exe`; сервер — `dist/windows10/server/lanchat-server.exe`. Установщик Windows 7 (`LanChat-Setup-Windows7-x64.exe`) собирается на Windows с Qt 5.15.x/MSVC2019. Инструкции: `docs/14-windows-local-build-and-release.md`.
-
-**Важно:** это функциональный MVP. Rate limit/lockout, bootstrap TTL, TLS-only API, audit retention, WS revoke и deploy/backup есть. Но Windows installer не подписан и не прошёл smoke на чистой Win10/11, Win7-клиент не собран, Android проверен не на всех OEM, backup drill и часть security P2 не закрыты — до этого в общую LAN не выпускать.
+**Важно:** это функциональный MVP. Rate limit/lockout, bootstrap TTL, TLS-only API, audit retention, WS revoke и deploy/backup есть. Но Windows installer'ы не подписаны и не прошли smoke на чистых Win10/11 и Win7, Android проверен не на всех OEM, backup drill и часть security P2 не закрыты — до этого в общую LAN не выпускать.
 
 ## Ближайшие шаги
 
 1. Финальная сверка OpenAPI/AsyncAPI с реализацией.
 2. Rate limit/lockout, bootstrap TTL, audit retention, backup/restore drill.
-3. Smoke установщика Win10/11 на чистой VM; сборка и smoke legacy Win7; AppImage; code signing.
+3. Smoke установщиков Win10/11 и Win7 на чистых VM; AppImage; code signing.
 4. Реальные проверки Win7 Qt5/MSVC2019, Android 10/13/15/16 и OEM.
 5. Пилот на 10–20 сотрудниках, затем раскатка.
 
