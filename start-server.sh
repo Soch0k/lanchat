@@ -122,9 +122,16 @@ fi
 https_port="${HTTPS_ADDR##*:}"
 ca_file="$DATA_DIR/tls/ca.crt"
 fingerprint=""
-if [[ -f "$DATA_DIR/tls/server.crt" ]] && command -v openssl >/dev/null 2>&1; then
-    fingerprint="$(openssl x509 -in "$DATA_DIR/tls/server.crt" -noout \
-        -fingerprint -sha256 2>/dev/null | sed 's/^.*=//' | tr -d ':' | tr 'A-F' 'a-f')"
+ca_fingerprint=""
+if command -v openssl >/dev/null 2>&1; then
+    if [[ -f "$DATA_DIR/tls/server.crt" ]]; then
+        fingerprint="$(openssl x509 -in "$DATA_DIR/tls/server.crt" -noout \
+            -fingerprint -sha256 2>/dev/null | sed 's/^.*=//' | tr -d ':' | tr 'A-F' 'a-f')"
+    fi
+    if [[ -f "$ca_file" ]]; then
+        ca_fingerprint="$(openssl x509 -in "$ca_file" -noout \
+            -fingerprint -sha256 2>/dev/null | sed 's/^.*=//' | tr -d ':' | tr 'A-F' 'a-f')"
+    fi
 fi
 
 say ""
@@ -132,8 +139,11 @@ say "Сервер запущен (PID $pid)."
 say "  HTTPS:        https://$PUBLIC_HOST:$https_port"
 say "  HTTP (local): http://127.0.0.1:$http_port"
 say "  CA:           $ca_file"
+if [[ -n "$ca_fingerprint" ]]; then
+    say "  CA fingerprint: $ca_fingerprint"
+fi
 if [[ -n "$fingerprint" ]]; then
-    say "  Fingerprint:  $fingerprint"
+    say "  Leaf fingerprint: $fingerprint"
 fi
 say "  Лог:          $LOG"
 say ""

@@ -13,6 +13,7 @@
 #include <QJsonParseError>
 #include <QNetworkAccessManager>
 #include <QSaveFile>
+#include <QSslCertificate>
 #include <QSslError>
 #include <QSslSocket>
 #include <QSysInfo>
@@ -261,12 +262,14 @@ bool ApiClient::setTlsOptions(const QString &caFile, const QString &fingerprint,
         m_sslConfiguration.setPeerVerifyMode(QSslSocket::VerifyPeer);
         m_sslConfiguration.setProtocol(QSsl::TlsV1_2OrLater);
         m_tlsFingerprint.clear();
+        m_hasCustomCa = false;
         m_manager->clearConnectionCache();
         return false;
     }
 
     m_sslConfiguration = configuration;
     m_tlsFingerprint = normalizedFingerprint;
+    m_hasCustomCa = !caFile.trimmed().isEmpty();
     m_manager->clearConnectionCache();
     if (errorMessage) {
         errorMessage->clear();
@@ -460,12 +463,29 @@ QNetworkReply *ApiClient::sendRequest(
                 return;
             }
             QString fingerprintError;
-            if (!TlsConfig::verifyPeerFingerprint(
+            if (TlsConfig::verifyPeerFingerprint(
                     reply->sslConfiguration(), m_tlsFingerprint,
                     &fingerprintError)) {
-                reply->setProperty("lc_tls_error", fingerprintError);
-                reply->abort();
+                return;
             }
+
+            // CA-проверка уже прошла (иначе sslErrors выставил бы
+            // lc_tls_error и handshake не дошёл бы до encrypted). При смене
+            // leaf сертификата сервером сохраняем новый pin вместо разрыва
+            // соединения; CA остаётся доверенным корнем.
+            if (m_hasCustomCa
+                && reply->property("lc_tls_error").toString().isEmpty()) {
+                const QString actual = TlsConfig::certificateFingerprint(
+                    reply->sslConfiguration().peerCertificate());
+                if (!actual.isEmpty()) {
+                    m_tlsFingerprint = actual.toLatin1();
+                    emit tlsFingerprintRotated(actual);
+                    return;
+                }
+            }
+
+            reply->setProperty("lc_tls_error", fingerprintError);
+            reply->abort();
         });
         connect(reply, &QNetworkReply::sslErrors, this,
                 [this, reply](const QList<QSslError> &errors) {
@@ -1165,12 +1185,29 @@ void ApiClient::downloadFile(const QString &attachmentId,
                 return;
             }
             QString fingerprintError;
-            if (!TlsConfig::verifyPeerFingerprint(
+            if (TlsConfig::verifyPeerFingerprint(
                     reply->sslConfiguration(), m_tlsFingerprint,
                     &fingerprintError)) {
-                reply->setProperty("lc_tls_error", fingerprintError);
-                reply->abort();
+                return;
             }
+
+            // CA-проверка уже прошла (иначе sslErrors выставил бы
+            // lc_tls_error и handshake не дошёл бы до encrypted). При смене
+            // leaf сертификата сервером сохраняем новый pin вместо разрыва
+            // соединения; CA остаётся доверенным корнем.
+            if (m_hasCustomCa
+                && reply->property("lc_tls_error").toString().isEmpty()) {
+                const QString actual = TlsConfig::certificateFingerprint(
+                    reply->sslConfiguration().peerCertificate());
+                if (!actual.isEmpty()) {
+                    m_tlsFingerprint = actual.toLatin1();
+                    emit tlsFingerprintRotated(actual);
+                    return;
+                }
+            }
+
+            reply->setProperty("lc_tls_error", fingerprintError);
+            reply->abort();
         });
         connect(reply, &QNetworkReply::sslErrors, this,
                 [this, reply](const QList<QSslError> &errors) {
@@ -1324,12 +1361,29 @@ void ApiClient::fetchThumbnail(const QString &attachmentId,
                 return;
             }
             QString fingerprintError;
-            if (!TlsConfig::verifyPeerFingerprint(
+            if (TlsConfig::verifyPeerFingerprint(
                     reply->sslConfiguration(), m_tlsFingerprint,
                     &fingerprintError)) {
-                reply->setProperty("lc_tls_error", fingerprintError);
-                reply->abort();
+                return;
             }
+
+            // CA-проверка уже прошла (иначе sslErrors выставил бы
+            // lc_tls_error и handshake не дошёл бы до encrypted). При смене
+            // leaf сертификата сервером сохраняем новый pin вместо разрыва
+            // соединения; CA остаётся доверенным корнем.
+            if (m_hasCustomCa
+                && reply->property("lc_tls_error").toString().isEmpty()) {
+                const QString actual = TlsConfig::certificateFingerprint(
+                    reply->sslConfiguration().peerCertificate());
+                if (!actual.isEmpty()) {
+                    m_tlsFingerprint = actual.toLatin1();
+                    emit tlsFingerprintRotated(actual);
+                    return;
+                }
+            }
+
+            reply->setProperty("lc_tls_error", fingerprintError);
+            reply->abort();
         });
         connect(reply, &QNetworkReply::sslErrors, this,
                 [this, reply](const QList<QSslError> &errors) {

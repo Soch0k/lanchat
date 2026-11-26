@@ -65,10 +65,11 @@ func newTLSTestEnv(t *testing.T) *tlsTestEnv {
 		Store:  store.New(database),
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		TLS: &api.TLSInfo{
-			Enabled:           true,
-			FingerprintSHA256: tlsca.Fingerprint(material.ServerCert),
-			HTTPSPort:         8443,
-			CAPEM:             material.CACertPEM,
+			Enabled:             true,
+			FingerprintSHA256:   tlsca.Fingerprint(material.ServerCert),
+			CAFingerprintSHA256: tlsca.Fingerprint(material.CACert),
+			HTTPSPort:           8443,
+			CAPEM:               material.CACertPEM,
 		},
 	})
 	if err != nil {
@@ -125,6 +126,7 @@ type pairingStartResult struct {
 	QRPayload         string `json:"qr_payload"`
 	UserID            string `json:"user_id"`
 	ServerFingerprint string `json:"server_fingerprint"`
+	CAFingerprint     string `json:"ca_fingerprint"`
 }
 
 type pairingRedeemResult struct {
@@ -155,6 +157,7 @@ type sessionListResult struct {
 func TestPairingFlowOverTLS(t *testing.T) {
 	env := newTLSTestEnv(t)
 	fingerprint := tlsca.Fingerprint(env.material.ServerCert)
+	caFingerprint := tlsca.Fingerprint(env.material.CACert)
 	adminID := env.bootstrapAdmin("admin", "admin-password-123")
 	status, adminLogin, loginRaw := env.login("admin", "admin-password-123")
 	if status != http.StatusOK {
@@ -248,7 +251,8 @@ func TestPairingFlowOverTLS(t *testing.T) {
 	}
 	start := decode[pairingStartResult](t, startData)
 	if start.PairingID == "" || start.PairingToken == "" || start.ExpiresAt == "" ||
-		start.UserID != adminID || start.ServerFingerprint != fingerprint {
+		start.UserID != adminID || start.ServerFingerprint != fingerprint ||
+		start.CAFingerprint != caFingerprint {
 		t.Fatalf("unexpected pairing start: %s", startData)
 	}
 	qr, err := url.Parse(start.QRPayload)
@@ -259,7 +263,8 @@ func TestPairingFlowOverTLS(t *testing.T) {
 		t.Fatalf("unexpected QR address: %q", start.QRPayload)
 	}
 	query := qr.Query()
-	if query.Get("fp") != fingerprint || query.Get("pair") != start.PairingToken ||
+	if query.Get("fp") != fingerprint || query.Get("cafp") != caFingerprint ||
+		query.Get("pair") != start.PairingToken ||
 		query.Get("v") != "2" || query.Get("uid") != adminID {
 		t.Fatalf("unexpected QR query: %q", start.QRPayload)
 	}

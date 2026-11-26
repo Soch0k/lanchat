@@ -21,6 +21,7 @@ import com.lanchat.android.data.PasswordChangeError
 import com.lanchat.android.data.PasswordChangeRules
 import com.lanchat.android.data.SavedRetention
 import com.lanchat.android.data.ServerConfig
+import com.lanchat.android.data.ServerDiscovery
 import com.lanchat.android.data.SessionManager
 import com.lanchat.android.data.SessionRejectedException
 import com.lanchat.android.data.TaskCreateRequest
@@ -149,6 +150,9 @@ data class AppUiState(
     val screen: Screen = Screen.Loading,
     val server: ServerConfig? = null,
     val pendingPairingToken: String? = null,
+    // Первичное получение CA-отпечатка без QR/desktop.
+    val discoveringFingerprint: Boolean = false,
+    val discoveredFingerprint: String? = null,
     val session: AuthSession? = null,
     val deviceName: String = "Android",
     val onLan: Boolean = false,
@@ -354,6 +358,46 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun backToPairing() {
         _uiState.update { it.copy(screen = Screen.Pairing, error = null, statusMessage = null) }
+    }
+
+    fun discoverCaFingerprint(serverInput: String) {
+        if (serverInput.isBlank()) {
+            showError("Введите адрес сервера")
+            return
+        }
+        if (!LanNetwork.isAvailable(app)) {
+            showError("Подключитесь к Wi-Fi или локальной сети, чтобы получить CA")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiState.update {
+                it.copy(
+                    discoveringFingerprint = true,
+                    error = null,
+                    statusMessage = "Получаю CA-сертификат с сервера…",
+                )
+            }
+            try {
+                val fingerprint = ServerDiscovery.caFingerprint(serverInput)
+                _uiState.update {
+                    it.copy(
+                        discoveringFingerprint = false,
+                        discoveredFingerprint = fingerprint,
+                        statusMessage = "Отпечаток CA: $fingerprint. Сверьте его с сервером.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        discoveringFingerprint = false,
+                        error = e.toUserMessage(),
+                        statusMessage = null,
+                    )
+                }
+            }
+        }
     }
 
     fun login(serverInput: String, fingerprint: String, username: String, password: String) {

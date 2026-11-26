@@ -22,6 +22,15 @@ class PairingPayloadTest {
     }
 
     @Test
+    fun prefersCaFingerprintOverLeafPin() {
+        val caFingerprint = "b".repeat(64)
+        val payload = PairingPayload.parse(
+            "lanchat://host:8443?fp=$fingerprint&cafp=$caFingerprint&pair=t&v=2",
+        )
+        assertEquals(caFingerprint, payload.server.fingerprint)
+    }
+
+    @Test
     fun preservesPlusInPairingToken() {
         val payload = PairingPayload.parse("lanchat://host:8443?fp=$fingerprint&pair=abc+def&v=2")
         assertEquals("abc+def", payload.pairingToken)

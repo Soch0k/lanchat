@@ -1,6 +1,6 @@
 package com.lanchat.android.data
 
-/** Адрес сервера и SHA-256 fingerprint сертификата (leaf), полученные из QR или введённые вручную. */
+/** Адрес сервера и SHA-256 fingerprint CA (или leaf для старых QR). */
 data class ServerConfig(
     val host: String,
     val port: Int,
@@ -36,6 +36,12 @@ data class ServerConfig(
          */
         fun fromUserInput(input: String, fingerprint: String): ServerConfig {
             val normalizedFingerprint = PairingPayload.normalizeFingerprint(fingerprint)
+            val (host, port) = parseAddress(input)
+            return ServerConfig(host = host, port = port, fingerprint = normalizedFingerprint)
+        }
+
+        /** Разбирает адрес без отпечатка: нужен для первичного получения CA. */
+        fun parseAddress(input: String): Pair<String, Int> {
             var value = input.trim()
             for (prefix in listOf("https://", "http://", "wss://", "ws://")) {
                 if (value.startsWith(prefix, ignoreCase = true)) {
@@ -49,7 +55,7 @@ data class ServerConfig(
             val (host, port) = splitHostPort(value)
             require(host.isNotBlank()) { "Укажите адрес сервера" }
             require(port in 1..65535) { "Порт должен быть от 1 до 65535" }
-            return ServerConfig(host = host, port = port, fingerprint = normalizedFingerprint)
+            return host to port
         }
 
         private fun splitHostPort(value: String): Pair<String, Int> {

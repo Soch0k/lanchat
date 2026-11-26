@@ -19,7 +19,8 @@
 - временный пароль нового пользователя `11111111` с принудительной сменой;
 - администратор управляет пользователями, ролями, хранилищем, а также может запустить RDP-подключение к компьютеру сотрудника системным клиентом;
 - Windows-клиент закрывается в трей, умеет автозапуск и уведомления;
-- Android подключается самим сотрудником по QR после входа в desktop, APK — с GitHub/облака.
+- Android подключается по QR из desktop **или самостоятельно**: адрес сервера + отпечаток CA + логин/пароль; личный компьютер не нужен.
+- Android умеет отправлять и скачивать файлы, работать с заданиями и «Избранным»; APK — с GitHub/облака.
 
 ## Скачать (v0.4.0)
 
@@ -122,10 +123,13 @@ LANCHAT_TLS=on \
 ./start-server.sh
 ```
 
-`start-server.sh` печатает HTTPS-адрес, путь к CA и fingerprint. Для телефона
-`LANCHAT_PUBLIC_HOST` должен быть LAN-IP сервера, а не `127.0.0.1`. Android:
-`android/README.md`; legacy Win7: `legacy-win7/README.md`. Протокол:
-`protocol/openapi.yaml`, `protocol/asyncapi.yaml`.
+`start-server.sh` печатает HTTPS-адрес, путь к CA, **CA fingerprint** и leaf
+fingerprint. Для Android используйте именно **CA fingerprint** (он не меняется
+при перевыпуске сертификата) либо кнопку «Получить отпечаток CA с сервера» в
+приложении. Leaf fingerprint — только для диагностики. `LANCHAT_PUBLIC_HOST`
+должен быть LAN-IP сервера, а не `127.0.0.1`. Android: `android/README.md`;
+legacy Win7: `legacy-win7/README.md`. Протокол: `protocol/openapi.yaml`,
+`protocol/asyncapi.yaml`.
 
 Ручной запуск для разработки:
 

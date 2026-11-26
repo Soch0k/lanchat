@@ -27,11 +27,11 @@ func TestQRHostSelectionAndPayload(t *testing.T) {
 		t.Fatalf("IPv6 request host = %q", got)
 	}
 
-	if got := buildQRPayload("192.168.1.5", 8443, "abc123", "token-value", "user-id"); got !=
-		"lanchat://192.168.1.5:8443?fp=abc123&pair=token-value&v=2&uid=user-id" {
+	if got := buildQRPayload("192.168.1.5", 8443, "abc123", "cafp123", "token-value", "user-id"); got !=
+		"lanchat://192.168.1.5:8443?fp=abc123&cafp=cafp123&pair=token-value&v=2&uid=user-id" {
 		t.Fatalf("QR payload = %q", got)
 	}
-	if got := buildQRPayload("fe80::1", 8443, "fp", "tok", "uid"); got !=
+	if got := buildQRPayload("fe80::1", 8443, "fp", "", "tok", "uid"); got !=
 		"lanchat://[fe80::1]:8443?fp=fp&pair=tok&v=2&uid=uid" {
 		t.Fatalf("IPv6 QR payload = %q", got)
 	}

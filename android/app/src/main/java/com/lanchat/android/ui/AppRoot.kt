@@ -31,6 +31,7 @@ fun AppRoot(
     onOpenLogin: () -> Unit,
     onBackToPairing: () -> Unit,
     onLogin: (String, String, String, String) -> Unit,
+    onDiscoverFingerprint: (String) -> Unit,
     onChangePassword: (String, String, String) -> Unit,
     onLogout: () -> Unit,
     onCameraDenied: () -> Unit,
@@ -94,6 +95,7 @@ fun AppRoot(
         Screen.Login -> LoginScreen(
             state = state,
             onLogin = onLogin,
+            onDiscoverFingerprint = onDiscoverFingerprint,
             onBackToPairing = onBackToPairing,
         )
 

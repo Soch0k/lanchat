@@ -66,10 +66,11 @@ func run() error {
 	var tlsOptions *api.TLSInfo
 	if tlsState != nil {
 		tlsOptions = &api.TLSInfo{
-			Enabled:           true,
-			FingerprintSHA256: tlsca.Fingerprint(tlsState.material.ServerCert),
-			HTTPSPort:         config.AddrPort(cfg.HTTPSAddr, 8443),
-			CAPEM:             tlsState.material.CACertPEM,
+			Enabled:             true,
+			FingerprintSHA256:   tlsca.Fingerprint(tlsState.material.ServerCert),
+			CAFingerprintSHA256: tlsca.Fingerprint(tlsState.material.CACert),
+			HTTPSPort:           config.AddrPort(cfg.HTTPSAddr, 8443),
+			CAPEM:               tlsState.material.CACertPEM,
 		}
 	}
 
@@ -110,6 +111,7 @@ func run() error {
 		logger.Info("https certificate ready",
 			"https_addr", cfg.HTTPSAddr,
 			"fingerprint_sha256", tlsOptions.FingerprintSHA256,
+			"ca_fingerprint_sha256", tlsOptions.CAFingerprintSHA256,
 			"ca_file", filepath.Join(cfg.TLSDir, "ca.crt"),
 			"cert_file", filepath.Join(cfg.TLSDir, "server.crt"),
 			"reused", tlsState.material.Reused,

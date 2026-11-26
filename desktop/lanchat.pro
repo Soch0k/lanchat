@@ -5,7 +5,7 @@ CONFIG -= qml quick
 
 TEMPLATE = app
 TARGET = lanchat
-VERSION = 0.4.0
+VERSION = 0.4.1
 
 DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 

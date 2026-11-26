@@ -473,6 +473,17 @@ MainWindow::MainWindow(AppConfig *config, QWidget *parent)
             &MainWindow::onRefreshFailed);
     connect(m_api, &ApiClient::pairingStarted, this,
             &MainWindow::onPairingStarted);
+    connect(m_api, &ApiClient::tlsFingerprintRotated, this,
+            [this](const QString &fingerprint) {
+                m_config->setTlsFingerprint(fingerprint);
+                m_login->setTlsSettings(m_config->tlsCaFile(), fingerprint);
+                m_ws->setTlsConfiguration(m_api->sslConfiguration(),
+                                          fingerprint.toLatin1());
+                statusBar()->showMessage(
+                    QStringLiteral("Сертификат сервера обновлён; "
+                                   "новый fingerprint сохранён."),
+                    8000);
+            });
     connect(m_api, &ApiClient::passwordChangeRequired, this,
             &MainWindow::onPasswordChangeRequired);
     connect(m_api, &ApiClient::clientUpdateChecked, this,

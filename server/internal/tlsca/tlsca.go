@@ -61,7 +61,9 @@ func (m *Material) TLSConfig() *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		Certificates: []tls.Certificate{{
-			Certificate: [][]byte{m.ServerCert.Raw},
+			// Send the CA as well: Android pins the stable CA fingerprint and
+			// needs the issuer certificate to verify the rotating leaf.
+			Certificate: [][]byte{m.ServerCert.Raw, m.CACert.Raw},
 			PrivateKey:  m.ServerKey,
 			Leaf:        m.ServerCert,
 		}},
@@ -265,12 +267,21 @@ func desiredHosts(extra []string) hostSet {
 	}
 	if addrs, err := net.InterfaceAddrs(); err == nil {
 		for _, addr := range addrs {
+			var ip net.IP
 			switch value := addr.(type) {
 			case *net.IPNet:
-				addIP(value.IP)
+				ip = value.IP
 			case *net.IPAddr:
-				addIP(value.IP)
+				ip = value.IP
 			}
+			// Link-local IPv6 and multicast addresses change when an
+			// interface toggles. Including them forced a new server
+			// certificate (and broke leaf pins) for no client-visible reason.
+			if ip == nil || ip.IsUnspecified() || ip.IsMulticast() ||
+				ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+				continue
+			}
+			addIP(ip)
 		}
 	}
 	for _, raw := range extra {

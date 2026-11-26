@@ -6,8 +6,9 @@ import java.net.URLDecoder
 class PairingFormatException(message: String) : IllegalArgumentException(message)
 
 /**
- * Разбор QR-кода `lanchat://host:port?fp=<leaf SHA-256>&pair=<token>&v=2`.
- * Пароль в QR не входит; сканировать можно без Wi-Fi.
+ * Разбор QR-кода `lanchat://host:port?fp=<leaf SHA-256>&cafp=<CA SHA-256>&pair=<token>&v=2`.
+ * Новые QR содержат `cafp` — стабильный отпечаток CA; `fp` оставлен для
+ * совместимости со старыми клиентами. Пароль в QR не входит.
  */
 object PairingPayload {
 
@@ -39,8 +40,13 @@ object PairingPayload {
             throw PairingFormatException("Версия QR-кода не поддерживается: $version")
         }
 
+        // cafp (CA pin) переживает перевыпуск leaf-сертификата. Старые QR
+        // содержат только fp — принимаем их как leaf-pin.
         val fingerprint = normalizeFingerprint(
-            params["fp"] ?: throw PairingFormatException("В QR-коде нет отпечатка сертификата (fp)"),
+            params["cafp"] ?: params["fp"]
+            ?: throw PairingFormatException(
+                "В QR-коде нет отпечатка CA или сертификата (cafp/fp)",
+            ),
         )
         val pairingToken = params["pair"]?.takeIf { it.isNotBlank() }
             ?: params["pairing_token"]?.takeIf { it.isNotBlank() }

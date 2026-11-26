@@ -7,10 +7,14 @@ import java.security.cert.X509Certificate
 import javax.net.ssl.X509TrustManager
 
 /**
- * Pin CA/leaf по SHA-256 отпечатку из QR. Системный trust store намеренно не
+ * Pin CA или leaf по SHA-256. Системный trust store намеренно не
  * используется: сервер LanChat выдаёт сертификат собственным CA, которого нет
- * в Android. Дополнительно проверяются сроки и подписи цепочки до закреплённого
- * сертификата.
+ * в Android. Если закреплён CA (новый QR/ручной ввод), сервер может
+ * перевыпускать leaf без поломки входа; если закреплён leaf (старый QR),
+ * проверяется именно он.
+ *
+ * Сервер присылает в TLS-цепочке и leaf, и CA. Дополнительно проверяются
+ * сроки и подписи всей цепочки до закреплённого сертификата.
  *
  * Hostname verification остаётся включённой (OkHttp), поэтому SAN сертификата
  * должен содержать IP/DNS-имя, по которому идёт подключение.
@@ -33,7 +37,8 @@ class PinnedTrustManager(fingerprint: String) : X509TrustManager {
         }
         if (pinnedIndex < 0) {
             throw CertificateException(
-                "Отпечаток сертификата сервера не совпал с отпечатком из QR-кода",
+                "Отпечаток CA/сертификата сервера не совпал с сохранённым. " +
+                    "Получите актуальный отпечаток CA на сервере.",
             )
         }
 
@@ -49,7 +54,14 @@ class PinnedTrustManager(fingerprint: String) : X509TrustManager {
             val pinned = certificates[pinnedIndex]
             if (pinned.subjectX500Principal == pinned.issuerX500Principal) {
                 pinned.verify(pinned.publicKey)
+            } else if (pinnedIndex != 0) {
+                // Промежуточный сертификат не может быть корнем доверия.
+                throw CertificateException(
+                    "Закреплённый сертификат не является корневым CA",
+                )
             }
+            // pinnedIndex == 0 и единственный сертификат: старый leaf-pin,
+            // сервер не прислал CA. Доверяем закреплённому leaf.
         }
     }
 

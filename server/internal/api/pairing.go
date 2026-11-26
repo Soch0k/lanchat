@@ -30,6 +30,7 @@ type pairingStartResponse struct {
 	QRPayload         string `json:"qr_payload"`
 	UserID            string `json:"user_id"`
 	ServerFingerprint string `json:"server_fingerprint"`
+	CAFingerprint     string `json:"ca_fingerprint"`
 }
 
 func (a *App) handlePairingStart(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +107,7 @@ func (a *App) handlePairingStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	host := a.qrHost(r, req.ServerURL)
-	payload := buildQRPayload(host, a.tls.HTTPSPort, a.tls.FingerprintSHA256, token, user.ID)
+	payload := buildQRPayload(host, a.tls.HTTPSPort, a.tls.FingerprintSHA256, a.tls.CAFingerprintSHA256, token, user.ID)
 	a.writeJSON(w, r, http.StatusCreated, pairingStartResponse{
 		PairingID:         pairing.ID,
 		PairingToken:      token,
@@ -114,6 +115,7 @@ func (a *App) handlePairingStart(w http.ResponseWriter, r *http.Request) {
 		QRPayload:         payload,
 		UserID:            user.ID,
 		ServerFingerprint: a.tls.FingerprintSHA256,
+		CAFingerprint:     a.tls.CAFingerprintSHA256,
 	})
 }
 

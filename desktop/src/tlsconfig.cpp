@@ -202,16 +202,27 @@ bool verifyPeerFingerprint(const QSslConfiguration &configuration,
 
     const QString actual = certificateFingerprint(leaf);
     const QString expected = QString::fromLatin1(expectedFingerprint).toLower();
-    if (actual != expected) {
-        if (errorMessage) {
-            *errorMessage = QStringLiteral(
-                "TLS: SHA-256 сертификата сервера (%1) не совпадает с "
-                "закреплённым fingerprint (%2). Соединение отклонено.")
-                                .arg(actual, expected);
-        }
-        return false;
+    if (actual == expected) {
+        return true;
     }
-    return true;
+
+    // A pin may identify the CA rather than the leaf. In that case Qt has
+    // already validated the chain against this CA; a rotated leaf is expected
+    // and must not break the connection. This is the stable pin printed by
+    // start-server.sh and embedded in new Android QR codes.
+    for (const QSslCertificate &ca : configuration.caCertificates()) {
+        if (certificateFingerprint(ca).toLower() == expected) {
+            return true;
+        }
+    }
+
+    if (errorMessage) {
+        *errorMessage = QStringLiteral(
+            "TLS: SHA-256 сертификата сервера (%1) не совпадает с "
+            "закреплённым fingerprint (%2). Соединение отклонено.")
+                            .arg(actual, expected);
+    }
+    return false;
 }
 
 QString describeSslErrors(const QList<QSslError> &errors,

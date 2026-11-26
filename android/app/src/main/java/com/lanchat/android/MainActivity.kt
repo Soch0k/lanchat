@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
                     onOpenLogin = viewModel::openLogin,
                     onBackToPairing = viewModel::backToPairing,
                     onLogin = viewModel::login,
+                    onDiscoverFingerprint = viewModel::discoverCaFingerprint,
                     onChangePassword = viewModel::changeTemporaryPassword,
                     onLogout = viewModel::logout,
                     onCameraDenied = viewModel::onCameraDenied,

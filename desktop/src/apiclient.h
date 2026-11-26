@@ -37,7 +37,8 @@ public:
     int timeoutMs() const;
 
     // CA-файл (PEM/DER) и/или SHA-256 fingerprint leaf-сертификата.
-    // Проверка TLS не отключается. Возвращает false при ошибке чтения CA или
+    // Если CA задан, ротация leaf обновляет pin автоматически; проверка
+    // цепочки TLS при этом не отключается. Возвращает false при ошибке чтения CA или
     // некорректном fingerprint; в этом случае используется системный набор CA.
     bool setTlsOptions(const QString &caFile, const QString &fingerprint,
                        QString *errorMessage = nullptr);
@@ -213,6 +214,10 @@ signals:
     // sessionRejected=true — refresh-токен отвергнут, сессия очищена.
     void refreshFailed(const QString &message, bool sessionRejected);
     void pairingStarted(const QJsonObject &pairing);
+    // Сервер перевыпустил leaf-сертификат, но он всё ещё подписан доверенным
+    // CA. UI должен сохранить новый fingerprint, чтобы pin не ломался после
+    // ротации сертификата.
+    void tlsFingerprintRotated(const QString &fingerprint);
 
     void chatsReceived(const QVector<Chat> &chats, bool hasMore,
                        const QString &nextCursor);
@@ -369,6 +374,7 @@ private:
     QPointer<QNetworkReply> m_refreshReply;
     QSslConfiguration m_sslConfiguration;
     QByteArray m_tlsFingerprint;
+    bool m_hasCustomCa = false;
 
     QString m_baseUrl;
     QString m_accessToken;

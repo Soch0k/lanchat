@@ -18,6 +18,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import com.lanchat.android.data.ServerConfig
 fun LoginScreen(
     state: AppUiState,
     onLogin: (server: String, fingerprint: String, username: String, password: String) -> Unit,
+    onDiscoverFingerprint: (server: String) -> Unit,
     onBackToPairing: () -> Unit,
 ) {
     var server by rememberSaveable {
@@ -46,6 +48,9 @@ fun LoginScreen(
         )
     }
     var fingerprint by rememberSaveable { mutableStateOf(state.server?.fingerprint.orEmpty()) }
+    LaunchedEffect(state.discoveredFingerprint) {
+        state.discoveredFingerprint?.let { fingerprint = it }
+    }
     var username by rememberSaveable { mutableStateOf("") }
     // Пароль намеренно не сохраняется в saved state/bundle и никуда не пишется.
     var password by remember { mutableStateOf("") }
@@ -97,9 +102,20 @@ fun LoginScreen(
                 label = { Text(stringResource(R.string.login_fingerprint_label)) },
                 placeholder = { Text(stringResource(R.string.login_fingerprint_hint)) },
                 singleLine = true,
-                enabled = !state.busy,
+                enabled = !state.busy && !state.discoveringFingerprint,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                 modifier = Modifier.fillMaxWidth(),
+            )
+            TextButton(
+                onClick = { onDiscoverFingerprint(server) },
+                enabled = !state.busy && !state.discoveringFingerprint,
+            ) {
+                Text(stringResource(R.string.login_discover_ca))
+            }
+            Text(
+                text = stringResource(R.string.login_discover_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             OutlinedTextField(
@@ -128,13 +144,13 @@ fun LoginScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (state.busy) {
+            if (state.busy || state.discoveringFingerprint) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
             Button(
                 onClick = { onLogin(server, fingerprint, username, password) },
-                enabled = !state.busy,
+                enabled = !state.busy && !state.discoveringFingerprint,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),

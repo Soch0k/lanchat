@@ -7,7 +7,7 @@
 
     <!-- Экраны -->
     <string name="pairing_title">Подключение телефона</string>
-    <string name="pairing_subtitle">QR-код создаётся в desktop-клиенте после входа сотрудника.</string>
+    <string name="pairing_subtitle">Можно отсканировать QR-код из desktop-клиента или войти самостоятельно по адресу сервера, отпечатку CA, логину и паролю — компьютер не обязателен.</string>
     <string name="pairing_steps_title">Порядок действий</string>
     <string name="pairing_step_1">Войдите в desktop-клиент LanChat на компьютере.</string>
     <string name="pairing_step_2">Откройте «Подключить Android».</string>
@@ -15,7 +15,7 @@
     <string name="pairing_scan">Сканировать QR-код</string>
     <string name="pairing_scan_again">Сканировать другой QR-код</string>
     <string name="pairing_retry_redeem">Повторить подключение</string>
-    <string name="pairing_login_fallback">Войти по логину и паролю</string>
+    <string name="pairing_login_fallback">Войти без QR (логин и пароль)</string>
     <string name="pairing_saved_title">QR-код сохранён</string>
     <string name="pairing_waiting_wifi">Подключитесь к Wi-Fi</string>
     <string name="pairing_wifi_hint">Сервер доступен только в локальной сети. Мобильный интернет не используется. Если телефон не видит сервер, проверьте, что Wi-Fi не изолирует клиентов (AP isolation).</string>
@@ -28,16 +28,18 @@
     <string name="camera_denied">Без доступа к камере QR-код отсканировать нельзя. Разрешите камеру в настройках приложения или используйте вход по логину и паролю.</string>
 
     <string name="login_title">Вход по логину и паролю</string>
-    <string name="login_subtitle">Резервный способ. Основной — QR-код из desktop-клиента.</string>
+    <string name="login_subtitle">Самостоятельный вход с телефона: адрес сервера, отпечаток CA, логин и пароль. Desktop-клиент не нужен.</string>
     <string name="login_server_label">Адрес сервера</string>
     <string name="login_server_hint">По умолчанию https://192.168.10.6:8443</string>
-    <string name="login_fingerprint_label">Отпечаток сертификата (SHA-256)</string>
-    <string name="login_fingerprint_hint">64 шестнадцатеричных символа</string>
+    <string name="login_fingerprint_label">Отпечаток CA (SHA-256)</string>
+    <string name="login_fingerprint_hint">64 hex-символа; можно получить с сервера</string>
     <string name="login_username_label">Логин</string>
     <string name="login_password_label">Пароль</string>
     <string name="login_button">Войти</string>
     <string name="login_back">Назад к QR-коду</string>
-    <string name="login_password_note">Пароль не сохраняется на устройстве. Адрес по умолчанию — 192.168.10.6:8443; его можно изменить.</string>
+    <string name="login_discover_ca">Получить отпечаток CA с сервера</string>
+    <string name="login_discover_note">Сверьте полученный отпечаток с сервером. Он не меняется при перевыпуске сертификата.</string>
+    <string name="login_password_note">Пароль не сохраняется на устройстве. Временный пароль 11111111 нужно сменить после входа. Адрес по умолчанию — 192.168.10.6:8443.</string>
 
     <string name="chats_title">Чаты</string>
     <string name="chats_empty_title">Пока нет чатов</string>

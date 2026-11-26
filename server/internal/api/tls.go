@@ -13,17 +13,19 @@ import (
 // TLSInfo is the runtime TLS state supplied by the entry point after the
 // listener and certificate material are ready. A nil value means TLS is off.
 type TLSInfo struct {
-	Enabled           bool
-	FingerprintSHA256 string
-	HTTPSPort         int
-	CAPEM             []byte
+	Enabled             bool
+	FingerprintSHA256   string
+	CAFingerprintSHA256 string
+	HTTPSPort           int
+	CAPEM               []byte
 }
 
 type tlsView struct {
-	Enabled           bool   `json:"enabled"`
-	FingerprintSHA256 string `json:"fingerprint_sha256"`
-	HTTPSPort         int    `json:"https_port"`
-	CAURL             string `json:"ca_url"`
+	Enabled             bool   `json:"enabled"`
+	FingerprintSHA256   string `json:"fingerprint_sha256"`
+	CAFingerprintSHA256 string `json:"ca_fingerprint_sha256"`
+	HTTPSPort           int    `json:"https_port"`
+	CAURL               string `json:"ca_url"`
 }
 
 func (a *App) tlsEnabled() bool {
@@ -42,10 +44,11 @@ func (a *App) makeTLSView(r *http.Request) tlsView {
 		return tlsView{}
 	}
 	return tlsView{
-		Enabled:           true,
-		FingerprintSHA256: a.tls.FingerprintSHA256,
-		HTTPSPort:         a.tls.HTTPSPort,
-		CAURL:             a.caURL(r),
+		Enabled:             true,
+		FingerprintSHA256:   a.tls.FingerprintSHA256,
+		CAFingerprintSHA256: a.tls.CAFingerprintSHA256,
+		HTTPSPort:           a.tls.HTTPSPort,
+		CAURL:               a.caURL(r),
 	}
 }
 
@@ -120,9 +123,13 @@ func joinHostPort(host string, port int) string {
 	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-func buildQRPayload(host string, port int, fingerprint, token, userID string) string {
-	return "lanchat://" + joinHostPort(host, port) +
-		"?fp=" + url.QueryEscape(fingerprint) +
+func buildQRPayload(host string, port int, fingerprint, caFingerprint, token, userID string) string {
+	payload := "lanchat://" + joinHostPort(host, port) +
+		"?fp=" + url.QueryEscape(fingerprint)
+	if caFingerprint != "" {
+		payload += "&cafp=" + url.QueryEscape(caFingerprint)
+	}
+	return payload +
 		"&pair=" + url.QueryEscape(token) +
 		"&v=2" +
 		"&uid=" + url.QueryEscape(userID)
