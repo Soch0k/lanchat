@@ -68,7 +68,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 
 ```
 PE32+ executable for MS Windows 10.00 (console), x86-64, 8 sections
-size: 13 862 400 bytes
+size: 13 874 176 bytes
 sha256: 1377a3c326c27ab804c61bf8751307e0541a9662df00cca74de084b5ba335350
 Go 1.27.0, CGO_ENABLED=0, -trimpath -ldflags="-s -w"
 overlay: no
