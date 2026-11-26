@@ -9,7 +9,7 @@ NSIS 3). Локально в Linux Windows-клиент не собираетс�
 ### `server/lanchat-server.exe`
 
 - Тип: `PE32+ executable for MS Windows 10.00 (console), x86-64`.
-- Размер: **13 860 864** байт.
+- Размер: **13 862 400** байт.
 - SHA-256: `16be2c3d868c9e65f336af599bc7f30daddc9acaed5f2c81dfe7c603e0e6a58f`.
 - Go 1.27.0, `GOOS=windows GOARCH=amd64`, `CGO_ENABLED=0`,
   `-trimpath -ldflags="-s -w"`.
