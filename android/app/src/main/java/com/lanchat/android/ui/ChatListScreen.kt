@@ -26,21 +26,27 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +78,7 @@ fun ChatListScreen(
     onShowNewChat: () -> Unit,
     onDismissNewChat: () -> Unit,
     onSelectNewChatUser: (String) -> Unit,
+    onCreateGroup: (String, List<String>) -> Unit,
     onShowSaved: () -> Unit,
     onShowTasks: () -> Unit,
     onCreateTaskForUser: (String, String) -> Unit,
@@ -316,6 +323,7 @@ fun ChatListScreen(
             canCreateTask = canCreateTask,
             onDismiss = onDismissNewChat,
             onSelectUser = onSelectNewChatUser,
+            onCreateGroup = onCreateGroup,
             onCreateTaskForUser = onCreateTaskForUser,
         )
     }
@@ -462,14 +470,20 @@ private fun EmptyChatsCard(onShowNewChat: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun NewChatDialog(
     state: AppUiState,
     canCreateTask: Boolean,
     onDismiss: () -> Unit,
     onSelectUser: (String) -> Unit,
+    onCreateGroup: (String, List<String>) -> Unit,
     onCreateTaskForUser: (String, String) -> Unit,
 ) {
+    var groupMode by rememberSaveable { mutableStateOf(false) }
+    var groupTitle by rememberSaveable { mutableStateOf("") }
+    val groupMembers = remember { mutableStateListOf<String>() }
+
     AlertDialog(
         onDismissRequest = {
             if (!state.newChatBusy) onDismiss()
@@ -479,10 +493,37 @@ private fun NewChatDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 420.dp),
+                    .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (canCreateTask) {
+                TabRow(selectedTabIndex = if (groupMode) 1 else 0) {
+                    Tab(
+                        selected = !groupMode,
+                        onClick = { groupMode = false },
+                        text = { Text(stringResource(R.string.new_chat_tab_direct)) },
+                    )
+                    Tab(
+                        selected = groupMode,
+                        onClick = { groupMode = true },
+                        text = { Text(stringResource(R.string.new_chat_tab_group)) },
+                    )
+                }
+
+                if (groupMode) {
+                    OutlinedTextField(
+                        value = groupTitle,
+                        onValueChange = { groupTitle = it },
+                        label = { Text(stringResource(R.string.new_chat_group_title)) },
+                        singleLine = true,
+                        enabled = !state.newChatBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.new_chat_group_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (canCreateTask) {
                     Text(
                         text = stringResource(
                             if (state.taskDialogOpening) {
@@ -495,6 +536,7 @@ private fun NewChatDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+
                 if (state.newChatBusy) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -524,42 +566,91 @@ private fun NewChatDialog(
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(state.newChatUsers, key = { it.id }) { user ->
-                        Column(
+                        val checked = groupMembers.contains(user.id)
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = { onSelectUser(user.id) },
-                                    onLongClick = {
-                                        if (canCreateTask) {
-                                            onCreateTaskForUser(user.id, user.displayName)
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (groupMode) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        if (isChecked) {
+                                            if (!groupMembers.contains(user.id)) {
+                                                groupMembers.add(user.id)
+                                            }
                                         } else {
-                                            onSelectUser(user.id)
+                                            groupMembers.remove(user.id)
                                         }
                                     },
+                                    enabled = !state.newChatBusy,
                                 )
-                                .padding(vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = user.displayName,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            if (user.username.isNotBlank()) {
-                                Text(
-                                    text = "@${user.username}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Spacer(Modifier.width(8.dp))
                             }
-                            HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (groupMode) {
+                                                if (checked) {
+                                                    groupMembers.remove(user.id)
+                                                } else {
+                                                    groupMembers.add(user.id)
+                                                }
+                                            } else {
+                                                onSelectUser(user.id)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!groupMode && canCreateTask) {
+                                                onCreateTaskForUser(user.id, user.displayName)
+                                            }
+                                        },
+                                    ),
+                            ) {
+                                Text(
+                                    text = user.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (user.username.isNotBlank()) {
+                                    Text(
+                                        text = "@${user.username}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
+                        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, enabled = !state.newChatBusy) {
-                Text(stringResource(R.string.cancel))
+            if (groupMode) {
+                TextButton(
+                    onClick = { onCreateGroup(groupTitle.trim(), groupMembers.toList()) },
+                    enabled = !state.newChatBusy &&
+                        groupTitle.isNotBlank() &&
+                        groupMembers.isNotEmpty(),
+                ) {
+                    Text(stringResource(R.string.new_chat_group_create))
+                }
+            } else {
+                TextButton(onClick = onDismiss, enabled = !state.newChatBusy) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        },
+        dismissButton = {
+            if (groupMode) {
+                TextButton(onClick = onDismiss, enabled = !state.newChatBusy) {
+                    Text(stringResource(R.string.cancel))
+                }
             }
         },
     )

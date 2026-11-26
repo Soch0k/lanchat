@@ -2257,6 +2257,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun createGroupChat(title: String, memberIds: List<String>) {
+        if (title.isBlank() || memberIds.isEmpty()) {
+            showError("Введите название группы и выберите участников")
+            return
+        }
+        _uiState.update { it.copy(newChatBusy = true, newChatError = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val chat = syncEngine.startGroupChat(title.trim(), memberIds)
+                val local = repository.chat(chat.id)
+                _uiState.update {
+                    it.copy(
+                        newChatVisible = false,
+                        newChatBusy = false,
+                        selectedChat = local,
+                    )
+                }
+                openChat(chat.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!handlePasswordChangeRequired(e)) {
+                    _uiState.update {
+                        it.copy(newChatBusy = false, newChatError = e.toUserMessage())
+                    }
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Наблюдатели
     // ---------------------------------------------------------------------

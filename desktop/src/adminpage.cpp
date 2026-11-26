@@ -775,6 +775,21 @@ AdminPage::AdminPage(ApiClient *api, QWidget *parent)
                                   .arg(user.displayName()),
                               6000);
             });
+    connect(m_api, &ApiClient::adminUserDeleted, this,
+            [this](const QString &userId) {
+                setBusy(false);
+                for (int index = m_users.size() - 1; index >= 0; --index) {
+                    if (m_users.at(index).id == userId) {
+                        m_users.removeAt(index);
+                    }
+                }
+                m_usersById.remove(userId);
+                populateUsers();
+                m_usersError->hide();
+                statusMessage(QStringLiteral("Пользователь удалён. "
+                                             "История сохранена."),
+                              7000);
+            });
     connect(m_api, &ApiClient::adminPasswordReset, this,
             [this](const QString &userId, const QString &temporaryPassword,
                    bool) {
@@ -1070,6 +1085,11 @@ QWidget *AdminPage::createUsersTab()
     m_toggleUserButton->setObjectName(
         QStringLiteral("adminToggleUserButton"));
     actions->addWidget(m_toggleUserButton);
+    m_deleteUserButton =
+        new QPushButton(QStringLiteral("Удалить…"), tab);
+    m_deleteUserButton->setObjectName(
+        QStringLiteral("adminDeleteUserButton"));
+    actions->addWidget(m_deleteUserButton);
     m_resetPasswordButton =
         new QPushButton(QStringLiteral("Сбросить пароль…"), tab);
     m_resetPasswordButton->setObjectName(
@@ -1126,6 +1146,8 @@ QWidget *AdminPage::createUsersTab()
             &AdminPage::editSelectedUser);
     connect(m_toggleUserButton, &QPushButton::clicked, this,
             &AdminPage::toggleSelectedUser);
+    connect(m_deleteUserButton, &QPushButton::clicked, this,
+            &AdminPage::deleteSelectedUser);
     connect(m_resetPasswordButton, &QPushButton::clicked, this,
             &AdminPage::resetSelectedPassword);
     connect(m_revokeSessionsButton, &QPushButton::clicked, this,
@@ -1761,6 +1783,7 @@ void AdminPage::updateUserActions()
 
     m_editUserButton->setEnabled(hasUser && !m_busy);
     m_toggleUserButton->setEnabled(hasUser && !m_busy && !self);
+    m_deleteUserButton->setEnabled(hasUser && !m_busy && !self);
     m_resetPasswordButton->setEnabled(hasUser && !m_busy && !self);
     m_revokeSessionsButton->setEnabled(hasUser && !m_busy && !self);
     m_sessionsButton->setEnabled(hasUser && !m_busy);
@@ -1773,6 +1796,7 @@ void AdminPage::updateUserActions()
     if (!hasUser) {
         m_userSelection->setText(QStringLiteral("Пользователь не выбран."));
         m_toggleUserButton->setToolTip(QString());
+        m_deleteUserButton->setToolTip(QString());
         m_resetPasswordButton->setToolTip(QString());
         m_revokeSessionsButton->setToolTip(QString());
         return;
@@ -1791,6 +1815,7 @@ void AdminPage::updateUserActions()
             QStringLiteral("Для собственной учётной записи отключение и "
                            "отзыв сессий недоступны.");
         m_toggleUserButton->setToolTip(hint);
+        m_deleteUserButton->setToolTip(hint);
         m_resetPasswordButton->setToolTip(hint);
         m_revokeSessionsButton->setToolTip(hint);
     } else {
@@ -1798,6 +1823,8 @@ void AdminPage::updateUserActions()
             user.isActive()
                 ? QStringLiteral("Отключить вход и отозвать сессии")
                 : QStringLiteral("Разрешить вход снова"));
+        m_deleteUserButton->setToolTip(
+            QStringLiteral("Удалить из списка; история сообщений сохранится"));
         m_resetPasswordButton->setToolTip(
             QStringLiteral("Задать временный пароль и отозвать все сессии"));
         m_revokeSessionsButton->setToolTip(
@@ -1889,6 +1916,38 @@ void AdminPage::toggleSelectedUser()
         setBusy(true);
         m_api->adminEnableUser(user.id);
     }
+}
+
+void AdminPage::deleteSelectedUser()
+{
+    if (!m_admin || m_busy) {
+        return;
+    }
+    const AdminUser user = selectedUser();
+    if (!user.isValid()) {
+        return;
+    }
+    if (user.id == m_currentUserId) {
+        QMessageBox::warning(
+            this, QStringLiteral("Удаление пользователя"),
+            QStringLiteral("Нельзя удалить собственную учётную запись."));
+        return;
+    }
+    if (!confirmAction(
+            this, QStringLiteral("Удалить пользователя"),
+            QStringLiteral(
+                "Удалить %1 (%2)?\n\n"
+                "Пользователь исчезнет из справочника и админ-списка, вход "
+                "будет заблокирован, сессии и устройства удалены. История "
+                "сообщений и заданий сохранится; логин освободится для "
+                "повторной регистрации.")
+                .arg(user.displayName(), user.username),
+            QStringLiteral("Удалить"))) {
+        return;
+    }
+    m_usersError->hide();
+    setBusy(true);
+    m_api->adminDeleteUser(user.id);
 }
 
 void AdminPage::resetSelectedPassword()

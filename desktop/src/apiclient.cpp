@@ -812,6 +812,45 @@ void ApiClient::createDirectChat(const QString &userId)
                 {{QStringLiteral("userId"), userId}});
 }
 
+void ApiClient::createGroupChat(const QString &title,
+                                const QStringList &memberIds)
+{
+    if (!ensureSession(QStringLiteral("createGroupChat"))) {
+        return;
+    }
+    const QString normalizedTitle = title.trimmed();
+    if (normalizedTitle.isEmpty() || memberIds.isEmpty()) {
+        emit requestFailedDetailed(
+            QStringLiteral("createGroupChat"),
+            QStringLiteral("Нужны название группы и хотя бы один участник."),
+            QStringLiteral("VALIDATION"), 0);
+        return;
+    }
+
+    QJsonArray members;
+    for (const QString &memberId : memberIds) {
+        if (!memberId.trimmed().isEmpty()) {
+            members.append(memberId.trimmed());
+        }
+    }
+    if (members.isEmpty()) {
+        emit requestFailedDetailed(
+            QStringLiteral("createGroupChat"),
+            QStringLiteral("Не выбраны участники группы."),
+            QStringLiteral("VALIDATION"), 0);
+        return;
+    }
+
+    QJsonObject payload;
+    payload.insert(QStringLiteral("type"), QStringLiteral("group"));
+    payload.insert(QStringLiteral("title"), normalizedTitle);
+    payload.insert(QStringLiteral("member_ids"), members);
+
+    sendRequest(QStringLiteral("POST"), apiPath(QStringLiteral("/chats")),
+                QJsonDocument(payload).toJson(QJsonDocument::Compact), true,
+                QStringLiteral("createGroupChat"));
+}
+
 void ApiClient::listMessages(const QString &chatId, const QString &beforeId,
                              int limit)
 {
@@ -1973,6 +2012,24 @@ void ApiClient::adminEnableUser(const QString &userId)
                 {{QStringLiteral("userId"), userId}});
 }
 
+void ApiClient::adminDeleteUser(const QString &userId)
+{
+    if (!ensureSession(QStringLiteral("adminDeleteUser"))) {
+        return;
+    }
+    if (userId.isEmpty()) {
+        emit requestFailedDetailed(
+            QStringLiteral("adminDeleteUser"),
+            QStringLiteral("Не указан пользователь."),
+            QStringLiteral("VALIDATION"), 0);
+        return;
+    }
+    sendRequest(QStringLiteral("DELETE"),
+                apiPath(QStringLiteral("/admin/users/%1").arg(userId)),
+                QByteArray(), true, QStringLiteral("adminDeleteUser"),
+                {{QStringLiteral("userId"), userId}});
+}
+
 void ApiClient::adminGetStorageSettings()
 {
     if (!ensureSession(QStringLiteral("adminGetStorageSettings"))) {
@@ -2400,6 +2457,9 @@ void ApiClient::handleReply(QNetworkReply *reply, const QString &operation)
         } else if (operation == QStringLiteral("adminRevokeSessions")) {
             emit adminSessionsRevoked(
                 context.value(QStringLiteral("userId")).toString(), -1);
+        } else if (operation == QStringLiteral("adminDeleteUser")) {
+            emit adminUserDeleted(
+                context.value(QStringLiteral("userId")).toString());
         } else if (operation == QStringLiteral("adminRevokeUserSession")) {
             emit adminSessionRevoked(
                 context.value(QStringLiteral("userId")).toString(),
@@ -2519,7 +2579,8 @@ void ApiClient::parseSuccess(const QString &operation, const QJsonObject &object
         return;
     }
 
-    if (operation == QStringLiteral("createDirectChat")) {
+    if (operation == QStringLiteral("createDirectChat")
+        || operation == QStringLiteral("createGroupChat")) {
         const Chat chat = Chat::fromJson(object);
         if (!chat.isValid()) {
             emit requestFailedDetailed(operation,

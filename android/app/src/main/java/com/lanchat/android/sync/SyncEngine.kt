@@ -143,6 +143,27 @@ class SyncEngine(
         return chat
     }
 
+    suspend fun startGroupChat(title: String, memberIds: List<String>): ChatDto {
+        val stored = currentStored()
+            ?: throw IOException("Требуется повторный вход")
+        if (!LanNetwork.isAvailable(appContext)) {
+            throw IOException("Нет Wi-Fi/LAN")
+        }
+        val api = apiFor(stored)
+        val chat = api.createGroupChat(title, memberIds)
+        repository.ensureAccount(stored.session.userId)
+        repository.upsertChats(listOf(chat), stored.session.userId)
+        try {
+            val page = api.listMessages(chat.id, limit = 50)
+            repository.upsertServerMessages(page.items, stored.session.userId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Не удалось загрузить историю новой группы: ${e.message}")
+        }
+        return chat
+    }
+
     suspend fun setPinned(chatId: String, pinned: Boolean) {
         val stored = currentStored()
             ?: throw IOException("Требуется повторный вход")

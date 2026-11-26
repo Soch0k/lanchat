@@ -74,6 +74,7 @@ public:
     // Чаты и сообщения.
     void listChats(int limit = 100, const QString &cursor = QString());
     void createDirectChat(const QString &userId);
+    void createGroupChat(const QString &title, const QStringList &memberIds);
     void listMessages(const QString &chatId, const QString &beforeId = QString(),
                       int limit = 50);
     void sendMessage(const QString &chatId, const QString &text,
@@ -168,6 +169,8 @@ public:
     // Включение — PATCH /admin/users/{id} {"status":"active"}: отдельного
     // enable-endpoint в контракте нет.
     void adminEnableUser(const QString &userId);
+    // Мягкое удаление: история сохраняется, вход/сессии блокируются.
+    void adminDeleteUser(const QString &userId);
 
     void adminGetStorageSettings();
     void adminUpdateStorageSettings(const StorageSettings &settings,
@@ -297,6 +300,7 @@ signals:
     void adminSessionsRevoked(const QString &userId, int revokedCount);
     void adminUserDisabled(const AdminUser &user);
     void adminUserEnabled(const AdminUser &user);
+    void adminUserDeleted(const QString &userId);
 
     void adminSessionsReceived(const QString &userId,
                                const QVector<AdminSession> &sessions);

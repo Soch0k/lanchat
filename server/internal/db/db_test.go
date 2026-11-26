@@ -19,15 +19,15 @@ func TestOpenMigrateAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
-	if version != 5 {
-		t.Fatalf("schema version = %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("schema version = %d, want 6", version)
 	}
 	// Re-running migrations must be a no-op.
 	again, err := Migrate(context.Background(), database)
 	if err != nil {
 		t.Fatalf("Migrate again: %v", err)
 	}
-	if again != 5 {
+	if again != 6 {
 		t.Fatalf("second schema version = %d, want 5", again)
 	}
 

@@ -40,6 +40,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -48,6 +49,7 @@
 #include <QStandardPaths>
 #include <QStringList>
 #include <QStyledItemDelegate>
+#include <QTabWidget>
 #include <QShortcut>
 #include <QStyle>
 #include <QStyleOptionViewItem>
@@ -303,62 +305,113 @@ public:
 class NewChatDialog : public QDialog
 {
 public:
-    NewChatDialog(const QVector<UserSummary> &users, const QString &currentUserId,
-                  QWidget *parent = nullptr)
+    NewChatDialog(const QVector<UserSummary> &personalUsers,
+                  const QVector<UserSummary> &groupUsers,
+                  const QString &currentUserId, QWidget *parent = nullptr)
         : QDialog(parent)
-        , m_users(users)
+        , m_personalUsers(personalUsers)
+        , m_groupUsers(groupUsers)
         , m_currentUserId(currentUserId)
     {
         setWindowTitle(QStringLiteral("Новый чат"));
         setModal(true);
-        resize(480, 460);
+        resize(620, 620);
 
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(18, 18, 18, 18);
         layout->setSpacing(10);
 
-        auto *title = new QLabel(QStringLiteral("Выберите сотрудника"), this);
+        auto *title = new QLabel(QStringLiteral("Новый чат"), this);
         title->setStyleSheet(QStringLiteral("font-size: 17px; font-weight: 600;"));
         layout->addWidget(title);
 
-        auto *hint = new QLabel(
-            QStringLiteral("Показаны активные сотрудники, с которыми ещё нет "
-                           "личного чата. Существующий чат открывается из "
-                           "списка слева."),
-            this);
-        hint->setWordWrap(true);
-        hint->setStyleSheet(QStringLiteral("color: palette(text);"));
-        layout->addWidget(hint);
+        m_tabs = new QTabWidget(this);
+        m_tabs->setObjectName(QStringLiteral("newChatTabs"));
+        layout->addWidget(m_tabs, 1);
 
-        m_search = new QLineEdit(this);
-        m_search->setPlaceholderText(QStringLiteral("Поиск по имени, логину или должности"));
-        m_search->setClearButtonEnabled(true);
-        layout->addWidget(m_search);
+        auto *personalPage = new QWidget(m_tabs);
+        auto *personalLayout = new QVBoxLayout(personalPage);
+        personalLayout->setContentsMargins(8, 10, 8, 8);
+        personalLayout->setSpacing(8);
+        auto *personalHint = new QLabel(
+            QStringLiteral("Выберите сотрудника для личного чата. "
+                           "Если чат уже есть, он откроется."),
+            personalPage);
+        personalHint->setWordWrap(true);
+        personalHint->setStyleSheet(QStringLiteral("color: palette(text);"));
+        personalLayout->addWidget(personalHint);
+        m_personalSearch = new QLineEdit(personalPage);
+        m_personalSearch->setPlaceholderText(
+            QStringLiteral("Поиск по имени, логину или должности"));
+        m_personalSearch->setClearButtonEnabled(true);
+        personalLayout->addWidget(m_personalSearch);
+        m_personalList = new QListWidget(personalPage);
+        m_personalList->setAlternatingRowColors(true);
+        m_personalList->setSelectionMode(QAbstractItemView::SingleSelection);
+        m_personalList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        personalLayout->addWidget(m_personalList, 1);
+        m_tabs->addTab(personalPage, QStringLiteral("Личный чат"));
 
-        m_list = new QListWidget(this);
-        m_list->setAlternatingRowColors(true);
-        m_list->setSelectionMode(QAbstractItemView::SingleSelection);
-        m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-        layout->addWidget(m_list, 1);
+        auto *groupPage = new QWidget(m_tabs);
+        auto *groupLayout = new QVBoxLayout(groupPage);
+        groupLayout->setContentsMargins(8, 10, 8, 8);
+        groupLayout->setSpacing(8);
+        m_groupTitle = new QLineEdit(groupPage);
+        m_groupTitle->setObjectName(QStringLiteral("newGroupTitle"));
+        m_groupTitle->setPlaceholderText(QStringLiteral("Название группы *"));
+        m_groupTitle->setMaxLength(100);
+        groupLayout->addWidget(m_groupTitle);
+        auto *groupHint = new QLabel(
+            QStringLiteral("Отметьте одного или нескольких сотрудников. "
+                           "Они сразу попадут в групповой чат."),
+            groupPage);
+        groupHint->setWordWrap(true);
+        groupHint->setStyleSheet(QStringLiteral("color: palette(text);"));
+        groupLayout->addWidget(groupHint);
+        m_groupSearch = new QLineEdit(groupPage);
+        m_groupSearch->setPlaceholderText(
+            QStringLiteral("Поиск по имени, логину или должности"));
+        m_groupSearch->setClearButtonEnabled(true);
+        groupLayout->addWidget(m_groupSearch);
+        m_groupList = new QListWidget(groupPage);
+        m_groupList->setAlternatingRowColors(true);
+        m_groupList->setSelectionMode(QAbstractItemView::SingleSelection);
+        m_groupList->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        groupLayout->addWidget(m_groupList, 1);
+        m_tabs->addTab(groupPage, QStringLiteral("Создать группу"));
 
         auto *buttons = new QHBoxLayout;
         buttons->addStretch(1);
         auto *cancelButton = new QPushButton(QStringLiteral("Отмена"), this);
         m_createButton = new QPushButton(QStringLiteral("Создать чат"), this);
         m_createButton->setDefault(true);
-        m_createButton->setEnabled(false);
         buttons->addWidget(cancelButton);
         buttons->addWidget(m_createButton);
         layout->addLayout(buttons);
 
-        connect(m_search, &QLineEdit::textChanged, this, [this]() { rebuild(); });
-        connect(m_list, &QListWidget::currentRowChanged, this, [this](int row) {
-            const QListWidgetItem *item = m_list->item(row);
-            m_createButton->setEnabled(
-                item && (item->flags() & Qt::ItemIsEnabled)
-                && (item->flags() & Qt::ItemIsSelectable));
-        });
-        connect(m_list, &QListWidget::itemDoubleClicked, this,
+        connect(m_personalSearch, &QLineEdit::textChanged, this,
+                [this]() { rebuildPersonal(); });
+        connect(m_groupSearch, &QLineEdit::textChanged, this,
+                [this]() { rebuildGroup(); });
+        connect(m_groupTitle, &QLineEdit::textChanged, this,
+                [this]() { updateCreateButton(); });
+        connect(m_tabs, &QTabWidget::currentChanged, this,
+                [this](int) { updateCreateButton(); });
+        connect(m_personalList, &QListWidget::currentRowChanged, this,
+                [this](int) { updateCreateButton(); });
+        connect(m_groupList, &QListWidget::itemChanged, this,
+                [this](QListWidgetItem *item) {
+                    if (!item || (item->flags() & Qt::ItemIsUserCheckable) == 0) {
+                        return;
+                    }
+                    if (item->checkState() == Qt::Checked) {
+                        m_groupChecked.insert(item->data(Qt::UserRole).toString());
+                    } else {
+                        m_groupChecked.remove(item->data(Qt::UserRole).toString());
+                    }
+                    updateCreateButton();
+                });
+        connect(m_personalList, &QListWidget::itemDoubleClicked, this,
                 [this](QListWidgetItem *item) {
                     if (item && (item->flags() & Qt::ItemIsEnabled)) {
                         accept();
@@ -366,89 +419,177 @@ public:
                 });
         connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
         connect(m_createButton, &QPushButton::clicked, this, [this]() {
+            if (isGroupMode()) {
+                if (groupTitle().isEmpty()) {
+                    QMessageBox::information(
+                        this, QStringLiteral("Новая группа"),
+                        QStringLiteral("Введите название группы."));
+                    m_groupTitle->setFocus();
+                    return;
+                }
+                if (selectedGroupMemberIds().isEmpty()) {
+                    QMessageBox::information(
+                        this, QStringLiteral("Новая группа"),
+                        QStringLiteral("Отметьте хотя бы одного сотрудника."));
+                    return;
+                }
+                accept();
+                return;
+            }
             if (!selectedUserId().isEmpty()) {
                 accept();
             }
         });
 
-        rebuild();
+        rebuildPersonal();
+        rebuildGroup();
+        updateCreateButton();
+    }
+
+    bool isGroupMode() const
+    {
+        return m_tabs && m_tabs->currentIndex() == 1;
     }
 
     QString selectedUserId() const
     {
-        const QListWidgetItem *item = m_list->currentItem();
-        if (!item || !(item->flags() & Qt::ItemIsEnabled)) {
+        if (isGroupMode()) {
+            return QString();
+        }
+        const QListWidgetItem *item = m_personalList->currentItem();
+        if (!item || (item->flags() & Qt::ItemIsEnabled) == 0) {
             return QString();
         }
         return item->data(Qt::UserRole).toString();
     }
 
-private:
-    void rebuild()
+    QStringList selectedGroupMemberIds() const
     {
-        const QString query = m_search->text().trimmed().toLower();
-        m_list->clear();
+        QStringList result;
+        for (int row = 0; row < m_groupList->count(); ++row) {
+            const QListWidgetItem *item = m_groupList->item(row);
+            if (item && item->checkState() == Qt::Checked) {
+                const QString id = item->data(Qt::UserRole).toString();
+                if (!id.isEmpty() && !result.contains(id)) {
+                    result.append(id);
+                }
+            }
+        }
+        return result;
+    }
 
-        QVector<UserSummary> filtered;
-        for (const UserSummary &user : m_users) {
-            if (user.id == m_currentUserId) {
+    QString groupTitle() const
+    {
+        return m_groupTitle ? m_groupTitle->text().trimmed() : QString();
+    }
+
+private:
+    void rebuildPersonal()
+    {
+        const QString query = m_personalSearch->text().trimmed().toLower();
+        m_personalList->clear();
+        for (const UserSummary &user : m_personalUsers) {
+            if (user.id == m_currentUserId || !matches(user, query)) {
                 continue;
             }
-            const QString haystack = (user.fullName + QLatin1Char(' ')
-                                      + user.username + QLatin1Char(' ')
-                                      + user.position)
-                                         .toLower();
-            if (!query.isEmpty() && !haystack.contains(query)) {
-                continue;
-            }
-            filtered.append(user);
-        }
-
-        std::sort(filtered.begin(), filtered.end(),
-                  [](const UserSummary &left, const UserSummary &right) {
-                      return left.displayName().localeAwareCompare(
-                                 right.displayName())
-                          < 0;
-                  });
-
-        if (filtered.isEmpty()) {
-            auto *empty = new QListWidgetItem(
-                QStringLiteral("Сотрудники не найдены"), m_list);
-            empty->setFlags(Qt::NoItemFlags);
-            m_createButton->setEnabled(false);
-            return;
-        }
-
-        for (const UserSummary &user : filtered) {
-            const bool disabled = user.status == QStringLiteral("disabled");
-            QString text = user.displayName();
-            if (!user.username.isEmpty()) {
-                text += QStringLiteral(" | ") + user.username;
-            }
-            if (disabled) {
-                text += QStringLiteral(" (отключён)");
-            }
-            auto *item = new QListWidgetItem(text, m_list);
+            auto *item = new QListWidgetItem(userLabel(user), m_personalList);
             item->setData(Qt::UserRole, user.id);
             if (!user.position.isEmpty()) {
                 item->setToolTip(user.position);
             }
-            if (disabled) {
-                item->setFlags(item->flags() & ~(Qt::ItemIsEnabled
-                                                 | Qt::ItemIsSelectable));
+        }
+        if (m_personalList->count() > 0) {
+            m_personalList->setCurrentRow(0);
+        } else {
+            auto *empty = new QListWidgetItem(
+                QStringLiteral("Нет доступных сотрудников для личного чата"),
+                m_personalList);
+            empty->setFlags(Qt::NoItemFlags);
+        }
+        updateCreateButton();
+    }
+
+    void rebuildGroup()
+    {
+        const QString query = m_groupSearch->text().trimmed().toLower();
+        {
+            const QSignalBlocker blocker(m_groupList);
+            m_groupList->clear();
+            for (const UserSummary &user : m_groupUsers) {
+                if (user.id == m_currentUserId || !matches(user, query)) {
+                    continue;
+                }
+                auto *item = new QListWidgetItem(userLabel(user), m_groupList);
+                item->setData(Qt::UserRole, user.id);
+                item->setFlags(item->flags()
+                               | Qt::ItemIsUserCheckable
+                               | Qt::ItemIsEnabled
+                               | Qt::ItemIsSelectable);
+                item->setCheckState(m_groupChecked.contains(user.id)
+                                        ? Qt::Checked
+                                        : Qt::Unchecked);
+                if (!user.position.isEmpty()) {
+                    item->setToolTip(user.position);
+                }
+            }
+            if (m_groupList->count() == 0) {
+                auto *empty = new QListWidgetItem(
+                    QStringLiteral("Сотрудники не найдены"), m_groupList);
+                empty->setFlags(Qt::NoItemFlags);
             }
         }
+        updateCreateButton();
+    }
 
-        if (m_list->count() > 0
-            && (m_list->item(0)->flags() & Qt::ItemIsEnabled)) {
-            m_list->setCurrentRow(0);
+    static bool matches(const UserSummary &user, const QString &query)
+    {
+        if (query.isEmpty()) {
+            return true;
+        }
+        const QString haystack = (user.fullName + QLatin1Char(' ')
+                                  + user.username + QLatin1Char(' ')
+                                  + user.position)
+                                     .toLower();
+        return haystack.contains(query);
+    }
+
+    static QString userLabel(const UserSummary &user)
+    {
+        QString text = user.displayName();
+        if (!user.username.isEmpty()) {
+            text += QStringLiteral(" | ") + user.username;
+        }
+        if (!user.position.isEmpty()) {
+            text += QStringLiteral(" · ") + user.position;
+        }
+        return text;
+    }
+
+    void updateCreateButton()
+    {
+        if (!m_createButton) {
+            return;
+        }
+        if (isGroupMode()) {
+            m_createButton->setText(QStringLiteral("Создать группу"));
+            m_createButton->setEnabled(!groupTitle().isEmpty()
+                                       && !selectedGroupMemberIds().isEmpty());
+        } else {
+            m_createButton->setText(QStringLiteral("Создать чат"));
+            m_createButton->setEnabled(!selectedUserId().isEmpty());
         }
     }
 
-    QVector<UserSummary> m_users;
+    QVector<UserSummary> m_personalUsers;
+    QVector<UserSummary> m_groupUsers;
     QString m_currentUserId;
-    QLineEdit *m_search = nullptr;
-    QListWidget *m_list = nullptr;
+    QTabWidget *m_tabs = nullptr;
+    QLineEdit *m_personalSearch = nullptr;
+    QListWidget *m_personalList = nullptr;
+    QLineEdit *m_groupTitle = nullptr;
+    QLineEdit *m_groupSearch = nullptr;
+    QListWidget *m_groupList = nullptr;
+    QSet<QString> m_groupChecked;
     QPushButton *m_createButton = nullptr;
 };
 
@@ -1362,18 +1503,35 @@ void ChatPage::openNewChatDialog()
 
 void ChatPage::openNewChatDialog(const QVector<UserSummary> &sourceUsers)
 {
-    const QVector<UserSummary> candidates = ChatFilters::newChatCandidates(
+    const QVector<UserSummary> personal = ChatFilters::newChatCandidates(
         sourceUsers, m_chats, m_currentUserId);
-    if (candidates.isEmpty()) {
+    QVector<UserSummary> groupUsers;
+    for (const UserSummary &user : sourceUsers) {
+        if (user.isValid() && user.id != m_currentUserId
+            && user.status != QStringLiteral("disabled")) {
+            groupUsers.append(user);
+        }
+    }
+    if (personal.isEmpty() && groupUsers.isEmpty()) {
         QMessageBox::information(
             this, QStringLiteral("Новый чат"),
-            QStringLiteral("Нет активных сотрудников без личного чата. "
-                           "Существующий чат открывается из списка слева."));
+            QStringLiteral("Нет активных сотрудников. Сначала добавьте "
+                           "сотрудников в админ-панели."));
         return;
     }
 
-    NewChatDialog dialog(candidates, m_currentUserId, this);
+    NewChatDialog dialog(personal, groupUsers, m_currentUserId, this);
     if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    if (dialog.isGroupMode()) {
+        const QString title = dialog.groupTitle();
+        const QStringList members = dialog.selectedGroupMemberIds();
+        if (title.isEmpty() || members.isEmpty()) {
+            return;
+        }
+        showStatus(QStringLiteral("Создание группы…"), 4000);
+        m_api->createGroupChat(title, members);
         return;
     }
     const QString userId = dialog.selectedUserId();

@@ -61,7 +61,7 @@ fi
 need_build=0
 if [[ ! -x "$BIN" ]]; then
     need_build=1
-elif [[ -n "$(find "$SERVER_DIR" -type f -name '*.go' -newer "$BIN" -print -quit 2>/dev/null)" ]]; then
+elif [[ -n "$(find "$SERVER_DIR" -type f \( -name '*.go' -o -name '*.sql' \) -newer "$BIN" -print -quit 2>/dev/null)" ]]; then
     need_build=1
 fi
 if [[ "$need_build" -eq 1 ]]; then

@@ -226,6 +226,17 @@ class ApiClient(
         )
     }
 
+    suspend fun createGroupChat(title: String, memberIds: List<String>): ChatDto =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject()
+                .put("type", "group")
+                .put("title", title)
+                .put("member_ids", JSONArray(memberIds))
+            ProtocolJson.parseChat(
+                execute(postJson(url("/chats"), body)),
+            )
+        }
+
     suspend fun listMessages(
         chatId: String,
         beforeId: String? = null,

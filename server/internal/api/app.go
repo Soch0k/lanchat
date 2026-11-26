@@ -311,6 +311,7 @@ func (a *App) buildHandler() http.Handler {
 	mux.Handle("POST /api/v1/admin/users/{id}/revoke-sessions", a.requireAdmin(http.HandlerFunc(a.handleAdminRevokeSessions)))
 	mux.Handle("POST /api/v1/admin/users/{id}/disable", a.requireAdmin(http.HandlerFunc(a.handleAdminDisableUser)))
 	mux.Handle("POST /api/v1/admin/users/{id}/enable", a.requireAdmin(http.HandlerFunc(a.handleAdminEnableUser)))
+	mux.Handle("DELETE /api/v1/admin/users/{id}", a.requireAdmin(http.HandlerFunc(a.handleAdminDeleteUser)))
 	mux.Handle("GET /api/v1/admin/users/{id}/sessions", a.requireAdmin(http.HandlerFunc(a.handleAdminListUserSessions)))
 	mux.Handle("DELETE /api/v1/admin/users/{id}/sessions/{sessionId}", a.requireAdmin(http.HandlerFunc(a.handleAdminRevokeUserSession)))
 	mux.Handle("GET /api/v1/admin/status", a.requireAdmin(http.HandlerFunc(a.handleAdminStatus)))

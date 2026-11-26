@@ -468,6 +468,55 @@ func (a *App) handleAdminRevokeSessions(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// handleAdminDeleteUser soft-deletes an account while preserving history.
+func (a *App) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	actor, ok := userFrom(r.Context())
+	if !ok {
+		a.writeError(w, r, http.StatusUnauthorized, "AUTH_INVALID", "Требуется авторизация", nil)
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	if targetID == "" {
+		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		return
+	}
+	if targetID == actor.ID {
+		a.writeError(w, r, http.StatusConflict, "CONFLICT",
+			"Нельзя удалить собственную учётную запись", nil)
+		return
+	}
+	target, err := a.store.GetUserByID(r.Context(), targetID)
+	if errors.Is(err, store.ErrNotFound) {
+		a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		return
+	}
+	if err != nil {
+		a.internalError(w, r, err)
+		return
+	}
+	audit := a.auditEntry(r, actor.ID, "admin.user_deleted", "user", target.ID, map[string]any{
+		"username": target.Username,
+	})
+	if err := a.store.DeleteUser(r.Context(), target.ID, audit); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			a.writeError(w, r, http.StatusNotFound, "NOT_FOUND", "Пользователь не найден", nil)
+		case errors.Is(err, store.ErrLastAdmin):
+			a.writeError(w, r, http.StatusConflict, "CONFLICT",
+				"Нельзя удалить последнего активного администратора", nil)
+		default:
+			a.internalError(w, r, err)
+		}
+		return
+	}
+	a.closeWSUser(target.ID, "user deleted")
+	a.logger.Info("admin deleted user",
+		"actor_id", actor.ID, "user_id", target.ID,
+		"request_id", requestIDFrom(r.Context()),
+	)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // handleAdminDisableUser is the semantic form of PATCH status=disabled. It
 // always revokes active sessions and is idempotent.
 func (a *App) handleAdminDisableUser(w http.ResponseWriter, r *http.Request) {

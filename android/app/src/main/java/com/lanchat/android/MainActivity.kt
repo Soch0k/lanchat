@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
                     onShowNewChat = viewModel::showNewChat,
                     onDismissNewChat = viewModel::hideNewChat,
                     onSelectNewChatUser = viewModel::startDirectChat,
+                    onCreateGroup = viewModel::createGroupChat,
                     onAttachFiles = viewModel::onFilesPicked,
                     onCancelAttachment = viewModel::cancelAttachment,
                     onRetryAttachment = viewModel::retryAttachment,

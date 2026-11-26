@@ -491,3 +491,62 @@ func TestAdminUserSessionsAndIDOR(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminDeleteUserSoftDelete(t *testing.T) {
+	env := newTestEnv(t, testBootstrapToken)
+	adminID := env.bootstrapAdmin("admin", "admin-password-123")
+	status, adminLogin, data := env.login("admin", "admin-password-123")
+	if status != http.StatusOK {
+		t.Fatalf("admin login = %d, body = %s", status, data)
+	}
+	adminToken := adminLogin.AccessToken
+
+	const username = "to-delete"
+	const password = "temporary-pass-123"
+	userID := createAdminTestUser(t, env, adminToken, username, password)
+
+	// Existing session must stop working after deletion.
+	status, userLogin, data := env.login(username, password)
+	if status != http.StatusOK {
+		t.Fatalf("user login = %d, body = %s", status, data)
+	}
+	status, data, _ = env.request("DELETE", "/api/v1/admin/users/"+userID, nil, adminToken, "")
+	if status != http.StatusNoContent {
+		t.Fatalf("delete user = %d, body = %s", status, data)
+	}
+	if status, _, _ := env.request("GET", "/api/v1/me", nil, userLogin.AccessToken, ""); status != http.StatusUnauthorized {
+		t.Fatalf("deleted user access = %d, want 401", status)
+	}
+	if status, _, _ := env.login(username, password); status != http.StatusUnauthorized {
+		t.Fatalf("deleted user login = %d, want 401", status)
+	}
+
+	var deletedAt sql.NullString
+	var storedStatus, storedUsername, fullName string
+	if err := env.database.QueryRowContext(context.Background(),
+		`SELECT deleted_at, status, username, full_name FROM users WHERE id = ?`, userID,
+	).Scan(&deletedAt, &storedStatus, &storedUsername, &fullName); err != nil {
+		t.Fatalf("load deleted user: %v", err)
+	}
+	if !deletedAt.Valid || deletedAt.String == "" || storedStatus != "disabled" ||
+		!strings.HasPrefix(storedUsername, "deleted-") || fullName != "Удалённый пользователь" {
+		t.Fatalf("unexpected deleted row: deleted_at=%v status=%q username=%q full_name=%q",
+			deletedAt, storedStatus, storedUsername, fullName)
+	}
+
+	// Deleted accounts disappear from directory and admin list.
+	status, data, _ = env.request("GET", "/api/v1/users", nil, adminToken, "")
+	if status != http.StatusOK || strings.Contains(string(data), userID) {
+		t.Fatalf("directory contains deleted user: status=%d body=%s", status, data)
+	}
+	status, data, _ = env.request("GET", "/api/v1/admin/users?query="+username, nil, adminToken, "")
+	if status != http.StatusOK || strings.Contains(string(data), userID) {
+		t.Fatalf("admin list contains deleted user: status=%d body=%s", status, data)
+	}
+
+	// Self-deletion is rejected explicitly.
+	status, data, _ = env.request("DELETE", "/api/v1/admin/users/"+adminID, nil, adminToken, "")
+	if status != http.StatusConflict {
+		t.Fatalf("self delete = %d, body = %s", status, data)
+	}
+}

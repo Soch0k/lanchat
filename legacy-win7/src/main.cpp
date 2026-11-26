@@ -70,7 +70,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("LanChat"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("lanchat.local"));
     QCoreApplication::setApplicationName(QStringLiteral("LanChat Win7"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.4.2"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.5.0"));
 
     // The UI is Russian-only. QTextCodec is intentionally not used: Qt 6
     // removed it, source files are UTF-8 and all protocol strings are UTF-8.

@@ -100,6 +100,11 @@
 
     <!-- Новый чат -->
     <string name="new_chat_title">Новый чат</string>
+    <string name="new_chat_tab_direct">Личный чат</string>
+    <string name="new_chat_tab_group">Создать группу</string>
+    <string name="new_chat_group_title">Название группы *</string>
+    <string name="new_chat_group_hint">Отметьте одного или нескольких сотрудников. Они сразу попадут в групповой чат.</string>
+    <string name="new_chat_group_create">Создать группу</string>
     <string name="new_chat_loading">Загрузка сотрудников…</string>
     <string name="new_chat_empty">Сотрудники не найдены. Проверьте Wi-Fi/LAN и повторите.</string>
     <string name="cancel">Отмена</string>

@@ -67,6 +67,7 @@ private:
     void createUser();
     void editSelectedUser();
     void toggleSelectedUser();
+    void deleteSelectedUser();
     void resetSelectedPassword();
     void revokeSelectedSessions();
     void showSelectedSessions();
@@ -123,6 +124,7 @@ private:
     QLabel *m_userSelection = nullptr;
     QPushButton *m_editUserButton = nullptr;
     QPushButton *m_toggleUserButton = nullptr;
+    QPushButton *m_deleteUserButton = nullptr;
     QPushButton *m_resetPasswordButton = nullptr;
     QPushButton *m_revokeSessionsButton = nullptr;
     QPushButton *m_sessionsButton = nullptr;

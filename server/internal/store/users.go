@@ -22,7 +22,8 @@ func (s *Store) HasAdmins(ctx context.Context) (bool, error) {
 func (s *Store) countActiveAdmins(ctx context.Context, tx *sql.Tx) (int, error) {
 	var count int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'`,
+		`SELECT COUNT(*) FROM users
+		 WHERE role = 'admin' AND status = 'active' AND deleted_at IS NULL`,
 	).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count active admins: %w", err)
 	}
@@ -45,7 +46,8 @@ func (s *Store) GetUserByID(ctx context.Context, userID string) (User, error) {
 // GetUserByUsername performs a case-insensitive lookup.
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
 	user, err := scanUser(s.db.QueryRowContext(ctx,
-		`SELECT `+userColumns+` FROM users WHERE username = ? COLLATE NOCASE`, username))
+		`SELECT `+userColumns+` FROM users
+		 WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL`, username))
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrNotFound
 	}
@@ -347,13 +349,87 @@ func (s *Store) ResetUserPassword(ctx context.Context, userID, passwordHash stri
 	return nil
 }
 
+// DeleteUser soft-deletes an account so message/task history stays intact.
+// The username is released for reuse, login is blocked and all sessions,
+// devices and pairing tokens are removed. The last active administrator cannot
+// be deleted.
+func (s *Store) DeleteUser(ctx context.Context, userID string, audit AuditEntry) error {
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin delete user: %w", err)
+	}
+	defer tx.Rollback()
+
+	var role, status string
+	var deletedAt sql.NullString
+	err = tx.QueryRowContext(ctx,
+		`SELECT role, status, deleted_at FROM users WHERE id = ?`, userID,
+	).Scan(&role, &status, &deletedAt)
+	if errors.Is(err, sql.ErrNoRows) || deletedAt.Valid {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("load user for delete: %w", err)
+	}
+	if role == "admin" && status == "active" {
+		count, err := s.countActiveAdmins(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if count <= 1 {
+			return ErrLastAdmin
+		}
+	}
+
+	now := Now()
+	_, err = tx.ExecContext(ctx, `
+		UPDATE users SET
+			username = ?, password_hash = '!', full_name = 'Удалённый пользователь',
+			position = '', workplace = '', department = '', status = 'disabled',
+			manager_id = NULL, rdp_host = '', rdp_port = 3389, rdp_enabled = 0,
+			hostname = '', last_ip = '', phone = '', email = '', notes = '',
+			must_change_password = 0, deleted_at = ?, updated_at = ?
+		WHERE id = ?`,
+		"deleted-"+userID, now, now, userID,
+	)
+	if err != nil {
+		return fmt.Errorf("soft delete user: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM sessions WHERE user_id = ?`, userID,
+	); err != nil {
+		return fmt.Errorf("delete user sessions: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM pairing_tokens WHERE user_id = ?`, userID,
+	); err != nil {
+		return fmt.Errorf("delete user pairing tokens: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM devices WHERE user_id = ?`, userID,
+	); err != nil {
+		return fmt.Errorf("delete user devices: %w", err)
+	}
+	if err := insertAudit(ctx, tx, audit); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit delete user: %w", err)
+	}
+	return nil
+}
+
 // ListDirectoryUsers returns a brief directory of active employees.
 func (s *Store) ListDirectoryUsers(ctx context.Context, query string, limit int) ([]User, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 500
 	}
 	query = strings.TrimSpace(query)
-	sqlQuery := `SELECT ` + userColumns + ` FROM users WHERE status = 'active'`
+	sqlQuery := `SELECT ` + userColumns + ` FROM users
+		WHERE status = 'active' AND deleted_at IS NULL`
 	var args []any
 	if query != "" {
 		like := "%" + query + "%"
@@ -398,10 +474,8 @@ func (s *Store) ListUsersAdmin(ctx context.Context, filter AdminUserFilter) ([]U
 		where = append(where, `status = ?`)
 		args = append(args, filter.Status)
 	}
-	condition := ""
-	if len(where) > 0 {
-		condition = " WHERE " + strings.Join(where, " AND ")
-	}
+	where = append(where, `deleted_at IS NULL`)
+	condition := " WHERE " + strings.Join(where, " AND ")
 
 	var total int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`+condition, args...).Scan(&total); err != nil {
