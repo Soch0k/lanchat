@@ -10,7 +10,7 @@ NSIS 3). Локально в Linux Windows-клиент не собираетс�
 
 - Тип: `PE32+ executable for MS Windows 10.00 (console), x86-64`.
 - Размер: **13 860 864** байт.
-- SHA-256: `e4090b7164acea1bf916e1a079233d5b6bff020e7a74b3e7b68acad606a8b089`.
+- SHA-256: `16be2c3d868c9e65f336af599bc7f30daddc9acaed5f2c81dfe7c603e0e6a58f`.
 - Go 1.27.0, `GOOS=windows GOARCH=amd64`, `CGO_ENABLED=0`,
   `-trimpath -ldflags="-s -w"`.
 - Собран чисто, без overlay: `DiskStats` вынесен в build-tagged
@@ -64,13 +64,13 @@ lanchat-server.exe
 ## Клиентский установщик
 
 `client/LanChat-Setup-Windows10-11-x64.exe` **собран** в GitHub Actions
-(run `45558839110`, job `windows-2022`, Qt 6.8.3 MSVC2022, NSIS).
+(run `45774524313`, job `windows-2022`, Qt 6.8.3 MSVC2022, NSIS).
 Версия 0.4.0, файл приложен к релизу
-[v0.4.0](https://github.com/Soch0k/lanchat/releases/tag/v0.4.0).
+[v0.4.1](https://github.com/Soch0k/lanchat/releases/tag/v0.4.1).
 
 ```
-Размер:  39 032 603 байт
-SHA-256: 9e1d3606abdc8e86267b8c4e7d52be5bf5b3e6ee0e2b07c5f928796aeef43b48
+Размер:  39 037 952 байт
+SHA-256: 79cf5b5daa383d72c860e362f38e889c57fab877fbade71cccf17a1f4f21ed10
 Тип:     NSIS 3 Unicode self-extracting installer (PE32 stub, payload x64)
 ```
 
