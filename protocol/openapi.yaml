@@ -3507,16 +3507,21 @@ components:
       type: object
       description: |
         Публичное состояние TLS. `fingerprint_sha256` — SHA-256 листового
-        серверного сертификата (lowercase hex, без `sha256:`), не CA.
+        серверного сертификата; `ca_fingerprint_sha256` — стабильный SHA-256
+        CA и рекомендуемый pin для клиентов.
         При выключенном TLS: `enabled=false`, пустые строки, `https_port=0`.
-      required: [enabled, fingerprint_sha256, https_port, ca_url]
+      required: [enabled, fingerprint_sha256, ca_fingerprint_sha256, https_port, ca_url]
       properties:
         enabled:
           type: boolean
         fingerprint_sha256:
           type: string
           pattern: '^([0-9a-f]{64})?$'
-          description: Leaf certificate SHA-256 (hex) для pinning
+          description: Leaf certificate SHA-256 (hex) для диагностики
+        ca_fingerprint_sha256:
+          type: string
+          pattern: '^([0-9a-f]{64})?$'
+          description: CA certificate SHA-256 (hex), стабильный pin
         https_port:
           type: integer
           minimum: 0
@@ -3766,7 +3771,7 @@ components:
             Host запроса. Порт в QR всегда HTTPS-порт.
     PairingStart:
       type: object
-      required: [pairing_id, pairing_token, expires_at, qr_payload, user_id, server_fingerprint]
+      required: [pairing_id, pairing_token, expires_at, qr_payload, user_id, server_fingerprint, ca_fingerprint]
       properties:
         pairing_id:
           type: string
@@ -3778,8 +3783,7 @@ components:
           format: date-time
         qr_payload:
           type: string
-          pattern: '^lanchat://[^?]+\?fp=[0-9a-f]{64}&pair=[^&]+&v=2&uid=[0-9a-f-]{36}$'
-          description: '`lanchat://host:port?fp=<leaf SHA-256 64 hex>&pair=<token>&v=2&uid=<user_id>`; пароля нет'
+          description: '`lanchat://host:port?fp=<leaf SHA-256>&cafp=<CA SHA-256>&pair=<token>&v=2&uid=<user_id>`; пароля нет'
         user_id:
           type: string
           format: uuid
@@ -3787,6 +3791,10 @@ components:
           type: string
           pattern: '^[0-9a-f]{64}$'
           description: SHA-256 листового TLS-сертификата (hex), тот же, что в QR `fp`
+        ca_fingerprint:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: SHA-256 CA (hex), стабильный pin; тот же, что в QR `cafp`
     PairingRedeemRequest:
       type: object
       required: [pairing_token, device_name, platform]
@@ -4077,13 +4085,15 @@ components:
           format: date-time
     AdminStatusTLS:
       type: object
-      required: [enabled, fingerprint, fingerprint_sha256, https_port, ca_url]
+      required: [enabled, fingerprint, fingerprint_sha256, ca_fingerprint_sha256, https_port, ca_url]
       properties:
         enabled:
           type: boolean
         fingerprint:
           type: string
         fingerprint_sha256:
+          type: string
+        ca_fingerprint_sha256:
           type: string
         https_port:
           type: integer

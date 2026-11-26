@@ -62,7 +62,8 @@
     "epoch": "4f2c…",
     "tls": {
       "enabled": true,
-      "fingerprint_sha256": "…64 hex…",
+      "fingerprint_sha256": "…leaf 64 hex…",
+      "ca_fingerprint_sha256": "…CA 64 hex…",
       "https_port": 8443,
       "ca_url": "https://host:8443/api/v1/server/ca"
     },
@@ -96,7 +97,7 @@
 { "device_name": "Pixel 7", "ttl_seconds": 600 }
 ```
 
-Ответ: `{ pairing_id, pairing_token, expires_at, qr_payload, user_id, server_fingerprint }`, где `qr_payload = lanchat://host:port?fp=<leaf SHA-256>&pair=<token>&v=2&uid=<user_id>`. Пароль в QR не входит. `fp` и `server_fingerprint` — SHA-256 листового TLS-сертификата (64 hex, не CA). Админ не участвует; CA можно скачать по `ca_url` из `/server/info`. TTL — 10 минут (60–600 с), default 600. Pairing работает только по HTTPS; на HTTP-порту или при `LANCHAT_TLS=off` — `409 TLS_DISABLED`.
+Ответ: `{ pairing_id, pairing_token, expires_at, qr_payload, user_id, server_fingerprint, ca_fingerprint }`, где `qr_payload = lanchat://host:port?fp=<leaf SHA-256>&cafp=<CA SHA-256>&pair=<token>&v=2&uid=<user_id>`. Пароль в QR не входит. `fp`/`server_fingerprint` — leaf SHA-256, `cafp`/`ca_fingerprint` — стабильный SHA-256 CA. Новые клиенты пиннят CA; `fp` нужен старым клиентам. Админ не участвует; CA можно скачать по `ca_url` из `/server/info`. TTL — 10 минут (60–600 с), default 600. Pairing работает только по HTTPS; на HTTP-порту или при `LANCHAT_TLS=off` — `409 TLS_DISABLED`.
 
 Android сканирует QR (можно без Wi-Fi), хранит конфиг. Позже, при подключении к Wi-Fi/LAN:
 
