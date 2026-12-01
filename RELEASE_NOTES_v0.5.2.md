@@ -15,6 +15,15 @@ Win7-клиенте.
 | `LanChat-Android-10plus-debug.apk` | **Android 10+** |
 | `SHA256SUMS.txt` | Контрольные суммы |
 
+SHA-256:
+
+```text
+11c4c5d71b2e9798ce15017ea17e3a17f08e8bb812a971ab071dab2edda2652d  LanChat-Setup-Windows10-11-x64.exe
+787099491f215b29228c6d7d90624b56bd85db60871a5cecc5a62b43772845f8  LanChat-Setup-Windows7-x64.exe
+c6f0400341d665e12e73c629f9f2463d4e51fc8afcc1e1b5ea83797b639c79b7  LanChat-Server-Windows-x64.exe
+2be5d47ed850435aaad327bc88eced90077609bda7f3941223030a453b008546  LanChat-Android-10plus-debug.apk
+```
+
 ## Что исправлено
 
 - Win7: при первом входе с временным паролем появляется диалог смены пароля.

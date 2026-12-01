@@ -1,6 +1,6 @@
 # LAN Messenger / «Месенджер»
 
-**Релизы:** [v0.5.1](https://github.com/Soch0k/lanchat/releases/tag/v0.5.1) · **CI:** [Windows 10/11](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · [Windows 7](https://github.com/Soch0k/lanchat/actions/workflows/windows7.yml) · **Windows build guide:** [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md)
+**Релизы:** [v0.5.2](https://github.com/Soch0k/lanchat/releases/tag/v0.5.2) · **CI:** [Windows 10/11](https://github.com/Soch0k/lanchat/actions/workflows/windows.yml) · [Windows 7](https://github.com/Soch0k/lanchat/actions/workflows/windows7.yml) · **Windows build guide:** [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md)
 
 **Статус:** функциональный MVP + второй раунд правок. Работают TLS/CA, чат/WS/sync/pins, файлы + Q+E/очистка, задания, RDP, админка, Android (чат/файлы/задания/QR/refresh/force-change), legacy Win7; ежегодная чистка истории; обновления клиентов. Windows server и оба клиентских установщика (Windows 10/11 и Windows 7) собраны в GitHub Actions.
 
@@ -23,15 +23,15 @@
 - Android подключается по QR из desktop **или самостоятельно**: адрес сервера + отпечаток CA + логин/пароль; личный компьютер не нужен.
 - Android умеет отправлять и скачивать файлы, работать с заданиями и «Избранным»; APK — с GitHub/облака.
 
-## Скачать (v0.5.1)
+## Скачать (v0.5.2)
 
 | Файл | Платформа |
 |---|---|
-| [LanChat-Setup-Windows10-11-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.5.1/LanChat-Setup-Windows10-11-x64.exe) | Windows 10/11 x64, per-user NSIS, без UAC |
-| [LanChat-Setup-Windows7-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.5.1/LanChat-Setup-Windows7-x64.exe) | Windows 7 SP1 x64, legacy Qt 5.15 |
-| [LanChat-Server-Windows-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.5.1/LanChat-Server-Windows-x64.exe) | Windows 10/11 x64 server |
-| [LanChat-Android-10plus-debug.apk](https://github.com/Soch0k/lanchat/releases/download/v0.5.1/LanChat-Android-10plus-debug.apk) | Android 10+ (debug) |
-| [SHA256SUMS.txt](https://github.com/Soch0k/lanchat/releases/download/v0.5.1/SHA256SUMS.txt) | Контрольные суммы |
+| [LanChat-Setup-Windows10-11-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.5.2/LanChat-Setup-Windows10-11-x64.exe) | Windows 10/11 x64, per-user NSIS, без UAC |
+| [LanChat-Setup-Windows7-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.5.2/LanChat-Setup-Windows7-x64.exe) | Windows 7 SP1 x64, legacy Qt 5.15 |
+| [LanChat-Server-Windows-x64.exe](https://github.com/Soch0k/lanchat/releases/download/v0.5.2/LanChat-Server-Windows-x64.exe) | Windows 10/11 x64 server |
+| [LanChat-Android-10plus-debug.apk](https://github.com/Soch0k/lanchat/releases/download/v0.5.2/LanChat-Android-10plus-debug.apk) | Android 10+ (debug) |
+| [SHA256SUMS.txt](https://github.com/Soch0k/lanchat/releases/download/v0.5.2/SHA256SUMS.txt) | Контрольные суммы |
 
 Оба Windows-установщика собраны в GitHub Actions. Локальная сборка Win7 (если понадобится) описана в [docs/14-windows-local-build-and-release.md](docs/14-windows-local-build-and-release.md). Все Windows-файлы **не подписаны** — это тестовый MVP, SmartScreen может показать предупреждение.
 
