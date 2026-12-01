@@ -31,7 +31,8 @@ LoginWidget::LoginWidget(QWidget *parent)
     QFrame *card = new QFrame(this);
     card->setObjectName(QStringLiteral("loginCard"));
     card->setFrameShape(QFrame::NoFrame);
-    card->setMaximumWidth(500);
+    card->setMinimumWidth(440);
+    card->setMaximumWidth(520);
     card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
 
     QVBoxLayout *cardLayout = new QVBoxLayout(card);
@@ -128,6 +129,9 @@ LoginWidget::LoginWidget(QWidget *parent)
         "  background-color: #ffffff;"
         "  border: 1px solid #c9d4df;"
         "  border-radius: 8px;"
+        "}"
+        "QFrame#loginCard QLabel {"
+        "  color: #22313f;"
         "}"
         "QLabel#loginTitle {"
         "  font-size: 22pt;"
