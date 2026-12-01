@@ -13,6 +13,15 @@
 | `LanChat-Android-10plus-debug.apk` | **Android 10+** |
 | `SHA256SUMS.txt` | Контрольные суммы |
 
+SHA-256:
+
+```text
+53b5fe882251c5e076479d3d63f524b843efce3bf3737c04fe13a31388d81157  LanChat-Setup-Windows10-11-x64.exe
+8a68682b160b1593c09e2b74eb67090a8cc1bfa9d43b6aeb303e71b7e8642b25  LanChat-Setup-Windows7-x64.exe
+e21d4f111c79ea0fbce73eb7c715310febfb844447a096d46c0476a4ac0cf16a  LanChat-Server-Windows-x64.exe
+467d51f532c79f1281d7b050faf70b1493543842c6e9466f0a9d3015eb554171  LanChat-Android-10plus-debug.apk
+```
+
 ## Что изменилось
 
 - Во всех клиентах по умолчанию:
