@@ -12,7 +12,9 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
+#include <QInputDialog>
 #include <QKeySequence>
+#include <QLineEdit>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -95,6 +97,10 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::handleLoginFailed);
     connect(m_api, &ApiClient::passwordChangeRequired,
             this, &MainWindow::handlePasswordChangeRequired);
+    connect(m_api, &ApiClient::passwordChanged,
+            this, &MainWindow::handlePasswordChanged);
+    connect(m_api, &ApiClient::passwordChangeFailed,
+            this, &MainWindow::handlePasswordChangeFailed);
     connect(m_api, &ApiClient::sessionRefreshed,
             this, &MainWindow::handleSessionRefreshed);
     connect(m_api, &ApiClient::sessionExpired,
@@ -388,6 +394,10 @@ void MainWindow::handleLoginRequested(const QString &serverUrl,
                                       const QString &username,
                                       const QString &password)
 {
+    m_pendingServer = serverUrl;
+    m_pendingUsername = username;
+    m_pendingPassword = password;
+    m_pendingNewPassword.clear();
     m_connectionLabel->setText(QStringLiteral("Подключение…"));
     statusBar()->showMessage(QStringLiteral("Подключение к серверу…"));
     m_loginPage->setBusy(true);
@@ -399,6 +409,8 @@ void MainWindow::handleLoginSucceeded(const QJsonObject &user,
 {
     Q_UNUSED(server);
     m_user = user;
+    m_pendingPassword.clear();
+    m_pendingNewPassword.clear();
     m_loggedIn = true;
     m_realtimeBlocked = false;
     m_loginPage->resetForm();
@@ -432,10 +444,67 @@ void MainWindow::handleLoginFailed(const QString &message)
 
 void MainWindow::handlePasswordChangeRequired(const QString &message)
 {
+    m_loginPage->setBusy(false);
+    m_loginPage->showInfo(message);
+    statusBar()->showMessage(QStringLiteral("Требуется смена временного пароля."), 8000);
+
+    bool ok = false;
+    const QString newPassword = QInputDialog::getText(
+        this, QStringLiteral("Смена временного пароля"),
+        QStringLiteral("Введите новый пароль (не менее 10 символов):"),
+        QLineEdit::Password, QString(), &ok);
+    if (!ok) {
+        m_api->logout();
+        m_loginPage->setBusy(false);
+        m_pendingPassword.clear();
+        return;
+    }
+    if (newPassword.size() < 10) {
+        QMessageBox::warning(this, QStringLiteral("Смена пароля"),
+                             QStringLiteral("Пароль должен быть не короче 10 символов."));
+        handlePasswordChangeRequired(message);
+        return;
+    }
+    bool confirmed = false;
+    const QString repeat = QInputDialog::getText(
+        this, QStringLiteral("Смена временного пароля"),
+        QStringLiteral("Повторите новый пароль:"),
+        QLineEdit::Password, QString(), &confirmed);
+    if (!confirmed) {
+        m_api->logout();
+        m_loginPage->setBusy(false);
+        m_pendingPassword.clear();
+        return;
+    }
+    if (repeat != newPassword) {
+        QMessageBox::warning(this, QStringLiteral("Смена пароля"),
+                             QStringLiteral("Пароли не совпадают."));
+        handlePasswordChangeRequired(message);
+        return;
+    }
+    m_pendingNewPassword = newPassword;
+    m_loginPage->setBusy(true);
+    statusBar()->showMessage(QStringLiteral("Смена пароля…"), 4000);
+    m_api->changePassword(m_pendingPassword, newPassword);
+}
+
+void MainWindow::handlePasswordChanged()
+{
+    if (m_pendingNewPassword.isEmpty()) {
+        return;
+    }
+    const QString newPassword = m_pendingNewPassword;
+    m_pendingNewPassword.clear();
+    m_api->login(m_pendingServer, m_pendingUsername, newPassword);
+}
+
+void MainWindow::handlePasswordChangeFailed(const QString &message)
+{
+    m_loginPage->setBusy(false);
     m_api->logout();
     m_loginPage->showError(message);
     m_connectionLabel->setText(QStringLiteral("Не подключено"));
-    statusBar()->showMessage(QStringLiteral("Требуется смена временного пароля."), 8000);
+    statusBar()->showMessage(QStringLiteral("Не удалось сменить пароль."), 8000);
 }
 
 void MainWindow::handleSessionRefreshed()

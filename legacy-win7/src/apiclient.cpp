@@ -201,6 +201,32 @@ void ApiClient::login(const QString &serverUrl, const QString &username,
     submit(request);
 }
 
+void ApiClient::changePassword(const QString &currentPassword,
+                               const QString &newPassword)
+{
+    if (m_accessToken.isEmpty()) {
+        emit passwordChangeFailed(QStringLiteral("Сессия не создана. Войдите снова."));
+        return;
+    }
+    if (currentPassword.isEmpty() || newPassword.size() < 10) {
+        emit passwordChangeFailed(
+            QStringLiteral("Новый пароль должен содержать не менее 10 символов."));
+        return;
+    }
+    QJsonObject payload;
+    payload.insert(QStringLiteral("current_password"), currentPassword);
+    payload.insert(QStringLiteral("new_password"), newPassword);
+
+    PendingRequest request;
+    request.method = QStringLiteral("POST");
+    request.path = QStringLiteral("/me/password");
+    request.body = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+    request.contentType = "application/json";
+    request.operation = QStringLiteral("changePassword");
+    request.authenticated = true;
+    submit(request);
+}
+
 void ApiClient::logout()
 {
     abortInFlight();
@@ -1189,6 +1215,11 @@ void ApiClient::dispatchSuccess(const PendingRequest &request,
     Q_UNUSED(status);
     const QString operation = request.operation;
 
+    if (operation == QLatin1String("changePassword")) {
+        emit passwordChanged();
+        return;
+    }
+
     if (operation == QLatin1String("login")) {
         const QString accessToken =
                 object.value(QStringLiteral("access_token")).toString();
@@ -1197,16 +1228,15 @@ void ApiClient::dispatchSuccess(const PendingRequest &request,
             return;
         }
         if (object.value(QStringLiteral("must_change_password")).toBool()) {
-            // Keep the just-issued tokens long enough for the owner (MainWindow)
-            // to revoke the session; the legacy UI cannot change the password.
+            // Keep the issued session: the user changes the temporary password
+            // in a modal dialog and then logs in again with the new one.
             m_accessToken = accessToken;
             m_refreshToken = object.value(QStringLiteral("refresh_token")).toString();
             m_user = object.value(QStringLiteral("user")).toObject();
             m_server = object.value(QStringLiteral("server")).toObject();
             emit passwordChangeRequired(
                 QStringLiteral("Требуется смена временного пароля. "
-                               "Обратитесь к администратору: в legacy-клиенте "
-                               "смена пароля недоступна."));
+                               "Введите новый пароль (не менее 10 символов)."));
             return;
         }
 
@@ -1507,6 +1537,10 @@ void ApiClient::emitFailure(const PendingRequest &request, const QString &messag
 
     if (operation == QLatin1String("login")) {
         emit loginFailed(message);
+        return;
+    }
+    if (operation == QLatin1String("changePassword")) {
+        emit passwordChangeFailed(message);
         return;
     }
     if (operation == QLatin1String("refreshSession")) {

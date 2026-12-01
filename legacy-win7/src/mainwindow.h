@@ -47,6 +47,8 @@ private:
     void handleLoginSucceeded(const QJsonObject &user, const QJsonObject &server);
     void handleLoginFailed(const QString &message);
     void handlePasswordChangeRequired(const QString &message);
+    void handlePasswordChanged();
+    void handlePasswordChangeFailed(const QString &message);
     void handleSessionRefreshed();
     void handleSessionExpired(const QString &message);
     void handleUsersReceived(const QJsonArray &users);
@@ -91,6 +93,10 @@ private:
     QAction *m_quitAction;
 
     QJsonObject m_user;
+    QString m_pendingServer;
+    QString m_pendingUsername;
+    QString m_pendingPassword;
+    QString m_pendingNewPassword;
     bool m_loggedIn;
     bool m_quitRequested;
     bool m_realtimeBlocked;

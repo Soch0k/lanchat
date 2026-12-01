@@ -39,6 +39,9 @@ public:
     static QUrl normalizeBaseUrl(const QString &input, QString *errorMessage = nullptr);
 
     void login(const QString &serverUrl, const QString &username, const QString &password);
+    // Смена временного пароля после login с must_change_password=true.
+    void changePassword(const QString &currentPassword,
+                        const QString &newPassword);
     void logout();
     void refreshSession();
 
@@ -118,6 +121,8 @@ signals:
     void loginSucceeded(const QJsonObject &user, const QJsonObject &server);
     void loginFailed(const QString &message);
     void passwordChangeRequired(const QString &message);
+    void passwordChanged();
+    void passwordChangeFailed(const QString &message);
     void sessionRefreshed();
     void sessionExpired(const QString &message);
 
