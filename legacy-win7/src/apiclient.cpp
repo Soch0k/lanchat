@@ -1710,7 +1710,12 @@ void ApiClient::loadTlsSettings()
 {
     m_tlsError.clear();
     QSettings settings;
-    const QString caFile = settings.value(QStringLiteral("tls/ca_file")).toString().trimmed();
+    QString caFile = settings.value(QStringLiteral("tls/ca_file")).toString().trimmed();
+    // The installer embeds the deployment CA. On a fresh profile this is the
+    // default trust anchor; an explicit tls/ca_file still wins.
+    if (caFile.isEmpty()) {
+        caFile = QStringLiteral(":/lanchat-ca.crt");
+    }
     if (!caFile.isEmpty() && !loadCaCertificateFile(caFile)) {
         // Fail closed: a configured private CA must never silently fall back
         // to the system trust store on a Windows 7 machine.

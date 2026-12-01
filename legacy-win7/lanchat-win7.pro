@@ -12,7 +12,7 @@ QT += widgets network websockets sql concurrent
 
 TEMPLATE = app
 TARGET = LanChatWin7
-VERSION = 0.5.0
+VERSION = 0.5.1
 
 CONFIG += c++17 warn_on
 CONFIG -= app_bundle
@@ -27,6 +27,8 @@ MOC_DIR = $$OUT_PWD/moc
 RCC_DIR = $$OUT_PWD/rcc
 
 INCLUDEPATH += $$PWD/src
+
+RESOURCES += resources.qrc
 
 SOURCES += \
     src/main.cpp \

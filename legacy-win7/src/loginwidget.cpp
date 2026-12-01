@@ -287,8 +287,13 @@ void LoginWidget::submit()
 void LoginWidget::loadSettings()
 {
     QSettings settings;
-    m_serverEdit->setText(
-                settings.value(QStringLiteral("connection/server_url")).toString());
+    const QString savedServer =
+        settings.value(QStringLiteral("connection/server_url")).toString().trimmed();
+    // The corporate server is pre-filled on a fresh profile; the user can
+    // still change it if the server moves to another LAN address.
+    m_serverEdit->setText(savedServer.isEmpty()
+                          ? QStringLiteral("https://192.168.10.6:8443")
+                          : savedServer);
 
     const bool remember =
             settings.value(QStringLiteral("connection/remember_username"), true).toBool();

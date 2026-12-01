@@ -92,7 +92,11 @@ QString AppConfig::ensureBundledCa()
 
 QString AppConfig::serverUrl() const
 {
-    return m_settings.value(QStringLiteral("server/url"), defaultServerUrl()).toString();
+    const QString value =
+        m_settings.value(QStringLiteral("server/url"), defaultServerUrl())
+            .toString()
+            .trimmed();
+    return value.isEmpty() ? defaultServerUrl() : value;
 }
 
 void AppConfig::setServerUrl(const QString &url)

@@ -25,10 +25,10 @@ ManifestDPIAware true
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.5.0"
+  !define VERSION "0.5.1"
 !endif
 !ifndef VERSION_QUAD
-  !define VERSION_QUAD "0.5.0.0"
+  !define VERSION_QUAD "0.5.1.0"
 !endif
 !ifndef ARCH
   !define ARCH "x64"
